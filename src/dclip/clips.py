@@ -246,8 +246,18 @@ def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, tran
         set_step(v, "clips", "loi", error="Chưa có clip nào dùng được. Xem lỗi từng clip trong bảng clip.")
     else:
         set_step(v, "clips", "xong")
-        log(f"Xong: {len(usable)} clip dùng được.")
+        log(clips_summary(usable))
     return index
+
+
+def clips_summary(usable: list[dict]) -> str:
+    """Một dòng nhật ký sau khi AI xem clip: bao nhiêu clip hợp chủ đề, clip nào lạc đề (bảng dựng sẽ không dùng)."""
+    off = [c["id"] for c in usable if c.get("fits_topic") is False]
+    line = f"Xong: {len(usable)} clip xem được, {len(usable) - len(off)} clip hợp chủ đề."
+    if off:
+        line += (f" Lạc đề: {', '.join(off)}. AI gần như không dùng các clip này; thay bằng clip đúng chủ đề "
+                 "(xem mô tả ở thẻ Clip) rồi bấm Nhận clip.")
+    return line
 
 
 def _fill_handles(v: Video, index: dict, *, log: Log, http=None) -> None:

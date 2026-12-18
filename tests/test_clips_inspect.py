@@ -159,3 +159,13 @@ def test_inspect_quota_on_both_engines_sets_waiting(cfg, video, sample_clips):
     assert st["status"] == "cho-ban"
     assert "hết hạn mức" in st["why"]
     assert read_index(video)["clips"][0]["status"] == "da-chep-loi"
+
+
+def test_clips_summary_names_off_topic():
+    from dclip.clips import clips_summary
+
+    clips = [{"id": "k01", "fits_topic": False}, {"id": "k02", "fits_topic": True}, {"id": "k03", "fits_topic": False},
+             {"id": "k04"}]
+    line = clips_summary(clips)
+    assert line.startswith("Xong: 4 clip xem được, 2 clip hợp chủ đề.") and "Lạc đề: k01, k03." in line
+    assert clips_summary([{"id": "k01", "fits_topic": True}]) == "Xong: 1 clip xem được, 1 clip hợp chủ đề."
