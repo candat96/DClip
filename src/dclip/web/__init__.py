@@ -30,6 +30,7 @@ from dclip.log import get_logger
 from dclip.media import VIDEO_EXTS
 from dclip.outline import all_facts, all_slots
 from dclip.steps import RUNNERS, approve, continue_video, job_key, next_step, run_step
+from dclip.codestamp import code_stamp
 from dclip.store import read_json, write_json_atomic, write_text_atomic
 from dclip.timeline import freeze_png
 from dclip.videos import STEP_NAMES, STEPS, Video, create_video, list_videos, load_video, mark_later_stale, read_state
@@ -91,12 +92,23 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     # Cửa sổ app nhắn đều rằng nó còn mở và báo khi đóng, để máy chủ biết lúc nào tắt.
     app.state.last_ping = time.monotonic()
     app.state.last_bye = -1e9
+    # Dấu code lúc máy chủ bật: lần mở sau thấy code đã đổi thì xin tắt bản này để bật bản mới,
+    # còn trang đang mở thấy dấu đổi thì tự tải lại.
+    app.state.code = code_stamp()
+    app.state.quit = False
 
     @app.get("/app/ping")
     @app.post("/app/ping")
     def _window_ping() -> dict:
         app.state.last_ping = time.monotonic()
-        return {"app": APP_NAME}
+        return {"app": APP_NAME, "code": app.state.code}
+
+    @app.post("/app/quit", status_code=204)
+    def _quit() -> Response:
+        if app.state.dclip.jobs.running():
+            raise UserError("DClip đang chạy một bước, chưa tắt để cập nhật được.")
+        app.state.quit = True
+        return Response(status_code=204)
 
     @app.post("/app/bye", status_code=204)
     def _window_bye() -> Response:

@@ -236,8 +236,24 @@ async function start() {
 start();
 
 // Cửa sổ app: nhắn máy chủ rằng cửa sổ còn mở, và báo khi đóng, để đóng cửa sổ là tắt DClip.
+// Máy chủ vừa bật lại với code mới (dấu code đổi): tự tải lại trang, trừ khi đang có thay đổi chưa lưu.
+let serverCode = null;
+let updateWarned = false;
 function windowPing() {
-  fetch("/app/ping", { method: "POST" }).catch(() => {});
+  fetch("/app/ping", { method: "POST" })
+    .then((r) => r.json())
+    .then((data) => {
+      if (!data || !data.code) return;
+      if (serverCode === null) { serverCode = data.code; return; }
+      if (data.code === serverCode) return;
+      if (leaveGuard && leaveGuard()) {
+        if (!updateWarned) toast("DClip vừa cập nhật. Lưu thay đổi rồi bấm F5 để dùng bản mới.", "info");
+        updateWarned = true;
+        return;
+      }
+      location.reload();
+    })
+    .catch(() => {});
 }
 windowPing();
 setInterval(windowPing, 5000);

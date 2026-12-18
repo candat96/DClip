@@ -25,6 +25,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from dclip.codestamp import code_stamp
 from dclip.errors import UserError
 
 APP_TITLE = "DClip"  # tiêu đề cửa sổ, đúng bằng <title> của trang
@@ -151,6 +152,25 @@ def is_dclip(port: int) -> bool:
         return False
 
 
+def running_code(port: int) -> str | None:
+    """Dấu code của DClip đang chạy ở cổng này (None nếu không đọc được)."""
+    try:
+        with urllib.request.urlopen(f"http://{HOST}:{port}/app/ping", timeout=1.5) as reply:
+            return json.loads(reply.read().decode("utf-8")).get("code")
+    except Exception:
+        return None
+
+
+def ask_quit(port: int) -> bool:
+    """Xin DClip ở cổng này tắt để bật bản code mới. Đang chạy việc thì nó từ chối."""
+    try:
+        request = urllib.request.Request(f"http://{HOST}:{port}/app/quit", method="POST", data=b"")
+        with urllib.request.urlopen(request, timeout=3) as reply:
+            return reply.status == 204
+    except Exception:
+        return False
+
+
 def focus_window(title: str = APP_TITLE) -> bool:
     """Đưa cửa sổ DClip đang mở lên trước. Không thấy cửa sổ nào thì trả False."""
     if sys.platform != "win32":
@@ -231,6 +251,9 @@ def run_app(
     sleep: Callable[[float], None] = time.sleep,
     notify: Callable[[str], None] = message_box,
     environ=None,
+    code: Callable[[], str] = code_stamp,
+    running_code: Callable[[int], str | None] = running_code,
+    ask_quit: Callable[[int], bool] = ask_quit,
 ) -> int:
     """Mở DClip trong cửa sổ riêng và giữ máy chủ chạy tới khi cửa sổ đóng và không còn việc nào."""
     if browser is _AUTO:
@@ -240,13 +263,22 @@ def run_app(
         def launch(command: list[str]):
             return subprocess.Popen(command, close_fds=True)
 
-    # 1. Chọn cổng; DClip đã chạy sẵn thì chỉ đưa cửa sổ lên hoặc mở thêm cửa sổ tới nó.
+    # 1. Chọn cổng; DClip đã chạy sẵn thì chỉ đưa cửa sổ lên hoặc mở thêm cửa sổ tới nó,
+    #    trừ khi nó chạy code cũ và đang rảnh: khi đó tắt nó và bật bản mới trên đúng cổng đó.
     chosen = None
+    replaced = False
     for candidate in range(port, port + PORT_TRIES):
         if not listening(candidate):
             chosen = candidate
             break
         if probe(candidate):
+            if running_code(candidate) != code() and ask_quit(candidate):
+                deadline = clock() + STARTUP_TIMEOUT
+                while listening(candidate) and clock() < deadline:
+                    sleep(0.2)
+                if not listening(candidate):
+                    chosen, replaced = candidate, True
+                    break
             if not focus():
                 url = f"http://{HOST}:{candidate}/"
                 if browser is not None:
@@ -276,11 +308,13 @@ def run_app(
             return 1
         sleep(0.2)
 
-    # 3. Mở cửa sổ.
+    # 3. Mở cửa sổ (thay bản cũ mà cửa sổ cũ còn mở thì cửa sổ đó tự tải lại, chỉ đưa nó lên).
     url = f"http://{HOST}:{chosen}/"
     app.state.last_ping = clock()
     process = None
-    if browser is not None:
+    if replaced and focus():
+        pass
+    elif browser is not None:
         folder = profile_dir(environ, browser)
         folder.mkdir(parents=True, exist_ok=True)
         process = launch(window_command(browser, url, folder))
@@ -290,6 +324,8 @@ def run_app(
     # 4. Chờ cửa sổ đóng và mọi việc chạy xong.
     while True:
         sleep(1.0)
+        if getattr(app.state, "quit", False) and not busy(app):
+            break  # lần mở sau xin tắt để bật bản code mới
         if process is not None and process.poll() is None:
             continue
         if busy(app):

@@ -136,7 +136,8 @@ class Clock:
 def _run(tmp_path, **over):
     args = dict(port=8790, browser=Path("edge.exe"), open_url=lambda url: None, probe=lambda port: False,
                 focus=lambda: False, busy=lambda a: False, notify=lambda text: None,
-                environ={"LOCALAPPDATA": str(tmp_path)})
+                environ={"LOCALAPPDATA": str(tmp_path)}, code=lambda: "same", running_code=lambda port: "same",
+                ask_quit=lambda port: False)
     args.update(over)
     return desktop.run_app(tmp_path, **args)
 
@@ -267,3 +268,82 @@ def test_app_command_logs_unexpected_errors(tmp_path, monkeypatch):
     log = (tmp_path / "lad" / "DClip" / "dclip.log").read_text(encoding="utf-8")
     assert "RuntimeError: hỏng bất ngờ" in log
     assert shown and "dclip.log" in shown[0]
+
+
+# ---------- mở lại luôn chạy code mới nhất ----------
+
+
+def test_code_stamp_changes_when_code_changes(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1", encoding="utf-8")
+    first = desktop.code_stamp(tmp_path)
+    assert first == desktop.code_stamp(tmp_path)
+    (tmp_path / "a.py").write_text("x = 22", encoding="utf-8")
+    assert desktop.code_stamp(tmp_path) != first
+    assert len(desktop.code_stamp()) >= 8  # mặc định: code của chính gói dclip
+
+
+def test_ping_reports_code_and_quit(cfg):
+    app = create_app(cfg)
+    client = TestClient(app, base_url="http://127.0.0.1:8790")
+    assert client.get("/app/ping").json()["code"] == app.state.code == desktop.code_stamp()
+    assert getattr(app.state, "quit", False) is False
+    assert client.post("/app/quit").status_code == 204
+    assert app.state.quit is True
+
+
+def test_quit_refused_while_a_job_runs(cfg, tmp_path):
+    jobs = Jobs()
+    app = create_app(cfg, jobs=jobs)
+    gate = threading.Event()
+    job = jobs.submit("c1", "c1/v1", lambda j: gate.wait(5), log_path=tmp_path / "log.txt", title="t")
+    out = TestClient(app, base_url="http://127.0.0.1:8790").post("/app/quit")
+    assert out.status_code == 400 and "đang chạy" in out.json()["error"]
+    assert getattr(app.state, "quit", False) is False
+    gate.set()
+    job.done.wait(5)
+
+
+def test_old_code_is_replaced_on_the_same_port(tmp_path):
+    server, focused, quits = FakeServer(), [], []
+    old_alive = {"on": True}
+
+    def listening(port):
+        if port == 8790 and old_alive["on"]:
+            return True
+        return server.started is not None and port == server.started[2]
+
+    def ask_quit(port):
+        quits.append(port)
+        old_alive["on"] = False
+        return True
+
+    app = FakeApp()
+    app.state.quit = True  # để vòng chờ kết thúc ngay trong test
+    code = _run(tmp_path, make_app=lambda: app, server=server, listening=listening, probe=lambda port: True,
+                code=lambda: "new", running_code=lambda port: "old", ask_quit=ask_quit,
+                focus=lambda: focused.append(True) or True, clock=Clock(), sleep=lambda s: None,
+                launch=lambda cmd: (_ for _ in ()).throw(AssertionError("cửa sổ cũ tự tải lại, không mở thêm")))
+    assert code == 0 and quits == [8790]
+    assert server.started[2] == 8790 and focused == [True] and server.stopped
+
+
+def test_old_code_kept_while_it_is_busy(tmp_path):
+    server, focused = FakeServer(), []
+    code = _run(tmp_path, make_app=FakeApp, server=server, listening=lambda port: True, probe=lambda port: True,
+                code=lambda: "new", running_code=lambda port: "old", ask_quit=lambda port: False,
+                focus=lambda: focused.append(True) or True, clock=Clock(), sleep=lambda s: None,
+                launch=lambda cmd: None)
+    assert code == 0 and focused == [True] and server.started is None
+
+
+def test_quit_request_stops_the_server_even_with_the_window_open(tmp_path):
+    process, app, server, clock = FakeProcess(10_000), FakeApp(), FakeServer(), Clock()
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if clock() > 1005:
+            app.state.quit = True
+
+    code = _run(tmp_path, make_app=lambda: app, server=server, launch=lambda cmd: process,
+                listening=lambda port: server.started is not None, clock=clock, sleep=sleep)
+    assert code == 0 and server.stopped and clock() < 1010
