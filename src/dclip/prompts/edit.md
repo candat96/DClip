@@ -24,7 +24,7 @@ Clips (id, length, creator, what happens, transcript with second marks):
 
 Return `segments` in playback order. Each segment has an `id` (g01, g02, …) and a `kind`:
 
-- `clip`: `clip` (clip id), `in` and `out` (seconds, inside the clip, cut on sentence boundaries from the transcript marks), `hook` (true only for the cold open), optional `label` (short context such as "Walmart · Texas"), `captions` (false when the clip is marked "burned-in captions", else true), optional `fixes` ([{"from", "to"}] to correct misheard words in the transcript).
+- `clip`: `clip` (clip id), `in` and `out` (seconds, inside the clip, cut on sentence boundaries from the transcript marks), `hook` (true only for the cold open), optional `label` (short context such as "Walmart · Texas"), `captions` (false when the clip is marked "burned-in captions", else true), optional `pull_quote` ({"text", "start", "end"}: one striking sentence of 4–14 words the person says between `in` and `out`, copied from the transcript with its second marks; it appears as a quote card beside the clip and darkens word by word as they speak; vertical clips only, at most one per chapter), optional `fixes` ([{"from", "to"}] to correct misheard words in the transcript).
 - `narration`: `text` (1–3 short sentences, 5–14 words each), `visual`: `freeze` (the clip that just played stops on a frame, darkened, and the narration runs over it — needs `freeze`: {"clip", "at"}, usually the previous clip and its `out` second), `kinetic` (bold text on colour), `article` (article card for a number — needs `fact`), `quote` (quote card — needs `fact`), or `broll` (another clip plays muted — needs `broll`: {"clip", "in"}); optional `label` (place or subject in capitals, for kinetic).
 - `chapter`: `number`, `title`.
 

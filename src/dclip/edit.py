@@ -34,6 +34,9 @@ _SEGMENT = {
         "out": {"type": "number"},
         "hook": {"type": "boolean"},
         "captions": {"type": "boolean"},
+        "pull_quote": {"type": "object", "properties": {
+            "text": {"type": "string"}, "start": {"type": "number"}, "end": {"type": "number"}},
+            "required": ["text", "start", "end"]},
         "label": {"type": "string"},
         "fixes": {"type": "array", "items": {"type": "object", "properties": {
             "from": {"type": "string"}, "to": {"type": "string"}}, "required": ["from", "to"]}},
@@ -100,7 +103,18 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
             seg.update({"in": round(t_in, 2), "out": round(t_out, 2), "hook": bool(seg.get("hook")),
                         "captions": bool(captions) if isinstance(captions, bool) else not c.get("has_captions"),
                         "fixes": [f for f in seg.get("fixes") or [] if isinstance(f, dict) and f.get("from")]})
-            seg = {k: seg[k] for k in ("id", "kind", "clip", "in", "out", "hook", "captions", "label", "fixes") if k in seg}
+            pq = seg.get("pull_quote") if isinstance(seg.get("pull_quote"), dict) else None
+            seg.pop("pull_quote", None)
+            if pq and str(pq.get("text") or "").strip():
+                p_in, p_out = max(t_in, _num(pq.get("start"))), min(t_out, _num(pq.get("end")))
+                if c["height"] <= c["width"]:
+                    warnings.append(f"Đoạn {sid}: thẻ trích lời chỉ dùng cho clip dọc, đã bỏ.")
+                elif p_in >= p_out:
+                    warnings.append(f"Đoạn {sid}: câu trích nằm ngoài đoạn clip, đã bỏ.")
+                else:
+                    seg["pull_quote"] = {"text": str(pq["text"]).strip(), "start": round(p_in, 2), "end": round(p_out, 2)}
+            seg = {k: seg[k] for k in ("id", "kind", "clip", "in", "out", "hook", "captions", "label", "fixes", "pull_quote")
+                   if k in seg}
             last_clip = (c["id"], t_out)
         elif kind == "narration":
             text = str(seg.get("text") or "").strip()

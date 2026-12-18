@@ -103,6 +103,13 @@ def _mix(c: tuple[int, int, int], other: tuple[int, int, int], t: float) -> tupl
     return tuple(round(a + (b - a) * t) for a, b in zip(c, other))  # type: ignore[return-value]
 
 
+def _save_rgba(img: Image.Image, path: Path) -> Path:
+    tmp = path.with_name(path.name + ".tmp.png")
+    img.convert("RGBA").save(tmp, "PNG", optimize=True)
+    tmp.replace(path)
+    return path
+
+
 def _save(img: Image.Image, path: Path) -> Path:
     tmp = path.with_name(path.name + ".tmp.png")
     img.convert("RGB").save(tmp, "PNG", optimize=True)
@@ -110,13 +117,17 @@ def _save(img: Image.Image, path: Path) -> Path:
     return path
 
 
-def article_card(fact: dict, *, accent: str, out_dir: Path) -> Path:
-    params = {k: str(fact.get(k, "")) for k in ("source_name", "url", "date", "quote", "claim")} | {"accent": accent}
-    path = _out(out_dir, "article", params)
-    if path.exists():
-        return path
+def _article_params(fact: dict, accent: str) -> dict:
+    return {k: str(fact.get(k, "")) for k in ("source_name", "url", "date", "quote", "claim")} | {"accent": accent}
+
+
+def _article_bg(accent: str) -> Image.Image:
     acc = hex_rgb(accent)
-    bg = _gradient(_mix(acc, (255, 255, 255), 0.78), _mix(acc, (220, 240, 255), 0.85))
+    return _gradient(_mix(acc, (255, 255, 255), 0.78), _mix(acc, (220, 240, 255), 0.85))
+
+
+def _article_layer(params: dict, progress: float) -> Image.Image:
+    """Thẻ bài báo nghiêng có bóng, trên nền trong suốt 1920×1080; vệt vàng phủ `progress` (0..1) số chữ câu trích."""
     cw, ch = 1180, 760
     layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
@@ -144,9 +155,12 @@ def article_card(fact: dict, *, accent: str, out_dir: Path) -> Path:
     size_q, lines_q = fit_text(params["quote"], "segoeui.ttf", cw - 2 * pad - 20, ch - y - pad, start=44, smallest=22)
     fq = font("segoeui.ttf", size_q)
     step = round(size_q * 1.35)
+    left = round(sum(len(line) for line in lines_q) * max(0.0, min(1.0, progress)))
     for line in lines_q:
-        width = fq.getlength(line)
-        d.rectangle((pad - 6, y + 2, pad + width + 6, y + step - 4), fill=HIGHLIGHT + (255,))
+        n = min(len(line), left)
+        left -= n
+        if n:
+            d.rectangle((pad - 6, y + 2, pad + fq.getlength(line[:n]) + 6, y + step - 4), fill=HIGHLIGHT + (255,))
         d.text((pad, y), line, font=fq, fill=(20, 20, 24))
         y += step
     ch = max(440, y + pad)
@@ -158,9 +172,74 @@ def article_card(fact: dict, *, accent: str, out_dir: Path) -> Path:
     shadow = shadow.filter(ImageFilter.GaussianBlur(24))
     shadow.alpha_composite(card, (60, 60))
     tilted = shadow.rotate(-2.0, resample=Image.BICUBIC, expand=True)
-    img = bg.convert("RGBA")
-    img.alpha_composite(tilted, ((W - tilted.width) // 2, (H - tilted.height) // 2))
+    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    frame.alpha_composite(tilted, ((W - tilted.width) // 2, (H - tilted.height) // 2))
+    return frame
+
+
+def article_card(fact: dict, *, accent: str, out_dir: Path) -> Path:
+    """Thẻ bài báo đầy đủ (nền + thẻ đã tô vàng hết), dùng cho xem trước."""
+    params = _article_params(fact, accent)
+    path = _out(out_dir, "article", params)
+    if path.exists():
+        return path
+    img = _article_bg(accent).convert("RGBA")
+    img.alpha_composite(_article_layer(params, 1.0))
     return _save(img, path)
+
+
+def article_layers(fact: dict, *, accent: str, out_dir: Path, steps: int = 4) -> tuple[Path, list[Path]]:
+    """Nền (RGB) và `steps`+1 ảnh thẻ trong suốt; ảnh thứ i tô vàng i/steps câu trích."""
+    params = _article_params(fact, accent)
+    bg = _out(out_dir, "article-bg", {"accent": accent})
+    if not bg.exists():
+        _save(_article_bg(accent), bg)
+    cards = []
+    for i in range(steps + 1):
+        path = _out(out_dir, "article-layer", params | {"step": i, "steps": steps})
+        if not path.exists():
+            _save_rgba(_article_layer(params, i / steps), path)
+        cards.append(path)
+    return bg, cards
+
+
+PULL_PINK = (255, 150, 190)
+
+
+def pull_quote_card(words: list[str], dark: int, source: str, *, accent: str, out_dir: Path) -> Path:
+    """Thẻ trích lời trắng ở nửa trái, nền trong suốt: `dark` từ đầu tô đậm, còn lại xám nhạt, từ có chữ số nền hồng."""
+    path = _out(out_dir, "pull", {"words": list(words), "dark": int(dark), "source": source, "accent": accent})
+    if path.exists():
+        return path
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    text = " ".join(words)
+    size, lines = fit_text(text, bold("segoeui.ttf"), 560, 470, start=72, smallest=40, spacing=1.25)
+    f = font(bold("segoeui.ttf"), size)
+    step = round(size * 1.25)
+    box_w, box_h = 700, 110 + len(lines) * step + 110
+    x0, y0 = 110, (H - box_h) // 2
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle((x0 + 6, y0 + 14, x0 + box_w + 6, y0 + box_h + 14), radius=26,
+                                             fill=(0, 0, 0, 80))
+    img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(18)))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((x0, y0, x0 + box_w, y0 + box_h), radius=26, fill=(250, 250, 248, 255))
+    d.polygon([(x0 + box_w, H // 2 - 18), (x0 + box_w + 22, H // 2), (x0 + box_w, H // 2 + 18)], fill=(250, 250, 248, 255))
+    d.text((x0 + 60, y0 + 6), "“", font=font(bold("segoeui.ttf"), 120), fill=(28, 28, 34))
+    y = y0 + 110
+    n = 0
+    for line in lines:
+        x = x0 + 70
+        for word in line.split(" "):
+            n += 1
+            wlen = f.getlength(word)
+            if any(ch.isdigit() for ch in word):
+                d.rounded_rectangle((x - 8, y + 4, x + wlen + 8, y + step - 2), radius=8, fill=PULL_PINK + (255,))
+            d.text((x, y), word, font=f, fill=(24, 24, 28) if n <= dark else (196, 196, 202))
+            x += wlen + f.getlength(" ")
+        y += step
+    d.text((x0 + 70, y + 30), f"— {source}" if source else "", font=font("segoeui.ttf", 30), fill=(120, 120, 128))
+    return _save_rgba(img, path)
 
 
 def quote_card(text: str, source: str, *, accent: str, out_dir: Path) -> Path:

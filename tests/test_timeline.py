@@ -32,7 +32,7 @@ def test_build_timeline_layout(cfg, sample_clips, mp3):
     v = make_video(cfg, sample_clips, mp3)
     tl = _build(v)
     assert (tl.width, tl.height, tl.fps) == (1920, 1080, 30)
-    assert tl.tracks == ["chu", "hinh", "giong"]
+    assert tl.tracks == ["chu", "the", "hinh", "giong"]
     hinh = _on(tl, "hinh")
     assert [round(c.start, 2) for c in hinh] == [0.0, 2.5, 4.5, 8.75, 11.0]
     chapter, clip, kinetic, article, broll = hinh

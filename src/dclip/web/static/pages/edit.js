@@ -163,8 +163,31 @@ export async function render(el, ctx) {
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: !!s.hook, onchange: (e) => set("hook", e.target.checked) }), "Đoạn mở đầu"),
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: s.captions !== false, onchange: (e) => set("captions", e.target.checked) }),
           "Thêm phụ đề", c?.has_captions ? h("span", { class: "small muted" }, " (clip đã có chữ in sẵn)") : null),
+        pullQuote(s, c),
         c ? h("p", { class: "small muted" }, `@tên: ${c.handle || "chưa có"}`) : null,
         (s.fixes || []).length ? h("p", { class: "small muted" }, "Sửa phụ đề: ", s.fixes.map((f) => `${f.from} → ${f.to}`).join("; ")) : null));
+  }
+
+  function pullQuote(s, c) {
+    if (c && c.height <= c.width) return null;
+    const box = h("div", { class: "stack" });
+    const draw = () => {
+      box.replaceChildren();
+      const on = h("input", { type: "checkbox", checked: !!s.pull_quote, onchange: (e) => {
+        s.pull_quote = e.target.checked ? { text: "", start: s.in, end: s.out } : undefined;
+        if (!e.target.checked) delete s.pull_quote;
+        markDirty(); draw();
+      } });
+      box.append(h("label", { class: "inline" }, on, "Thẻ trích lời cạnh clip (clip dời sang phải)"));
+      if (!s.pull_quote) return;
+      const num = (key) => h("input", { type: "number", step: "0.1", min: "0", value: s.pull_quote[key], style: { width: "6rem" },
+        onchange: (e) => { s.pull_quote[key] = parseFloat(e.target.value) || 0; markDirty(); } });
+      box.append(h("input", { type: "text", value: s.pull_quote.text, placeholder: "Câu người trong clip nói, chép đúng lời",
+        "aria-label": "Câu trích", oninput: (e) => { s.pull_quote.text = e.target.value; markDirty(); } }),
+        h("div", { class: "row" }, h("label", {}, h("span", {}, "Từ giây"), num("start")), h("label", {}, h("span", {}, "Đến giây"), num("end"))));
+    };
+    draw();
+    return box;
   }
 
   function preview(s) {

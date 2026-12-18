@@ -81,8 +81,11 @@ def _edit(prompt: str) -> dict:
     segs.append(say("She checked the tag. Then she checked the receipt. They did not match.", "kinetic",
                     label="ONE IN FOUR"))
     segs.append(say("State inspectors found the same thing in one of every four stores.", "article", fact="f1"))
-    for kid, d in clips[1:3]:
-        segs.append(clip(kid, d))
+    for n, (kid, d) in enumerate(clips[1:3]):
+        seg = clip(kid, d)
+        if n == 0:
+            seg["pull_quote"] = {"text": " ".join(LINE[:6]), "start": 0.0, "end": round(min(d, 3.0), 2)}
+        segs.append(seg)
     segs.append({"id": "", "kind": "chapter", "number": 2, "title": "Who pays for the mistake"})
     segs.append(say("The company says errors are rare.", "quote", fact="f3"))
     if len(clips) > 1:
