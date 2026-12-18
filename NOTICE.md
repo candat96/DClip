@@ -4,3 +4,4 @@ DClip chép một phần code từ hai project khác của cùng chủ kênh r�
 
 | File DClip | Chép từ | Commit gốc |
 |---|---|---|
+| `src/dclip/ai.py` | MarketDesk `src/marketdesk/ai.py` (bỏ run_agent, ask_with_fallback → ask_step) | 02af5fd |
