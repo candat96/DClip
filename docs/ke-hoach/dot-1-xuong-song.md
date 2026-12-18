@@ -494,3 +494,67 @@ Chủ kênh duyệt: hộp Video mới có thêm **kịch bản của bạn** (d
 - `test_web_script_and_own_voice`
 
 Commit `feat: kịch bản và giọng có sẵn`.
+
+---
+
+## Bổ sung 2026-12-18 (3): AI làm từ A–Z
+
+Chủ kênh duyệt: bấm một nút là AI làm từ A đến Z, kể cả chọn chủ đề. Chủ kênh chỉ tải clip. Có thêm AI tự soát kịch bản và giọng, và các nút sửa tay. Làm trước bước kiểm thật của Task 14.
+
+### Task 18: AI làm từ A–Z
+
+**Files:**
+- Create: `src/dclip/publish.py`, `prompts/topic.md`, `prompts/review.md`, `prompts/publish.md`, `web/static/pages/publish.js`, `tests/test_auto.py`.
+- Modify: `videos.py`, `steps.py`, `outline.py`, `edit.py`, `voice/__init__.py`, `fake.py`, `web/__init__.py`, `pages/videos.js`, `pages/video.js`, `pages/voice.js`, `pages/edit.js`.
+
+**Interfaces:**
+- `Video` gains `auto: bool`, `voice_mode: "" | "tts" | "segments"` and `hint: str`.
+  - `create_video(..., auto=False, voice_mode="", hint="")`.
+  - When `auto` is set, the topic may be empty. The video id is then `YYYYMMDD-a-z`.
+- `videos.stops_after(v, step)`: true when `step` is in `channel.stop_after` and the video is not `auto`.
+- `outline.pick_topic(v, cfg, *, log, ask)`:
+  - The AI (web search) picks a topic that is not one of the channel's existing videos.
+  - It writes `topic`, `links` and `notes` into video.json.
+  - `run_outline` calls it when `auto` is set and the topic is empty.
+- Voice:
+  - `voice.provider_for(v)` returns `own | upload | ai33 | minimax`.
+  - `voice.check_take(text, words, duration) -> str` returns the problem, or `""` when the take is fine:
+    - fewer than 85% of the words match;
+    - more than 0.75 s or less than 0.2 s per word;
+    - a silence of over 1.5 s.
+  - With TTS, a faulty segment is read again at most `RETAKES = 2` times. `item["check"]` keeps the last problem.
+- `voice.redo_segment(v, cfg, gid, *, text=None, client, transcribe)`: reads one segment again, after changing its text if a new text is given.
+  - Refused for own voice.
+  - With per-segment uploads, changing the text drops the old file.
+- `edit.review_board(v, cfg, *, log, ask)`:
+  - The AI reviews the board against the style book and returns `changes [{id, text, reason}]`, for narration only.
+  - With the owner's own script it only adds warnings and changes nothing.
+  - The result is saved in `edit["review"]`. `run_edit` calls it when `auto` is set.
+- `publish.run_publish(v, cfg, *, log, ask) -> publish.json` with:
+  - `titles` (3–5);
+  - `thumbnail {texts, image_prompt}`;
+  - `description`, followed by the disclaimer and the sources of the facts used in the board.
+  - `continue_video` runs it after CapCut when `auto` is set.
+- Web:
+  - `POST …/videos/auto {voice_mode, hint}`;
+  - `POST …/new-topic`;
+  - `POST …/voice/{gid}/redo {text?}`;
+  - `POST …/edit/review`;
+  - `GET/POST …/publish`;
+  - `POST …/videos` accepts `voice_mode`.
+
+**Tests:**
+- `test_auto_video_id_and_fields`
+- `test_auto_ignores_stop_after`
+- `test_pick_topic`
+- `test_new_topic`
+- `test_provider_for`
+- `test_check_take`
+- `test_tts_retakes_bad_segment`
+- `test_redo_segment_text`
+- `test_review_board_changes`
+- `test_review_board_own_script_only_warns`
+- `test_publish`
+- `test_web_auto_flow_fake` (fake mode: the button runs the outline, then waits for clips).
+
+Commits: `feat: …` for each part.
