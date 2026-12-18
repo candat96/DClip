@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from dclip import media, sources, whisper
+from dclip import media, prompts, sources, whisper
+from dclip.ai import AskFn, ask_step
 from dclip.config import Config
-from dclip.errors import UserError
+from dclip.errors import QuotaHit, UserError
 from dclip.store import read_json, sha1_file, write_json_atomic
-from dclip.videos import Video
+from dclip.videos import Video, set_step
 
 Log = Callable[[str], None]
 
@@ -101,3 +102,165 @@ def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe
             log(f"{c['id']} lỗi: {c['error']}")
         save_index(v, index)
     return index
+
+
+# ---------------- AI xem clip ----------------
+
+TRANSCRIPT_CHARS = 2500
+INSPECT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "clips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "speaker": {"type": "string"},
+                    "place": {"type": "string"},
+                    "emotion": {"type": "string"},
+                    "best_lines": {"type": "array", "items": {
+                        "type": "object",
+                        "properties": {"start": {"type": "number"}, "end": {"type": "number"}, "text": {"type": "string"}},
+                        "required": ["start", "end", "text"]}},
+                    "handle": {"type": "string"},
+                    "privacy": {"type": "array", "items": {"type": "string"}},
+                    "fits_topic": {"type": "boolean"},
+                    "slot_guess": {"type": "string"},
+                },
+                "required": ["id", "summary", "best_lines", "handle", "fits_topic", "slot_guess"],
+            },
+        }
+    },
+    "required": ["clips"],
+}
+
+
+def transcript_text(words: list[whisper.Word], limit: int = TRANSCRIPT_CHARS) -> str:
+    """Lời chép chia dòng theo câu/khoảng nghỉ, mỗi dòng mở đầu bằng [giây]."""
+    lines: list[str] = []
+    cur: list[str] = []
+    start = 0.0
+    last_end = 0.0
+    for w in words:
+        if cur and (w.s - last_end > 0.8 or len(cur) >= 14):
+            lines.append(f"[{start:.1f}] {' '.join(cur)}")
+            cur = []
+        if not cur:
+            start = w.s
+        cur.append(w.w)
+        last_end = w.e
+        if w.w.endswith((".", "?", "!")):
+            lines.append(f"[{start:.1f}] {' '.join(cur)}")
+            cur = []
+    if cur:
+        lines.append(f"[{start:.1f}] {' '.join(cur)}")
+    text = "\n".join(lines) or "(no speech)"
+    return text if len(text) <= limit else text[:limit] + " …"
+
+
+def _slots_text(v: Video) -> str:
+    outline = read_json(v.path("outline.json")) or {}
+    slots = list(outline.get("hook_slots", [])) + [s for c in outline.get("chapters", []) for s in c.get("slots", [])]
+    return "\n".join(f"- {s['id']}: {s.get('describe', '')}" for s in slots) or "(no outline)"
+
+
+def _merge(c: dict, ans: dict) -> None:
+    for key in ("summary", "speaker", "place", "emotion", "slot_guess"):
+        c[key] = str(ans.get(key) or "")
+    c["fits_topic"] = bool(ans.get("fits_topic", True))
+    c["privacy"] = [str(x) for x in ans.get("privacy") or []]
+    lines = []
+    for b in ans.get("best_lines") or []:
+        try:
+            s, e = max(0.0, float(b["start"])), min(float(c["duration"]), float(b["end"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if e > s:
+            lines.append({"start": round(s, 2), "end": round(e, 2), "text": str(b.get("text", ""))})
+    c["best_lines"] = lines
+    handle = str(ans.get("handle") or "").strip()
+    if handle.startswith("@") and len(handle) > 1 and c.get("handle_from") not in ("tay", "link"):
+        c["handle"], c["handle_from"] = handle, "ai"
+    c["status"] = "da-xem"
+
+
+def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None) -> dict:
+    """AI xem các clip đã chép lời mà chưa xem, theo lô `ai.inspect_batch`."""
+    index = read_index(v)
+    todo = [c for c in index["clips"] if c["status"] == "da-chep-loi"]
+    if not todo:
+        return index
+    size = max(1, int(cfg.raw["ai"].get("inspect_batch") or 4))
+    system, task = prompts.load("inspect")
+    system = prompts.fill(system, style=v.channel.style())
+    slots = _slots_text(v)
+    batches = [todo[i:i + size] for i in range(0, len(todo), size)]
+    for n, batch in enumerate(batches, start=1):
+        if stop is not None:
+            stop.raise_if_set()
+        log(f"AI xem clip, lô {n}/{len(batches)}: {', '.join(c['id'] for c in batch)}")
+        blocks, images = [], []
+        for c in batch:
+            blocks.append(f"### {c['id']} ({c['duration']:.1f} s)\n{transcript_text(read_words(v, c['id']))}")
+            images.append((f"{c['id']} contact sheet", work_dir(v, c["id"]) / "sheet.jpg"))
+        prompt = prompts.fill(task, topic=v.topic, slots=slots, count=len(batch), clips="\n\n".join(blocks))
+        answer = ask_step(cfg, "inspect", log=log, ask=ask, prompt=prompt, system=system, schema=INSPECT_SCHEMA,
+                          images=images)
+        by_id = {c["id"]: c for c in batch}
+        for item in answer.get("clips") or []:
+            c = by_id.get(str(item.get("id", "")))
+            if c is not None:
+                _merge(c, item)
+        missing = [c["id"] for c in batch if c["status"] != "da-xem"]
+        if missing:
+            log(f"AI chưa trả lời về {', '.join(missing)}; bấm Nhận clip lần nữa để xem lại.")
+        save_index(v, index)
+    return index
+
+
+def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, transcribe=None, probe=None,
+              http=None, stop=None) -> dict:
+    """Bước Nhận clip: quét + chép lời + khung hình, lấy @tên từ link, rồi AI xem."""
+    set_step(v, "clips", "dang-chay")
+    if not any(p.suffix.lower() in media.VIDEO_EXTS for p in v.clips_dir.iterdir() if p.is_file()):
+        set_step(v, "clips", "cho-ban", why="Tải clip vào thư mục clips rồi bấm Nhận clip.")
+        return read_index(v)
+    index = scan_clips(v, cfg, log=log, probe=probe or media.probe, transcribe=transcribe or whisper.transcribe,
+                       stop=stop)
+    _fill_handles(v, index, log=log, http=http)
+    try:
+        index = inspect_clips(v, cfg, log=log, ask=ask, stop=stop)
+    except QuotaHit as exc:
+        log(str(exc))
+        set_step(v, "clips", "cho-ban", why="AI hết hạn mức cả hai bộ máy. Đợi hạn mức hồi rồi bấm Nhận clip lại.")
+        return read_index(v)
+    usable = [c for c in index["clips"] if c["status"] == "da-xem" and not c.get("skip")]
+    if not usable:
+        set_step(v, "clips", "loi", error="Chưa có clip nào dùng được. Xem lỗi từng clip trong bảng clip.")
+    else:
+        set_step(v, "clips", "xong")
+        log(f"Xong: {len(usable)} clip dùng được.")
+    return index
+
+
+def _fill_handles(v: Video, index: dict, *, log: Log, http=None) -> None:
+    """Clip có link gốc mà chưa có @tên → hỏi oEmbed."""
+    todo = [c for c in index["clips"] if c.get("source_url") and not c.get("handle")]
+    if not todo:
+        return
+    import httpx
+
+    own = http is None
+    http = http or httpx.Client()
+    try:
+        for c in todo:
+            handle, how = sources.handle_from_url(c["source_url"], http=http)
+            if handle:
+                c["handle"], c["handle_from"] = handle, how
+                log(f"{c['id']}: lấy được {handle} từ link gốc.")
+    finally:
+        if own:
+            http.close()
+    save_index(v, index)
