@@ -32,7 +32,7 @@ Return `segments` in playback order. Each segment has an `id` (g01, g02, …) an
 
 Rules:
 - Every script line is used exactly once, in order: the `lines` of the narration segments run L1, L2, … to the last line with no gap and no overlap.
-- Put each clip right after the script line that introduces it, or right before the line that comments on it. A cold open of 1–3 `clip` segments with `hook: true` may come before L1.
+- Put each clip right after the script line that introduces it, or right before the line that comments on it. The video always opens on a cold open of 1–3 `clip` segments with `hook: true` before L1: never on narration or text.
 - Use `freeze` for lines that comment on the clip just shown, `article`/`quote` for lines that state a number from the list above, `kinetic` for the rest, `broll` sparingly.
 - Clips should take 50–70% of the runtime when the material allows. Use each clip at most once.
 - Add a `chapter` card where the script clearly moves to a new part.
