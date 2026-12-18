@@ -2,7 +2,7 @@
 import { act, add, api, fmtNum, fmtTime, h, toast } from "../app.js";
 
 const KIND_NAMES = { clip: "Clip", narration: "Lời bình", chapter: "Chương" };
-const VISUAL_NAMES = { freeze: "Dừng hình clip, làm tối", kinetic: "Chữ động", article: "Thẻ bài báo", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
+const VISUAL_NAMES = { freeze: "Dừng hình clip", kinetic: "Chữ động", article: "Thẻ bài báo", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
 const STEP = 0.5;
 
 export async function render(el, ctx) {
@@ -182,7 +182,7 @@ export async function render(el, ctx) {
       if (!s.pull_quote) return;
       const num = (key) => h("input", { type: "number", step: "0.1", min: "0", value: s.pull_quote[key], style: { width: "6rem" },
         onchange: (e) => { s.pull_quote[key] = parseFloat(e.target.value) || 0; markDirty(); } });
-      box.append(h("input", { type: "text", value: s.pull_quote.text, placeholder: "Câu người trong clip nói, chép đúng lời",
+      box.append(h("input", { type: "text", value: s.pull_quote.text, placeholder: "Câu người trong clip nói, chép đúng lời", style: { width: "100%" },
         "aria-label": "Câu trích", oninput: (e) => { s.pull_quote.text = e.target.value; markDirty(); } }),
         h("div", { class: "row" }, h("label", {}, h("span", {}, "Từ giây"), num("start")), h("label", {}, h("span", {}, "Đến giây"), num("end"))));
     };
