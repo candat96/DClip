@@ -8,3 +8,4 @@ build/
 dist/
 config.yaml
 .claude/launch.json
+dclip.ico
