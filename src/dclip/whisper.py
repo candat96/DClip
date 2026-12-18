@@ -18,7 +18,7 @@ from dclip.errors import UserError
 from dclip.log import get_logger
 
 SAMPLE_RATE = 16000
-WHISPER_LOCK = threading.Lock()
+WHISPER_LOCK = threading.RLock()  # cả bước Nhận clip lẫn Giọng giữ khoá này quanh lượt chép lời
 _log = get_logger("whisper")
 _dll_directories: list = []
 _models: dict[tuple[str, str], object] = {}

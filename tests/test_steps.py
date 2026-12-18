@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import shutil
+import threading
+import time
+from datetime import date
+
+import pytest
+
+from dclip.channels import create_channel, save_channel
+from dclip.clips import scan_clips
+from dclip.errors import UserError
+from dclip.jobs import Jobs
+from dclip.steps import approve, continue_video, run_step
+from dclip.store import write_json_atomic
+from dclip.videos import create_video, read_state, set_step
+from dclip.whisper import Word
+
+OUTLINE = {"angle": "a", "thesis": ["t"], "hook_slots": [], "chapters": [
+    {"id": "c1", "title": "One", "point": "p", "slots": [], "facts": []}]}
+
+
+@pytest.fixture
+def video(cfg):
+    ch = create_channel(cfg, "Kênh thử")
+    return create_video(ch, "Topic", [], "", today=date(2026, 12, 18))
+
+
+def _done(job):
+    assert job.done.wait(20)
+    return job
+
+
+def test_run_step_error_marks_step_loi(cfg, video):
+    def ask(prompt, **kw):
+        raise UserError("AI lỗi rồi.")
+
+    job = _done(run_step(video, cfg, "outline", jobs=Jobs(), fakes={"ask": ask}))
+    assert job.status == "loi"
+    st = read_state(video)["steps"]["outline"]
+    assert st["status"] == "loi" and st["error"] == "AI lỗi rồi."
+
+
+def test_run_step_unexpected_error_hides_detail(cfg, video):
+    def ask(prompt, **kw):
+        raise RuntimeError("chi tiết nội bộ")
+
+    _done(run_step(video, cfg, "outline", jobs=Jobs(), fakes={"ask": ask}))
+    st = read_state(video)["steps"]["outline"]
+    assert st["status"] == "loi" and "Lỗi không mong đợi" in st["error"] and "nội bộ" not in st["error"]
+
+
+def test_run_step_stop_marks_step_stopped(cfg, video, sample_clips):
+    for name in ("doc", "ngan", "them", "xoay"):
+        shutil.copy(sample_clips[name], video.clips_dir / sample_clips[name].name)
+    started = threading.Event()
+
+    def transcribe(path, cfg):
+        started.set()
+        time.sleep(0.3)
+        return []
+
+    jobs = Jobs()
+    job = run_step(video, cfg, "clips", jobs=jobs, fakes={"transcribe": transcribe})
+    started.wait(10)
+    jobs.stop(f"{video.channel.id}/{video.id}")
+    _done(job)
+    assert job.status == "da-dung"
+    assert read_state(video)["steps"]["clips"]["status"] == "da-dung"
+
+
+def test_continue_video_stops_after_outline(cfg, video):
+    video.channel.stop_after = ["outline", "edit"]
+    save_channel(video.channel)
+    job = _done(continue_video(video, cfg, jobs=Jobs(), fakes={"ask": lambda p, **k: OUTLINE}))
+    assert job.status == "xong"
+    st = read_state(video)["steps"]
+    assert st["outline"]["status"] == "xong"
+    assert st["clips"]["status"] == "cho-ban"
+    assert "Tải clip vào thư mục clips" in st["clips"]["why"]
+
+
+def test_continue_video_runs_on_when_not_stopping(cfg, video):
+    video.channel.stop_after = []
+    save_channel(video.channel)
+    _done(continue_video(video, cfg, jobs=Jobs(), fakes={"ask": lambda p, **k: OUTLINE}))
+    st = read_state(video)["steps"]
+    assert st["outline"]["status"] == "xong"
+    assert st["clips"]["status"] == "cho-ban"  # chưa có clip thì dừng ở đây
+
+
+def test_continue_video_nothing_left(cfg, video):
+    for s in ("outline", "clips", "edit", "voice", "capcut"):
+        set_step(video, s, "xong")
+    assert continue_video(video, cfg, jobs=Jobs()) is None
+
+
+def test_approve_edit_then_continue_does_not_rerun_edit(cfg, video):
+    write_json_atomic(video.path("edit.json"), {"version": 1, "segments": [], "warnings": []})
+    for s in ("outline", "clips"):
+        set_step(video, s, "xong")
+    set_step(video, "edit", "cho-ban", why="Duyệt bảng dựng")
+    approve(video, "edit")
+    assert read_state(video)["steps"]["edit"]["status"] == "xong"
+
+
+def test_whisper_lock_shared_across_channels(cfg, sample_clips):
+    vids = []
+    for name in ("Kênh A", "Kênh B"):
+        ch = create_channel(cfg, name)
+        v = create_video(ch, "T", [], "", today=date(2026, 12, 18))
+        shutil.copy(sample_clips["doc"], v.clips_dir / "doc.mp4")
+        vids.append(v)
+    spans = []
+    lock = threading.Lock()
+
+    def transcribe(path, cfg):
+        start = time.monotonic()
+        time.sleep(0.25)
+        with lock:
+            spans.append((start, time.monotonic()))
+        return [Word("hi", 0.1, 0.3)]
+
+    threads = [threading.Thread(target=scan_clips, args=(v, cfg), kwargs={"log": lambda m: None, "transcribe": transcribe})
+               for v in vids]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert len(spans) == 2
+    (a0, a1), (b0, b1) = sorted(spans)
+    assert b0 >= a1 - 1e-3

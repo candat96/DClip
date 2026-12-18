@@ -86,7 +86,8 @@ def _speak(client, text: str, voice_id: str, speed: float, out: Path) -> None:
 def _finish(v: Video, cfg: Config, item: dict, transcribe) -> None:
     path = v.folder / item["file"]
     item["duration"] = audio_duration(path)
-    item["words"] = [w.to_dict() for w in transcribe(path, cfg)]
+    with whisper.WHISPER_LOCK:
+        item["words"] = [w.to_dict() for w in transcribe(path, cfg)]
 
 
 def _drop_removed(v: Video, items: dict, wanted: set[str]) -> None:

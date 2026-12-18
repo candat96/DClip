@@ -87,7 +87,8 @@ def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe
         try:
             info = probe(path)
             c.update(duration=info.duration, width=info.width, height=info.height, has_audio=info.has_audio)
-            words = transcribe(path, cfg) if info.has_audio else []
+            with whisper.WHISPER_LOCK:
+                words = transcribe(path, cfg) if info.has_audio else []
             wd = work_dir(v, c["id"])
             write_json_atomic(wd / "words.json", {"words": [w.to_dict() for w in words]})
             c["sheet_times"] = sheet(path, wd / "sheet.jpg", duration=info.duration)
