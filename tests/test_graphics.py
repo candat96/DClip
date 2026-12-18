@@ -5,7 +5,7 @@ from PIL import Image
 
 from dclip import graphics
 from dclip.graphics import (NUMBER_WORDS, article_card, chapter_card, chapter_kicker, fit_text, font,
-                            kinetic_background, quote_card)
+                            kinetic_card, quote_card)
 
 FACT = {"id": "f1", "claim": "1 in 4 stores overcharged", "source_name": "State audit finds price errors at grocery chain",
         "url": "https://www.news-example.com/2025/06/audit", "date": "2025-06-03",
@@ -17,7 +17,7 @@ def _cards(out):
         lambda: article_card(FACT, accent="#F5C518", out_dir=out),
         lambda: quote_card("It's a scam, plain and simple.", "Local shopper on TikTok", accent="#F5C518", out_dir=out),
         lambda: chapter_card(3, "When the plug says no", out_dir=out),
-        lambda: kinetic_background("OHIO", chapter=2, out_dir=out),
+        lambda: kinetic_card("OHIO", ["One line.", "Two lines."], shown=1, chapter=2, accent="#F5C518", out_dir=out),
     ]
 
 
@@ -63,5 +63,5 @@ def test_unicode_and_missing_font(tmp_path):
 
 
 def test_bad_accent_falls_back(tmp_path):
-    assert kinetic_background("", chapter=1, out_dir=tmp_path).is_file()
+    assert kinetic_card("", ["A line."], shown=1, chapter=1, accent="nope", out_dir=tmp_path).is_file()
     assert graphics.hex_rgb("not a colour") == graphics.hex_rgb(graphics.DEFAULT_ACCENT)

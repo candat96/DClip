@@ -20,6 +20,18 @@ class Cue:
     text: str
 
 
+def join_words(words: list[str]) -> str:
+    """Ghép chữ Whisper thành câu: "non" + "-renewal" → "non-renewal", "don" + "'t" → "don't"."""
+    out = ""
+    for w in words:
+        w = str(w).strip()
+        if not w:
+            continue
+        glue = not out or out.endswith("-") or w.startswith(("-", "'", "’")) or w[0] in ",.!?;:%"
+        out += w if glue else f" {w}"
+    return out
+
+
 def _bare(word: str) -> str:
     return re.sub(r"[^\w']", "", word.lower())
 
@@ -42,7 +54,7 @@ def _group(words: list[Word], offset: float, limit: float | None) -> list[Cue]:
             end = cur[-1].e - offset
             if limit is not None:
                 end = min(end, limit)
-            cues.append(Cue(round(start, 3), round(max(end, start + 0.1), 3), " ".join(w.w for w in cur)))
+            cues.append(Cue(round(start, 3), round(max(end, start + 0.1), 3), join_words([w.w for w in cur])))
             cur.clear()
 
     for w in words:

@@ -29,7 +29,7 @@ Return `segments` in playback order. Each segment has an `id` (g01, g02, …) an
 - `chapter`: `number`, `title`.
 
 Rules:
-- Start with 2–4 `clip` segments with `hook: true` (the strongest lines), then the thesis as narration, then chapters.
+- The very first segment is always a `clip`: the video opens on a real person, never on narration or text. Start with 2–4 `clip` segments with `hook: true` (the strongest lines; if no clip fits a hook slot, use the most striking moment of the best on-topic clip), then the thesis as narration, then chapters.
 - Clips take 65–75% of the runtime. Use each clip at most once, except a short hook line that returns later.
 - Use `freeze` for most narration that comments on the clip just shown (lead-out and closing lines). Use `kinetic` for the thesis, chapter openings and lines not tied to one clip, `article`/`quote` for every sourced number, `broll` sparingly.
 - Inside each chapter follow the loop: lead-in line → clip → sharp closing line → sourced number → transition.

@@ -197,6 +197,8 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
         out.append(seg)
     if script is not None:
         _script_gaps(out, script, used, warnings, fill=fill_gaps)
+    if renumber:
+        _hook_first(out, warnings)
     _fix_ids(out, renumber)
     return {**{k: v for k, v in edit.items() if k not in ("segments", "warnings")}, "version": 1, "segments": out}, warnings
 
@@ -241,6 +243,30 @@ def _script_gaps(out: list[dict], script: list[str], used: set[int], warnings: l
         out.insert(at, {"id": "", "kind": "narration", "text": " ".join(script[a - 1:b]), "visual": "kinetic",
                         "lines": {"from": a, "to": b}})
         used.update(run)
+
+
+TEASER_SECONDS = 6.0
+
+
+def _hook_first(out: list[dict], warnings: list[str]) -> None:
+    """Bảng AI vừa dựng phải vào clip ngay giây đầu: đưa clip `hook` lên đầu, không có thì mượn vài giây clip đầu tiên."""
+    if not out or out[0]["kind"] == "clip":
+        return
+    clips = [s for s in out if s["kind"] == "clip"]
+    if not clips:
+        return
+    hook = next((s for s in clips if s.get("hook")), None)
+    if hook is not None:
+        out.remove(hook)
+        out.insert(0, hook)
+        warnings.append(f"Đã đưa clip mở đầu {hook['clip']} lên đầu: video phải vào clip ngay.")
+        return
+    src = clips[0]
+    teaser = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("id", "pull_quote", "label")}
+    teaser.update({"id": "", "hook": True, "out": round(min(src["out"], src["in"] + TEASER_SECONDS), 2)})
+    out.insert(0, teaser)
+    warnings.append(f"Không có clip mở đầu: đã mở bằng {teaser['out'] - teaser['in']:.0f} giây đầu của clip "
+                    f"{src['clip']}. Tìm clip mạnh hơn cho các ô mở đầu rồi dựng lại.")
 
 
 def _fix_ids(segments: list[dict], renumber: bool) -> None:

@@ -30,10 +30,6 @@ HANDLE_STYLE = {"fontSize": 0.03, "color": "#ffffff", "fontWeight": 600, "align"
                 "background": "#00000080", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
 LABEL_STYLE = {"fontSize": 0.032, "color": "#ffffff", "fontWeight": 700, "align": "left", "maxWidth": 0.5,
                "background": "#000000a6", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
-KINETIC_STYLE = {"fontSize": 0.066, "color": "#1b1b1f", "fontWeight": 800, "align": "left", "maxWidth": 0.66,
-                 "lineHeight": 1.15, "fontFamily": "segoeuib"}
-KINETIC_LEFT_PX = 230
-KINETIC_TOP = 0.36  # phần bề cao khung từ trên xuống, dòng đầu
 KINETIC_LINES = 4
 TARGET_LUFS = -16.0  # clip và giọng dẫn được đưa về cùng độ to này
 GAIN_RANGE = (0.25, 4.0)
@@ -304,19 +300,21 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
             png = graphics.quote_card(f["quote"], f["source_name"], accent=accent, out_dir=graphics_dir)
             tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=image(png), name=gid))
         elif visual not in ("broll", "freeze"):
-            png = graphics.kinetic_background(seg.get("label", ""), chapter=chapter, out_dir=graphics_dir, accent=accent)
-            tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=image(png), name=gid))
-            pages = [cues[i:i + KINETIC_LINES] for i in range(0, len(cues), KINETIC_LINES)]
+            # Thẻ chữ vẽ sẵn thành ảnh (chữ CapCut lệch so với ảnh xem trước): mỗi câu hiện theo lúc giọng đọc tới.
+            label = seg.get("label", "")
+            pages = [cues[i:i + KINETIC_LINES] for i in range(0, len(cues), KINETIC_LINES)] or [[]]
+            steps: list[tuple[float, str]] = []
             for p, page in enumerate(pages):
-                end = t + (pages[p + 1][0].start if p + 1 < len(pages) else dur)
-                top = KINETIC_TOP
-                for n, cue in enumerate(page):
-                    start = t + cue.start
-                    look = {**KINETIC_STYLE, "content": cue.text}
-                    clip = _left_text(f"{gid}-chu{p}{n}", start, max(0.1, end - start), cue.text, KINETIC_STYLE,
-                                      left=KINETIC_LEFT_PX / 1920, top=top, name=gid)
-                    tl.clips.append(clip)
-                    top += measure_text(look)[1] + 0.01
+                texts = [c.text for c in page] or [str(seg.get("text") or "")]
+                for n in range(max(1, len(page))):
+                    at = 0.0 if (p == 0 and n == 0) else (page[n].start if page else 0.0)
+                    png = graphics.kinetic_card(label, texts, shown=n + 1, chapter=chapter, accent=accent,
+                                                out_dir=graphics_dir)
+                    steps.append((t + at, image(png)))
+            for i, (at, mid) in enumerate(steps):
+                until = steps[i + 1][0] if i + 1 < len(steps) else t + dur
+                if until - at > 0.01:
+                    tl.clips.append(Clip(f"{gid}-chu{i:02d}", "hinh", "media", at, until - at, media=mid, name=gid))
             t += dur
             continue
         for cue in cues:

@@ -22,8 +22,6 @@ DEFAULT_ACCENT = "#F5C518"
 HIGHLIGHT = (255, 228, 92)
 NUMBER_WORDS = {1: "ONE", 2: "TWO", 3: "THREE", 4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN", 8: "EIGHT",
                 9: "NINE", 10: "TEN", 11: "ELEVEN", 12: "TWELVE"}
-PASTELS = [((255, 214, 224), (255, 240, 214)), ((208, 240, 228), (226, 236, 255)), ((232, 222, 255), (255, 226, 240)),
-           ((255, 236, 200), (220, 244, 236)), ((214, 232, 255), (240, 222, 255)), ((226, 248, 214), (255, 236, 214))]
 _FONT_FALLBACKS = ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf")
 _BOLD = {"segoeui.ttf": "segoeuib.ttf", "arial.ttf": "arialbd.ttf"}
 
@@ -298,22 +296,78 @@ def chapter_card(number: int, title: str, *, out_dir: Path) -> Path:
     return _save(img, path)
 
 
-def kinetic_background(label: str, *, chapter: int, out_dir: Path, accent: str = DEFAULT_ACCENT) -> Path:
-    path = _out(out_dir, "kinetic", {"label": label, "chapter": int(chapter), "accent": accent})
+# ---------------- thẻ chữ động (nền tối, chữ vẽ sẵn: CapCut hiện y như ảnh xem trước) ----------------
+
+KIN_LEFT = 240  # lề trái khối chữ
+KIN_BAR_X = 196  # vạch màu kênh, cách chữ một khoảng
+KIN_MAX_W = 1440
+KIN_NEW = (246, 243, 236)  # câu đang đọc: trắng ấm
+KIN_OLD = (128, 131, 138)  # câu đã đọc: mờ đi
+
+
+def _kinetic_bg(chapter: int, accent: str) -> Image.Image:
+    acc = hex_rgb(accent)
+    base = _gradient((13, 15, 19), (24, 27, 33)).convert("RGBA")
+    glow = Image.new("L", (W, H), 0)
+    # vệt màu kênh rất nhẹ, đổi chỗ theo chương để các chương không giống hệt nhau
+    x = W - 520 if int(chapter) % 2 else 520
+    ImageDraw.Draw(glow).ellipse((x - 700, H - 420, x + 700, H + 520), fill=46)
+    glow = glow.filter(ImageFilter.GaussianBlur(160))
+    base.paste(Image.new("RGBA", (W, H), (*acc, 255)), (0, 0), glow)
+    vignette = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(vignette).rectangle((0, 0, W, H), outline=255, width=140)
+    vignette = vignette.filter(ImageFilter.GaussianBlur(140))
+    base.paste(Image.new("RGBA", (W, H), (0, 0, 0, 255)), (0, 0), vignette.point(lambda p: p * 0.55))
+    return base
+
+
+def _kinetic_rows(lines: list[str]) -> tuple[int, list[list[str]]]:
+    """Cỡ chữ và các dòng đã gói của từng câu, vừa khung 1080 cao."""
+    for size in range(78, 46, -4):
+        f = font(bold("segoeui.ttf"), size)
+        rows = [wrap(line, f, KIN_MAX_W) for line in lines]
+        if sum(len(r) for r in rows) * size * 1.22 + (len(lines) - 1) * size * 0.35 <= H - 380:
+            return size, rows
+    f = font(bold("segoeui.ttf"), 48)
+    return 48, [wrap(line, f, KIN_MAX_W) for line in lines]
+
+
+def kinetic_card(label: str, lines: list[str], *, shown: int, chapter: int, accent: str, out_dir: Path) -> Path:
+    """Một bước của thẻ chữ động: `shown` câu đầu trong `lines` đã hiện, câu mới nhất sáng, câu trước mờ.
+    Vị trí mọi câu tính theo cả trang nên chữ không nhảy khi câu sau hiện."""
+    lines = [str(x).strip() for x in lines if str(x).strip()] or [""]
+    shown = max(1, min(int(shown), len(lines)))
+    path = _out(out_dir, "kinetic2", {"label": label, "lines": lines, "shown": shown, "chapter": int(chapter),
+                                       "accent": accent})
     if path.exists():
         return path
-    top, bottom = PASTELS[(max(1, int(chapter)) - 1) % len(PASTELS)]
-    img = _gradient(top, bottom).convert("RGBA")
-    d = ImageDraw.Draw(img)
     acc = hex_rgb(accent)
-    d.rectangle((180, 300, 194, 780), fill=_mix(acc, (0, 0, 0), 0.15))
+    img = _kinetic_bg(chapter, accent)
+    d = ImageDraw.Draw(img)
+    size, rows = _kinetic_rows(lines)
+    f = font(bold("segoeui.ttf"), size)
+    step, gap = round(size * 1.22), round(size * 0.35)
+    label_h = 0
+    small = font(bold("segoeui.ttf"), 30)
     if label:
-        d.text((230, 300), label.upper(), font=font(bold("segoeui.ttf"), 40), fill=_mix(acc, (0, 0, 0), 0.25))
-    # vệt sáng nhẹ để nền không phẳng
-    glow = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(glow).ellipse((W - 900, -300, W + 300, 700), fill=70)
-    glow = glow.filter(ImageFilter.GaussianBlur(120))
-    img.paste(Image.new("RGBA", (W, H), (255, 255, 255, 255)), (0, 0), glow)
+        label_h = 30 + 34
+    text_h = sum(len(r) for r in rows) * step + (len(rows) - 1) * gap
+    top = max(160, round((H - text_h - label_h) / 2))
+    if label:
+        x = KIN_LEFT
+        for ch in label.upper():
+            d.text((x, top), ch, font=small, fill=acc)
+            x += small.getlength(ch) + 4
+        top += label_h
+    d.rectangle((KIN_BAR_X, top + round(size * 0.12), KIN_BAR_X + 8, top + text_h - round(size * 0.1)), fill=acc)
+    y = top
+    for i, row in enumerate(rows):
+        if i < shown:
+            color = KIN_NEW if i == shown - 1 else KIN_OLD
+            for r in row:
+                d.text((KIN_LEFT, y), r, font=f, fill=color)
+                y += step
+        else:
+            y += step * len(row)
+        y += gap
     return _save(img, path)
-
-

@@ -34,13 +34,14 @@ def test_build_timeline_layout(cfg, sample_clips, mp3):
     assert (tl.width, tl.height, tl.fps) == (1920, 1080, 30)
     assert tl.tracks == ["chu", "the", "hinh", "giong"]
     hinh = _on(tl, "hinh")
-    assert [round(c.start, 2) for c in hinh] == [0.0, 2.5, 4.5, 8.75, 11.0]
-    chapter, clip, kinetic, article, broll = hinh
+    assert [round(c.start, 2) for c in hinh] == [0.0, 2.5, 4.5, 5.9, 7.3, 8.75, 11.0]
+    chapter, clip, kin1, kin2, kinetic, article, broll = hinh  # chữ động: mỗi câu một ảnh, theo lúc giọng đọc tới
     assert chapter.duration == 2.5 and tl.media[chapter.media].kind == "image"
     assert clip.media == "k01" and clip.source_in == 0.5 and clip.duration == 2.0
     assert clip.background == {"kind": "blur", "amount": 0.75} and clip.volume == 1.0
     assert clip.name == "g02"
-    assert kinetic.duration == 4.25 and tl.media[kinetic.media].kind == "image"
+    assert round(kin1.duration, 2) == 1.4 and round(kinetic.start + kinetic.duration, 2) == 8.75
+    assert all(tl.media[c.media].kind == "image" for c in (kin1, kin2, kinetic)) and len({kin1.media, kin2.media, kinetic.media}) == 3
     assert article.duration == 2.25
     assert broll.media == "k02" and broll.volume == 0.0 and broll.duration == 1.75
     assert broll.source_in == pytest.approx(0.25)  # lùi lại để đủ 1,75 giây trong clip 2 giây
@@ -51,10 +52,7 @@ def test_build_timeline_layout(cfg, sample_clips, mp3):
     texts = [(round(c.start, 2), round(c.start + c.duration, 2), c.style["content"]) for c in chu]
     assert (2.5, 4.5, "@shopper1") in texts
     assert (2.5, 4.5, "Walmart · Texas") in texts
-    kin = [t for t in texts if 4.5 <= t[0] < 8.75 and t[2] not in ("@shopper1",)]
-    assert [t[0] for t in kin] == [4.5, 5.9, 7.3]
-    assert all(t[1] == 8.75 for t in kin)
-    assert kin[0][2] == "Chores cost time."
+    assert not [t for t in texts if 4.5 <= t[0] < 8.75]  # chữ động đã vẽ vào ảnh, không còn lớp chữ CapCut
     caps = [(round(c["start"], 2), c["text"]) for c in tl.captions]
     assert (2.6, "hello there friend.") in caps  # 0,6 − 0,5 + 2,5; chữ sửa helo → hello
     assert any(t.startswith("The state") for _, t in caps)

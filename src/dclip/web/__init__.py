@@ -523,7 +523,9 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             f = facts[seg["fact"]]
             path = graphics.quote_card(f["quote"], f["source_name"], accent=accent, out_dir=out)
         else:
-            path = graphics.kinetic_background(seg.get("label", ""), chapter=chapter, out_dir=out, accent=accent)
+            lines = [x for x in re.split(r"(?<=[.!?])\s+", str(seg.get("text") or "").strip()) if x][:4]
+            path = graphics.kinetic_card(seg.get("label", ""), lines, shown=len(lines) or 1, chapter=chapter,
+                                         accent=accent, out_dir=out)
         return FileResponse(path, media_type="image/png")
 
     # ---------- giọng ----------
