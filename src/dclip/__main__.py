@@ -1,4 +1,8 @@
-"""`python -m dclip serve [--fake] [--port N] [--root THƯ_MỤC]`: chạy máy chủ web cục bộ."""
+"""`python -m dclip app|serve [--fake] [--port N] [--root THƯ_MỤC]`.
+
+`app`: mở DClip trong cửa sổ riêng (đóng cửa sổ là tắt). `serve`: chỉ chạy máy chủ web, mở bằng trình duyệt.
+`shortcut`: tạo lối tắt DClip trên Desktop và Start Menu.
+"""
 
 from __future__ import annotations
 
@@ -14,11 +18,39 @@ def _root(arg: str | None) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dclip", description="DClip — làm video tổng hợp clip + bình luận.")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    app = sub.add_parser("app", help="Mở DClip trong cửa sổ riêng.")
+    app.add_argument("--fake", action="store_true", help="Chế độ giả: AI, giọng, mạng và CapCut đều giả.")
+    app.add_argument("--port", type=int, default=None)
+    app.add_argument("--root", default=None, help="Thư mục chứa config.yaml và .env (mặc định: thư mục hiện tại).")
+    shortcut = sub.add_parser("shortcut", help="Tạo lối tắt DClip trên Desktop và Start Menu.")
+    shortcut.add_argument("--root", default=None)
     serve = sub.add_parser("serve", help="Chạy máy chủ web cục bộ (mở bằng trình duyệt).")
     serve.add_argument("--fake", action="store_true", help="Chế độ giả: AI, giọng, mạng và CapCut đều giả.")
     serve.add_argument("--port", type=int, default=None)
     serve.add_argument("--root", default=None, help="Thư mục chứa config.yaml và .env (mặc định: thư mục hiện tại).")
     args = parser.parse_args(argv)
+    if args.cmd in ("app", "shortcut"):
+        from dclip import desktop
+
+        root = _root(args.root)
+        if args.cmd == "shortcut":
+            icon = desktop.create_shortcuts(root)
+            print(f"Đã tạo lối tắt DClip trên Desktop và Start Menu (biểu tượng {icon.name}).")
+            return 0
+        from dclip.config import load_config
+
+        try:
+            port = args.port or int(load_config(root).raw.get("port") or 8790)
+            return desktop.run_app(root, port=port, fake=args.fake)
+        except Exception:  # chạy bằng pythonw không có cửa sổ lệnh: ghi lỗi ra file và báo bằng hộp thoại
+            import traceback
+
+            path = desktop.log_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as f:
+                f.write(traceback.format_exc() + "\n")
+            desktop.message_box(f"DClip gặp lỗi khi mở. Chi tiết ghi trong {path}")
+            return 1
 
     import uvicorn
 

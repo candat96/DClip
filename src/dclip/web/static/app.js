@@ -234,3 +234,13 @@ async function start() {
 }
 
 start();
+
+// Cửa sổ app: nhắn máy chủ rằng cửa sổ còn mở, và báo khi đóng, để đóng cửa sổ là tắt DClip.
+function windowPing() {
+  fetch("/app/ping", { method: "POST" }).catch(() => {});
+}
+windowPing();
+setInterval(windowPing, 5000);
+window.addEventListener("pagehide", () => {
+  if (navigator.sendBeacon) navigator.sendBeacon("/app/bye");
+});

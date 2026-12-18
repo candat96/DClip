@@ -1,0 +1,269 @@
+"""Cửa sổ app (`desktop.py`): chọn trình duyệt, vòng đời máy chủ, biểu tượng, lối tắt; chặn trang lạ.
+
+Phỏng theo tests/test_desktop.py của DVideoPro (D:\\Tools, commit c313984).
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from dclip import desktop
+from dclip.jobs import Jobs
+from dclip.web import create_app
+
+
+def _exe(folder: Path, *parts: str) -> Path:
+    path = folder.joinpath(*parts)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"")
+    return path
+
+
+# ---------- trình duyệt, lệnh mở cửa sổ, chỗ để ----------
+
+
+def test_find_browser_prefers_chrome_over_edge(tmp_path):
+    chrome = _exe(tmp_path / "pf", "Google", "Chrome", "Application", "chrome.exe")
+    _exe(tmp_path / "x86", "Microsoft", "Edge", "Application", "msedge.exe")
+    environ = {"ProgramFiles": str(tmp_path / "pf"), "ProgramFiles(x86)": str(tmp_path / "x86")}
+    assert desktop.find_browser(environ=environ, which=lambda _: None) == chrome
+
+
+def test_find_browser_uses_edge_when_chrome_is_missing(tmp_path):
+    edge = _exe(tmp_path / "x86", "Microsoft", "Edge", "Application", "msedge.exe")
+    assert desktop.find_browser(environ={"ProgramFiles(x86)": str(tmp_path / "x86")}, which=lambda _: None) == edge
+
+
+def test_find_browser_none(tmp_path):
+    assert desktop.find_browser(environ={"ProgramFiles": str(tmp_path)}, which=lambda _: None) is None
+
+
+def test_window_command_and_profile(tmp_path):
+    env = {"LOCALAPPDATA": str(tmp_path)}
+    assert desktop.profile_dir(env, Path("C:/g/chrome.exe")) == tmp_path / "DClip" / "cua-so-chrome"
+    assert desktop.profile_dir(env, Path("C:/e/msedge.exe")) == tmp_path / "DClip" / "cua-so"
+    assert desktop.log_path(env) == tmp_path / "DClip" / "dclip.log"
+    command = desktop.window_command(Path("C:/edge/msedge.exe"), "http://127.0.0.1:8790/", tmp_path / "p")
+    assert "--app=http://127.0.0.1:8790/" in command and f"--user-data-dir={tmp_path / 'p'}" in command
+
+
+# ---------- máy chủ biết cửa sổ còn mở; chỉ máy này gọi được ----------
+
+
+def test_ping_and_bye(cfg):
+    app = create_app(cfg)
+    client = TestClient(app, base_url="http://127.0.0.1:8790")
+    assert client.post("/app/ping").json()["app"] == "DClip"
+    assert client.get("/app/ping").json()["app"] == "DClip"
+    assert client.post("/app/bye").status_code == 204
+    assert app.state.last_bye >= app.state.last_ping
+    assert desktop.jobs_busy(app) is False
+
+
+def test_other_hosts_and_foreign_pages_refused(cfg):
+    app = create_app(cfg)
+    bad_host = TestClient(app, base_url="http://evil.example")
+    out = bad_host.get("/api/channels")
+    assert out.status_code == 403 and "chính máy" in out.json()["error"]
+    local = TestClient(app, base_url="http://localhost:8790")
+    assert local.get("/api/channels", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert local.get("/api/channels", headers={"Origin": "http://127.0.0.1:8790"}).status_code == 200
+
+
+def test_jobs_busy_while_a_job_runs(cfg, tmp_path):
+    jobs = Jobs()
+    app = create_app(cfg, jobs=jobs)
+    gate = threading.Event()
+    job = jobs.submit("c1", "c1/v1", lambda j: gate.wait(5), log_path=tmp_path / "log.txt", title="t")
+    assert desktop.jobs_busy(app) is True
+    gate.set()
+    job.done.wait(5)
+    assert desktop.jobs_busy(app) is False
+
+
+# ---------- vòng đời ----------
+
+
+class FakeState:
+    def __init__(self):
+        self.last_ping = 0.0
+        self.last_bye = -1e9
+
+
+class FakeApp:
+    def __init__(self):
+        self.state = FakeState()
+
+
+class FakeServer:
+    def __init__(self):
+        self.started = None
+        self.stopped = False
+
+    def start(self, app, host, port):
+        self.started = (app, host, port)
+
+    def stop(self):
+        self.stopped = True
+
+
+class FakeProcess:
+    def __init__(self, alive_polls):
+        self.left = alive_polls
+
+    def poll(self):
+        if self.left > 0:
+            self.left -= 1
+            return None
+        return 0
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def _run(tmp_path, **over):
+    args = dict(port=8790, browser=Path("edge.exe"), open_url=lambda url: None, probe=lambda port: False,
+                focus=lambda: False, busy=lambda a: False, notify=lambda text: None,
+                environ={"LOCALAPPDATA": str(tmp_path)})
+    args.update(over)
+    return desktop.run_app(tmp_path, **args)
+
+
+def test_closing_the_window_stops_the_server(tmp_path):
+    process, app, server, clock = FakeProcess(10), FakeApp(), FakeServer(), Clock()
+    launched = []
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if process.left == 0 and app.state.last_bye < 0:
+            app.state.last_bye = clock()
+
+    code = _run(tmp_path, make_app=lambda: app, server=server, launch=lambda cmd: launched.append(cmd) or process,
+                listening=lambda port: server.started is not None, clock=clock, sleep=sleep)
+    assert code == 0
+    assert server.started[1:] == ("127.0.0.1", 8790)
+    assert len(launched) == 1 and "--app=http://127.0.0.1:8790/" in launched[0]
+    assert server.stopped and clock() - 1000.0 < 60
+
+
+def test_running_jobs_keep_the_server_alive(tmp_path):
+    process, app, server, clock = FakeProcess(2), FakeApp(), FakeServer(), Clock()
+    remaining = {"busy": 30}
+
+    def busy(_app):
+        remaining["busy"] -= 1
+        return remaining["busy"] > 0
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if app.state.last_bye < 0:
+            app.state.last_bye = clock()
+
+    assert _run(tmp_path, make_app=lambda: app, server=server, launch=lambda cmd: process, busy=busy,
+                listening=lambda port: server.started is not None, clock=clock, sleep=sleep) == 0
+    assert remaining["busy"] <= 0 and server.stopped
+
+
+def test_second_launch_focuses_the_open_window(tmp_path):
+    server, focused = FakeServer(), []
+    code = _run(tmp_path, make_app=FakeApp, server=server, listening=lambda port: True, probe=lambda port: True,
+                focus=lambda: focused.append(True) or True, clock=Clock(), sleep=lambda s: None,
+                launch=lambda cmd: (_ for _ in ()).throw(AssertionError("không mở cửa sổ thứ hai")))
+    assert code == 0 and focused == [True] and server.started is None
+
+
+def test_port_used_by_another_program_is_skipped(tmp_path):
+    process, app, server, clock = FakeProcess(0), FakeApp(), FakeServer(), Clock()
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if app.state.last_bye < 0:
+            app.state.last_bye = clock()
+
+    _run(tmp_path, make_app=lambda: app, server=server, launch=lambda cmd: process, clock=clock, sleep=sleep,
+         listening=lambda port: port == 8790 or (server.started is not None and port == server.started[2]))
+    assert server.started[2] == 8791
+
+
+def test_all_ports_busy_reported_in_vietnamese(tmp_path):
+    messages = []
+    code = _run(tmp_path, make_app=FakeApp, server=FakeServer(), listening=lambda port: True, clock=Clock(),
+                sleep=lambda s: None, launch=lambda cmd: None, notify=messages.append)
+    assert code == 1 and "Không tìm được cổng trống" in messages[0]
+
+
+def test_server_that_never_comes_up_is_reported(tmp_path):
+    messages, server, clock = [], FakeServer(), Clock()
+    code = _run(tmp_path, make_app=FakeApp, server=server, launch=lambda cmd: FakeProcess(0),
+                listening=lambda port: False, clock=clock, sleep=clock.sleep, notify=messages.append)
+    assert code == 1 and "không khởi động" in messages[0].lower() and server.stopped
+
+
+def test_without_browser_the_default_browser_is_used(tmp_path):
+    app, server, clock, opened = FakeApp(), FakeServer(), Clock(), []
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if app.state.last_bye < 0:
+            app.state.last_bye = clock()
+
+    assert _run(tmp_path, make_app=lambda: app, server=server, browser=None, open_url=opened.append,
+                launch=lambda cmd: (_ for _ in ()).throw(AssertionError("không có trình duyệt app")),
+                listening=lambda port: server.started is not None, clock=clock, sleep=sleep) == 0
+    assert opened == ["http://127.0.0.1:8790/"] and server.stopped
+
+
+# ---------- biểu tượng và lối tắt ----------
+
+
+def test_icon_drawn(tmp_path):
+    ico = desktop.write_icon(tmp_path / "dclip.ico")
+    with Image.open(ico) as picture:
+        assert picture.size[0] >= 32
+
+
+def test_shortcut_script(tmp_path):
+    script = desktop.shortcut_script(target=Path("E:/DClip/.venv/Scripts/pythonw.exe"),
+                                     arguments='-m dclip app --root "E:\\DClip"', workdir=Path("E:/O'Neil"),
+                                     icon=Path("E:/DClip/dclip.ico"))
+    assert "GetFolderPath('Desktop')" in script and "GetFolderPath('Programs')" in script
+    assert "DClip.lnk" in script and "-m dclip app" in script and "O''Neil" in script
+
+
+def test_create_shortcuts_runs_powershell(tmp_path):
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    desktop.create_shortcuts(tmp_path, python=tmp_path / "python.exe", run=lambda cmd, **kw: calls.append(cmd) or Done())
+    assert (tmp_path / "dclip.ico").is_file()
+    assert calls[0][0].lower().startswith("powershell") and any("pythonw.exe" in part for part in calls[0])
+
+
+def test_app_command_logs_unexpected_errors(tmp_path, monkeypatch):
+    from dclip import __main__ as entry
+
+    def boom(root, **kw):
+        raise RuntimeError("hỏng bất ngờ")
+
+    shown = []
+    monkeypatch.setattr(desktop, "run_app", boom)
+    monkeypatch.setattr(desktop, "message_box", shown.append)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
+    assert entry.main(["app", "--root", str(tmp_path)]) == 1
+    log = (tmp_path / "lad" / "DClip" / "dclip.log").read_text(encoding="utf-8")
+    assert "RuntimeError: hỏng bất ngờ" in log
+    assert shown and "dclip.log" in shown[0]

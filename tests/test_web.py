@@ -22,7 +22,7 @@ def fake_ask(prompt, **kw):
 @pytest.fixture
 def client(cfg):
     app = create_app(cfg, fakes={"transcribe": fake_transcribe, "ask": fake_ask})
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://127.0.0.1") as c:
         yield c
 
 
@@ -205,7 +205,7 @@ def test_capcut_status_uses_injected_home(cfg, tmp_path):
     from tests.capcut_helpers import fake_capcut
 
     home = fake_capcut(tmp_path / "cc")
-    with TestClient(create_app(cfg, fakes={"home": home})) as c:
+    with TestClient(create_app(cfg, fakes={"home": home}), base_url="http://127.0.0.1") as c:
         ch = c.post("/api/channels", json={"name": "K"}).json()
         v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T"}).json()
         draft = home.draft_root / f"{v['id']}-dclip"

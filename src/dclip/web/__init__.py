@@ -5,13 +5,15 @@ from __future__ import annotations
 import os
 import re
 import threading
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, File, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from dclip import graphics, sources
@@ -62,10 +64,44 @@ class State:
         self.cfg = load_config(self.cfg.root)
 
 
+LOCAL_NAMES = {"127.0.0.1", "localhost", "::1"}
+NOT_LOCAL = "Giao diện này chỉ dùng được trên chính máy đang chạy DClip."
+APP_NAME = "DClip"  # /app/ping trả tên này để lần mở sau nhận ra DClip đang chạy
+
+
+def _host_name(value: str) -> str:
+    """'127.0.0.1:8790' thành '127.0.0.1'; '[::1]:8790' thành '::1'."""
+    return urlsplit(f"//{value.strip()}").hostname or ""
+
+
 def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = None) -> FastAPI:
     app = FastAPI(title="DClip", docs_url=None, redoc_url=None)
     st = State(cfg, jobs or Jobs(), dict(fakes or {}))
     app.state.dclip = st
+
+    # Chỉ máy này gọi được: chặn trang web lạ trỏ tên miền về 127.0.0.1 hay gửi yêu cầu từ trang khác.
+    @app.middleware("http")
+    async def _only_this_machine(request: Request, call_next):
+        origin = request.headers.get("origin")
+        foreign = origin is not None and (urlsplit(origin).hostname or "") not in LOCAL_NAMES
+        if foreign or _host_name(request.headers.get("host", "")) not in LOCAL_NAMES:
+            return JSONResponse({"error": NOT_LOCAL}, status_code=403)
+        return await call_next(request)
+
+    # Cửa sổ app nhắn đều rằng nó còn mở và báo khi đóng, để máy chủ biết lúc nào tắt.
+    app.state.last_ping = time.monotonic()
+    app.state.last_bye = -1e9
+
+    @app.get("/app/ping")
+    @app.post("/app/ping")
+    def _window_ping() -> dict:
+        app.state.last_ping = time.monotonic()
+        return {"app": APP_NAME}
+
+    @app.post("/app/bye", status_code=204)
+    def _window_bye() -> Response:
+        app.state.last_bye = time.monotonic()
+        return Response(status_code=204)
 
     @app.exception_handler(UserError)
     async def _user_error(_request: Request, exc: UserError) -> JSONResponse:

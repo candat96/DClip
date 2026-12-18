@@ -14,7 +14,7 @@ PAGES = ["app.js", "style.css", "pages/videos.js", "pages/video.js", "pages/outl
 
 @pytest.fixture
 def client(cfg):
-    with TestClient(create_app(cfg)) as c:
+    with TestClient(create_app(cfg), base_url="http://127.0.0.1") as c:
         yield c
 
 
@@ -50,5 +50,5 @@ def test_ui_text_is_vietnamese():
 def test_fake_mode_banner(cfg):
     from dclip.fake import fakes
 
-    with TestClient(create_app(cfg, fakes=fakes(cfg))) as c:
+    with TestClient(create_app(cfg, fakes=fakes(cfg)), base_url="http://127.0.0.1") as c:
         assert c.get("/api/settings").json()["fake"] is True
