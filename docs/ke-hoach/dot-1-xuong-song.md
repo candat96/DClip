@@ -382,3 +382,63 @@
   7. Giọng thật → Xuất sang CapCut (CapCut đã đóng) → mở CapCut, phát thử toàn bộ.
   8. Ghi lại vào `docs/bao-cao/dot-1-kiem-that.md`: chỗ nào lệch phong cách (cỡ chữ, vị trí @tên, nền mờ, phụ đề), dòng "thêm tay", thời gian từng bước, lượt AI đã dùng.
 - [ ] **Step 4:** Sửa các lỗi chặn tìm thấy khi kiểm thật (mỗi lỗi một commit có test). Commit báo cáo `docs: báo cáo kiểm thật đợt 1`.
+
+---
+
+## Bổ sung 2026-12-18: hiệu ứng theo mẫu
+
+Chủ kênh duyệt thêm mục 1–7 trong `docs/tham-khao/hieu-ung-va-cach-edit.md` vào Đợt 1. Làm Task 15 và 16 **trước** Task 14.
+
+### Task 15: Phụ đề, dừng hình, âm lượng, chuyển cảnh, chuyển động
+
+**Files:** `clips.py`, `prompts/inspect.md`, `prompts/edit.md`, `edit.py`, `media.py`, `voice/__init__.py`, `timeline.py`, `export.py`, `channels.py`, `fake.py`, `web/__init__.py`, `web/static/pages/edit.js`, `pages/clips.js`, `pages/channels.js`, tests.
+
+**Interfaces:**
+- `clips.json`: mỗi clip thêm `has_captions: bool` (AI xem clip điền: clip có chữ phụ đề in sẵn) và `lufs: float | null`.
+- `voice/index.json`: mỗi đoạn thêm `lufs: float | null`.
+- `edit.json`:
+  - Đoạn `clip` thêm `captions: bool`, mặc định `not has_captions`.
+  - Lời bình có thêm kiểu hình `freeze` với `freeze: {clip, at}`. Thiếu hoặc sai thì lấy clip của đoạn clip gần nhất phía trước, ở giây ra trừ 0,1. Không có thì đổi sang chữ động.
+- `channel.brand.freeze`: `"dim"` (mặc định) | `"mono"`.
+- `media.loudness(path) -> float | None` (LUFS tích hợp, ffmpeg `ebur128`). `media.freeze_frame(path, at, out, *, style) -> Path` (PNG, `dim` = tối 45%, `mono` = đen trắng và tối 25%).
+- `timeline.gain(lufs) -> float`: đưa về −16 LUFS, kẹp trong khoảng 0,25–4,0. Không đo được thì trả 1,0.
+
+**Hành vi:**
+- Phụ đề DClip chỉ thêm cho đoạn clip có `captions` true.
+- Âm lượng từng đoạn clip và giọng lấy theo `gain`. Bước CapCut đo bổ sung những file còn thiếu `lufs`.
+- Track `hinh`: đoạn nào đứng sau đoạn khác mà không phải cặp video–video thì có `transition_in` = `concat.dissolve` 0,4 giây.
+- Zoom chậm (khoá `scale` 1,00 → 1,05) trên clip, b-roll và dừng hình.
+
+**Tests:**
+- `test_inspect_has_captions`
+- `test_validate_captions_default`
+- `test_validate_freeze_defaults_to_previous_clip`
+- `test_build_timeline_skips_captions_for_burned_in`
+- `test_build_timeline_freeze`
+- `test_build_timeline_dissolve_rules`
+- `test_build_timeline_gain`
+- `test_loudness_and_freeze_frame` (ffmpeg thật)
+- `test_run_capcut_measures_missing_loudness`
+
+Commit `feat: phụ đề theo clip, dừng hình, cân âm lượng, chuyển cảnh`.
+
+### Task 16: Thẻ bài báo động, thẻ trích lời cạnh clip
+
+**Interfaces:**
+- `graphics.article_layers(fact, *, accent, out_dir, steps=4) -> (nền: Path, thẻ: list[Path])`. Thẻ là PNG trong suốt 1920×1080; ảnh thứ i tô vàng i/steps số chữ của câu trích.
+- `graphics.pull_quote_card(words: list[str], dark: int, source: str, *, accent, out_dir) -> Path`. PNG trong suốt, thẻ trắng nằm nửa trái. `dark` từ đầu được tô đậm, còn lại xám. Từ có chữ số được tô hồng.
+- Đoạn `clip` thêm `pull_quote: {text, start, end}` (giây trong clip, nằm trong `in`–`out`).
+
+**Hành vi:**
+- Timeline thêm track `the` giữa `chu` và `hinh`.
+- Thẻ bài báo: nền đặt ở `hinh`. Các ảnh thẻ đặt ở `the`, đổi ảnh theo mốc từ 0,5 giây tới 70% độ dài đoạn. Ảnh đầu trượt lên (offsetY 0,06 → 0) và hiện dần (opacity 0 → 1) trong 0,4 giây.
+- Đoạn clip có `pull_quote`: clip lệch phải `offset_x` 0,2, @tên đi theo mép trái của clip. Thẻ đặt ở `the` từ `start`, mỗi từ trong lời chép Whisper của clip một ảnh (tối đa 14), giữ tới hết đoạn.
+
+**Tests:**
+- `test_article_layers_progress`
+- `test_pull_quote_card`
+- `test_validate_pull_quote`
+- `test_build_timeline_article_layers`
+- `test_build_timeline_pull_quote`
+
+Commit `feat: thẻ bài báo động, thẻ trích lời cạnh clip`.
