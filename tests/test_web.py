@@ -237,3 +237,23 @@ def test_preview_freeze_shows_clip_frame(client, video_url, sample_clips):
     png = client.get(f"{video_url}/edit/g02/preview.png")
     assert png.status_code == 200
     assert Image.open(io.BytesIO(png.content)).size == (720, 1280)
+
+
+def test_web_script_and_own_voice(client, video_url, tmp_path):
+    from tests.conftest import _ff
+
+    assert client.get(f"{video_url}/own").json() == {"script": None, "lines": 0, "voice_files": [], "locked": False}
+    out = client.put(f"{video_url}/script", json={"text": "First line. Second line!"}).json()
+    assert out["script"] == "First line. Second line!" and out["lines"] == 2
+    tone = tmp_path / "t.mp3"
+    _ff("-f", "lavfi", "-i", "sine=frequency=300:duration=1", "-c:a", "libmp3lame", str(tone))
+    files = [("files", ("phan 2.mp3", tone.read_bytes(), "audio/mpeg")), ("files", ("phan 1.mp3", tone.read_bytes(), "audio/mpeg"))]
+    r = client.post(f"{video_url}/own-voice", files=files)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["voice_files"] == ["01.mp3", "02.mp3"] and out["locked"] is True
+    bad = client.post(f"{video_url}/own-voice", files=[("files", ("x.txt", b"no", "text/plain"))])
+    assert bad.status_code == 400 and "File giọng" in bad.json()["error"]
+    out = client.delete(f"{video_url}/own-voice").json()
+    assert out["voice_files"] == [] and out["locked"] is False
+    assert client.put(f"{video_url}/script", json={"text": ""}).json()["script"] is None

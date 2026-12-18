@@ -122,6 +122,16 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
     speed = float(voice.get("speed") or 1.0)
     wanted = {s["id"] for s in narr}
 
+    from dclip import own
+
+    if own.has_own_voice(v):  # giọng của chủ kênh: cắt từ file cả bài theo câu kịch bản
+        _drop_removed(v, items, wanted)
+        done = own.cut_segments(v, cfg, narr, items, transcribe=transcribe, log=log, stop=stop)
+        write_json_atomic(folder / "index.json", index)
+        log(f"Giọng xong: {len(narr)} đoạn cắt từ giọng của bạn, cắt mới {done}.")
+        set_step(v, "voice", "xong")
+        return index
+
     if provider == "upload":
         _drop_removed(v, items, wanted)
         missing = [s["id"] for s in narr if s["id"] not in items or not (v.folder / items[s["id"]]["file"]).is_file()]

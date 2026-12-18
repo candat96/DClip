@@ -467,6 +467,49 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         data = await file.read()
         return save_upload(v, gid, data, Path(file.filename or "").suffix)
 
+    # ---------- kịch bản và giọng của chủ kênh ----------
+
+    def own_state(v: Video) -> dict:
+        from dclip import own
+
+        text = own.read_script(v)
+        return {"script": text, "lines": len(own.script_lines(text)) if text else 0,
+                "voice_files": [p.name for p in own.voice_parts(v)], "locked": bool(text) and own.has_own_voice(v)}
+
+    @app.get("/api/channels/{cid}/videos/{vid}/own")
+    def get_own(cid: str, vid: str) -> dict:
+        return own_state(video(cid, vid))
+
+    @app.put("/api/channels/{cid}/videos/{vid}/script")
+    def put_script(cid: str, vid: str, body: dict) -> dict:
+        from dclip import own
+
+        v = video(cid, vid)
+        own.save_script(v, str(body.get("text") or ""))
+        mark_later_stale(v, "clips")  # bảng dựng, giọng, CapCut phải làm lại theo kịch bản mới
+        return own_state(v)
+
+    @app.post("/api/channels/{cid}/videos/{vid}/own-voice")
+    async def post_own_voice(cid: str, vid: str, files: list[UploadFile] = File(...)) -> dict:
+        from dclip import own
+
+        v = video(cid, vid)
+        parts = [(Path(str(f.filename or "giong.mp3").replace("\\", "/")).name, await f.read()) for f in files]
+        own.save_voice_parts(v, parts)
+        mark_later_stale(v, "edit")
+        return own_state(v)
+
+    @app.delete("/api/channels/{cid}/videos/{vid}/own-voice")
+    def delete_own_voice(cid: str, vid: str) -> dict:
+        import shutil
+
+        from dclip import own
+
+        v = video(cid, vid)
+        shutil.rmtree(v.folder / own.OWN_DIR, ignore_errors=True)
+        mark_later_stale(v, "edit")
+        return own_state(v)
+
     @app.get("/api/channels/{cid}/videos/{vid}/voice/{gid}/audio")
     def get_voice_audio(cid: str, vid: str, gid: str) -> FileResponse:
         v = video(cid, vid)

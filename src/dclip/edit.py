@@ -47,6 +47,8 @@ _SEGMENT = {
                   "required": ["clip", "in"]},
         "freeze": {"type": "object", "properties": {"clip": {"type": "string"}, "at": {"type": "number"}},
                    "required": ["clip", "at"]},
+        "lines": {"type": "object", "properties": {"from": {"type": "integer"}, "to": {"type": "integer"}},
+                  "required": ["from", "to"]},
         "number": {"type": "integer"},
         "title": {"type": "string"},
     },
@@ -73,13 +75,20 @@ def _num(value, default: float = 0.0) -> float:
         return default
 
 
-def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) -> tuple[dict, list[str]]:
-    """Sửa được thì sửa (kẹp giây, đổi kiểu hình), không được thì bỏ đoạn; trả bảng đã sửa + cảnh báo."""
+def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, script: list[str] | None = None,
+             locked: bool = False, fill_gaps: bool = True) -> tuple[dict, list[str]]:
+    """Sửa được thì sửa (kẹp giây, đổi kiểu hình), không được thì bỏ đoạn; trả bảng đã sửa + cảnh báo.
+
+    `script`: các câu kịch bản của chủ kênh; đoạn lời bình gắn `lines` {from, to} (đánh số từ 1).
+    `locked`: giọng là của chủ kênh, chữ lời bình luôn lấy từ kịch bản, đoạn không gắn câu nào bị bỏ.
+    `fill_gaps`: bảng do AI vừa viết: chữ lấy từ kịch bản, câu bị sót được chèn thành đoạn chữ động.
+    """
     ok_clips = usable_clips(clips)
     facts = {f["id"]: f for f in all_facts(outline or {})}
     warnings: list[str] = []
     out: list[dict] = []
     last_clip: tuple[str, float] | None = None  # (clip, giây ra) của đoạn clip gần nhất phía trước
+    used: set[int] = set()  # câu kịch bản đã có đoạn lời bình
     for raw in edit.get("segments") or []:
         seg = copy.deepcopy(raw) if isinstance(raw, dict) else {}
         sid = str(seg.get("id") or "?")
@@ -118,6 +127,17 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
             last_clip = (c["id"], t_out)
         elif kind == "narration":
             text = str(seg.get("text") or "").strip()
+            span = _script_span(seg.get("lines"), script, used) if script is not None else None
+            if script is not None and span is None and isinstance(seg.get("lines"), dict):
+                warnings.append(f"Bỏ đoạn {sid}: các câu kịch bản của đoạn này đã có ở đoạn khác.")
+                continue
+            if locked and span is None:
+                warnings.append(f"Bỏ đoạn {sid}: giọng là của bạn nên không thêm được lời bình ngoài kịch bản.")
+                continue
+            if span is not None:
+                used.update(range(span[0], span[1] + 1))
+                if locked or fill_gaps or not text:
+                    text = " ".join(script[span[0] - 1:span[1]])
             if not text:
                 warnings.append(f"Bỏ đoạn {sid}: lời bình trống.")
                 continue
@@ -152,6 +172,8 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
                     warnings.append(f"Đoạn {sid}: chưa có clip nào phía trước để dừng hình, đổi sang chữ động.")
                     visual = "kinetic"
             new = {"id": sid, "kind": "narration", "text": text, "visual": visual}
+            if span is not None:
+                new["lines"] = {"from": span[0], "to": span[1]}
             if fact:
                 new["fact"] = fact
             if seg.get("label"):
@@ -165,8 +187,52 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
             seg = {"id": sid, "kind": "chapter", "number": int(_num(seg.get("number"), 0)) or 1,
                    "title": str(seg.get("title") or "").strip() or "Untitled"}
         out.append(seg)
+    if script is not None:
+        _script_gaps(out, script, used, warnings, fill=fill_gaps)
     _fix_ids(out, renumber)
     return {**{k: v for k, v in edit.items() if k not in ("segments", "warnings")}, "version": 1, "segments": out}, warnings
+
+
+def _script_span(rng, script: list[str], used: set[int]) -> tuple[int, int] | None:
+    """Khoảng câu {from, to} còn dùng được: kẹp trong kịch bản, bỏ phần đầu đã dùng, dừng ở câu đã dùng."""
+    if not isinstance(rng, dict):
+        return None
+    a, b = max(1, int(_num(rng.get("from")))), min(len(script), int(_num(rng.get("to"))))
+    while a <= b and a in used:
+        a += 1
+    if a > b:
+        return None
+    end = a
+    while end + 1 <= b and end + 1 not in used:
+        end += 1
+    return a, end
+
+
+def _script_gaps(out: list[dict], script: list[str], used: set[int], warnings: list[str], *, fill: bool) -> None:
+    """Câu kịch bản chưa có trên bảng: báo, và (khi `fill`) chèn thành đoạn chữ động sau đoạn của câu liền trước."""
+    missing = [i for i in range(1, len(script) + 1) if i not in used]
+    runs: list[list[int]] = []
+    for i in missing:
+        if runs and runs[-1][-1] == i - 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    for run in runs:
+        a, b = run[0], run[-1]
+        name = f"L{a}" if a == b else f"L{a}–L{b}"
+        if not fill:
+            warnings.append(f"Câu {name} của kịch bản không còn trên bảng dựng.")
+            continue
+        warnings.append(f"Câu {name} của kịch bản bị sót, đã thêm thành đoạn chữ động.")
+        at = 0
+        for k, s in enumerate(out):
+            rng = s.get("lines") if s.get("kind") == "narration" else None
+            if rng and rng["from"] <= a - 1 <= rng["to"]:
+                at = k + 1
+                break
+        out.insert(at, {"id": "", "kind": "narration", "text": " ".join(script[a - 1:b]), "visual": "kinetic",
+                        "lines": {"from": a, "to": b}})
+        used.update(run)
 
 
 def _fix_ids(segments: list[dict], renumber: bool) -> None:
@@ -273,15 +339,20 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     if not ok:
         raise UserError("Chưa có clip nào dùng được. Làm bước Nhận clip trước.")
     material, warnings = _material_warnings(ok, v.channel.target_minutes)
-    system, task = prompts.load("edit")
     target = "–".join(str(x) for x in v.channel.target_minutes)
-    prompt = prompts.fill(task, topic=v.topic, angle=outline.get("angle", ""), thesis=" ".join(outline.get("thesis", [])),
-                          target=target, material=f"{material:.1f}", chapters=_chapters_text(outline),
-                          facts=_facts_text(outline), clips=_clips_text(v, ok))
+    script, locked = _own(v)
+    values = dict(topic=v.topic, angle=outline.get("angle", ""), target=target, material=f"{material:.1f}",
+                  chapters=_chapters_text(outline), facts=_facts_text(outline), clips=_clips_text(v, ok))
+    if script is not None:
+        system, task = prompts.load("edit-own")
+        prompt = prompts.fill(task, script="\n".join(f"L{i}: {line}" for i, line in enumerate(script, 1)), **values)
+    else:
+        system, task = prompts.load("edit")
+        prompt = prompts.fill(task, thesis=" ".join(outline.get("thesis", [])), **values)
     log(f"AI đang viết bảng dựng từ {len(ok)} clip ({material:.1f} phút)…")
     raw = ask_step(cfg, "edit", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.style()),
                    schema=EDIT_SCHEMA)
-    edit, problems = validate(raw, clips, outline, renumber=True)
+    edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
     edit["warnings"] = warnings + problems
     write_json_atomic(v.path("edit.json"), edit)
     s = stats(edit, clips, {}, outline)
@@ -302,10 +373,19 @@ def read_edit(v: Video) -> dict:
     return edit
 
 
+def _own(v: Video) -> tuple[list[str] | None, bool]:
+    """Các câu kịch bản của chủ kênh (nếu có) và chữ lời bình có bị khoá không (giọng là của chủ kênh)."""
+    from dclip import own
+
+    text = own.read_script(v)
+    return (own.script_lines(text) if text else None), bool(text) and own.has_own_voice(v)
+
+
 def save_edit(v: Video, edit: dict) -> dict:
     """Lưu bảng dựng chủ kênh sửa tay: kiểm trước, bước sau đã xong thành cần chạy lại."""
     outline, clips = _load_inputs(v)
-    fixed, warnings = validate(edit, clips, outline)
+    script, locked = _own(v)
+    fixed, warnings = validate(edit, clips, outline, script=script, locked=locked, fill_gaps=False)
     fixed["warnings"] = warnings
     write_json_atomic(v.path("edit.json"), fixed)
     mark_later_stale(v, "edit")
@@ -319,6 +399,11 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
     if idx is None:
         raise UserError(f"Không có đoạn {segment_id} trong bảng dựng.")
     ok = usable_clips(clips)
+    script, locked = _own(v)
+    old = edit["segments"][idx]
+    if locked and old.get("kind") == "narration":
+        note = (note.strip() + " " if note.strip() else "") + (
+            "The narration text is the owner's recorded voice: keep `text` exactly, change only the visual.")
     system, task = prompts.load("rewrite")
     compact = "\n".join(json.dumps(s, ensure_ascii=False) for s in edit["segments"])
     prompt = prompts.fill(task, topic=v.topic, facts=_facts_text(outline), clips=_clips_text(v, ok),
@@ -329,9 +414,14 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
                    schema=REWRITE_SCHEMA)
     new = dict(raw.get("segment") or {})
     new["id"] = segment_id
+    if script is not None and old.get("lines") and new.get("kind") == "narration":
+        if locked:
+            new["text"] = " ".join(script[old["lines"]["from"] - 1:old["lines"]["to"]])
     one, problems = validate({"segments": [new]}, clips, outline)
     if not one["segments"]:
         raise UserError("AI viết lại đoạn này không dùng được: " + "; ".join(problems))
+    if script is not None and old.get("lines") and one["segments"][0].get("kind") == "narration":
+        one["segments"][0]["lines"] = dict(old["lines"])
     edit["segments"][idx] = one["segments"][0]
     edit["warnings"] = [w for w in edit.get("warnings", []) if segment_id not in w] + problems
     write_json_atomic(v.path("edit.json"), edit)

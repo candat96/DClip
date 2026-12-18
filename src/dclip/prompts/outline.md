@@ -12,7 +12,7 @@ Topic: {{topic}}
 Owner's notes: {{notes}}
 Reference links from the owner (read them first if any):
 {{links}}
-
+{{script}}
 Research the story with web search. Then return the outline as JSON:
 
 - `angle`: one sentence, the specific tension of the story.

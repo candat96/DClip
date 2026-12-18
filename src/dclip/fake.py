@@ -27,6 +27,7 @@ QUOTES = ["Prices on the shelf did not match the register in one of every four s
 FAKE_PAGE = "<html><body><p>" + "</p><p>".join(QUOTES[:2]) + "</p></body></html>"
 LINE = "so I went to the register and the price was totally different from the tag on the shelf".split()
 _CLIP_HEAD = re.compile(r"^### (k\d+) \(([\d.]+) s", re.M)
+_SCRIPT_LINE = re.compile(r"^L(\d+): ", re.M)
 
 
 def _outline(prompt: str) -> dict:
@@ -91,6 +92,16 @@ def _edit(prompt: str) -> dict:
     if len(clips) > 1:
         segs.append(say("But shoppers keep finding them.", "broll", broll={"clip": clips[1][0], "in": 0.0}))
     segs.append(say("Check the receipt before you leave the store.", "kinetic"))
+    script = len(_SCRIPT_LINE.findall(prompt))
+    if script:  # kịch bản của chủ kênh: chia các câu lần lượt cho các đoạn lời bình, không gửi chữ
+        narr = [s for s in segs if s["kind"] == "narration"][:script]
+        segs = [s for s in segs if s["kind"] != "narration" or s in narr]
+        start = 1
+        for k, s in enumerate(narr):
+            end = start + (script - start + 1) // (len(narr) - k) - 1
+            s.pop("text")
+            s["lines"] = {"from": start, "to": max(start, end)}
+            start = max(start, end) + 1
     return {"segments": segs}
 
 
@@ -114,12 +125,29 @@ def fake_ask(prompt: str, *, schema=None, **_kw) -> dict:
     raise ValueError("Chế độ giả không biết trả lời câu hỏi này.")
 
 
+def _own_script(path: Path) -> list[str]:
+    """Giọng cả bài của chủ kênh (voice/goc/ca-bai.mp3): lời chép giả đọc đúng kịch bản bên cạnh, nếu có."""
+    if path.name != "ca-bai.mp3":
+        return []
+    script = path.parent.parent.parent / "script.txt"
+    return script.read_text(encoding="utf-8").split() if script.is_file() else []
+
+
 def fake_transcribe(path, cfg) -> list[Word]:
     """Lời chép giả trải đều theo độ dài file, 2,6 từ mỗi giây."""
     try:
         length = probe(Path(path)).duration
-    except Exception:  # noqa: BLE001 — file hỏng: không có lời
-        return []
+    except Exception:  # noqa: BLE001 — file chỉ có tiếng (giọng), hay file hỏng: không có lời
+        from dclip.voice import audio_duration
+
+        try:
+            length = audio_duration(Path(path))
+        except Exception:  # noqa: BLE001
+            return []
+    said = _own_script(Path(path))
+    if said:
+        step = max(0.05, (length - 0.3) / len(said))
+        return [Word(w, round(0.2 + n * step, 2), round(0.2 + n * step + step * 0.8, 2)) for n, w in enumerate(said)]
     words, t, i = [], 0.2, 0
     while t + 0.3 < length:
         words.append(Word(LINE[i % len(LINE)], round(t, 2), round(t + 0.3, 2)))

@@ -90,12 +90,27 @@ def all_slots(outline: dict) -> list[dict]:
     return list(outline.get("hook_slots", [])) + [s for ch in outline.get("chapters", []) for s in ch.get("slots", [])]
 
 
+OWN_SCRIPT_NOTE = (
+    "\nThe owner's own script is below. It is the narration, word for word. Do not write a new story: take the angle, "
+    "thesis, chapters and clip slots from it (chapters follow the script's order), and facts only for numbers or "
+    "claims the script states — find the page that supports each.\n\n<script>\n{script}\n</script>\n")
+
+
 def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | None = None,
-                http: httpx.Client | None = None) -> dict:
+                http: httpx.Client | None = None, transcribe=None) -> dict:
+    from dclip import own, whisper
+
     set_step(v, "outline", "dang-chay")
+    try:
+        own.ensure_script(v, cfg, transcribe or whisper.transcribe, log=log)
+    except UserError as exc:
+        set_step(v, "outline", "loi", error=str(exc))
+        raise
+    script = own.read_script(v)
     system, task = prompts.load("outline")
     links = "\n".join(f"- {u}" for u in v.links) or "(none)"
-    prompt = prompts.fill(task, topic=v.topic, notes=v.notes or "(none)", links=links)
+    prompt = prompts.fill(task, topic=v.topic, notes=v.notes or "(none)", links=links,
+                          script=OWN_SCRIPT_NOTE.format(script=script) if script else "")
     log("AI đang nghiên cứu chủ đề và lập dàn ý (có thể mất vài phút)…")
     raw = ask_step(cfg, "outline", log=log, ask=ask, prompt=prompt,
                    system=prompts.fill(system, style=v.channel.style()), schema=OUTLINE_SCHEMA,
