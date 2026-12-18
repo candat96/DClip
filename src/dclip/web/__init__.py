@@ -238,8 +238,37 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         if isinstance(links, str):
             links = links.splitlines()
         v = create_video(channel(cid), str(body.get("topic") or ""), [str(x) for x in links], str(body.get("notes") or ""),
-                         today=date.today())
+                         today=date.today(), voice_mode=str(body.get("voice_mode") or ""))
         return video_summary(v)
+
+    @app.post("/api/channels/{cid}/videos/auto")
+    def post_auto_video(cid: str, body: dict | None = None) -> dict:
+        """✨ AI làm từ A–Z: tạo video, AI chọn chủ đề và chạy đến khi cần chủ kênh tải clip."""
+        body = body or {}
+        v = create_video(channel(cid), "", [], "", today=date.today(), auto=True,
+                         voice_mode=str(body.get("voice_mode") or ""), hint=str(body.get("hint") or ""))
+        job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes)
+        return {"video": video_summary(v), "job": job.to_json() if job else None}
+
+    def idle(v: Video) -> None:
+        job = st.jobs.get(job_key(v))
+        if job is not None and job.status in ("cho", "chay"):
+            raise UserError("Video này đang chạy một bước. Đợi xong hoặc bấm Dừng rồi thử lại.")
+
+    @app.post("/api/channels/{cid}/videos/{vid}/new-topic")
+    def post_new_topic(cid: str, vid: str, body: dict | None = None) -> dict:
+        from dclip.videos import save_video
+
+        v = video(cid, vid)
+        idle(v)
+        if not v.auto:
+            raise UserError("Chỉ video AI làm từ A–Z mới đổi chủ đề tự động được. Sửa chủ đề ở thẻ Dàn ý.")
+        if body and "hint" in body:
+            v.hint = str(body.get("hint") or "").strip()
+        v.topic, v.links, v.notes = "", [], ""
+        save_video(v)
+        job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes, start="outline")
+        return {"job": job.to_json() if job else None}
 
     @app.get("/api/channels/{cid}/videos/{vid}")
     def get_video(cid: str, vid: str) -> dict:
@@ -261,6 +290,13 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         if "links" in body:
             links = body["links"]
             v.links = [s.strip() for s in (links.splitlines() if isinstance(links, str) else links) if str(s).strip()]
+        if "voice_mode" in body and str(body["voice_mode"] or "") != v.voice_mode:
+            from dclip.videos import VOICE_MODES
+
+            if str(body["voice_mode"] or "") not in VOICE_MODES:
+                raise UserError("Cách đọc giọng không hợp lệ.")
+            v.voice_mode = str(body["voice_mode"] or "")
+            mark_later_stale(v, "edit")
         save_video(v)
         return v.to_json()
 
@@ -430,6 +466,29 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         logs: list[str] = []
         return rewrite_segment(v, st.cfg, gid, str(body.get("note") or ""), log=logs.append, ask=st.fakes.get("ask"))
 
+    @app.post("/api/channels/{cid}/videos/{vid}/edit/review")
+    def post_review(cid: str, vid: str) -> dict:
+        from dclip.edit import review_board
+
+        v = video(cid, vid)
+        idle(v)
+        edit = review_board(v, st.cfg, log=lambda m: None, ask=st.fakes.get("ask"))
+        if edit.get("review"):
+            mark_later_stale(v, "edit")
+        return edit
+
+    @app.get("/api/channels/{cid}/videos/{vid}/publish")
+    def get_publish(cid: str, vid: str) -> Any:
+        from dclip.publish import read_publish
+
+        return read_publish(video(cid, vid))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/publish")
+    def post_publish(cid: str, vid: str) -> dict:
+        from dclip.publish import run_publish
+
+        return run_publish(video(cid, vid), st.cfg, log=lambda m: None, ask=st.fakes.get("ask"))
+
     @app.get("/api/channels/{cid}/videos/{vid}/edit/stats")
     def get_edit_stats(cid: str, vid: str) -> dict:
         v = video(cid, vid)
@@ -478,6 +537,16 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         v = video(cid, vid)
         data = await file.read()
         return save_upload(v, gid, data, Path(file.filename or "").suffix)
+
+    @app.post("/api/channels/{cid}/videos/{vid}/voice/{gid}/redo")
+    def post_voice_redo(cid: str, vid: str, gid: str, body: dict | None = None) -> dict:
+        from dclip.voice import redo_segment
+
+        v = video(cid, vid)
+        idle(v)
+        text = (body or {}).get("text")
+        return redo_segment(v, st.cfg, gid, text=str(text) if text is not None else None,
+                            client=st.fakes.get("client"), transcribe=st.fakes.get("transcribe"))
 
     # ---------- kịch bản và giọng của chủ kênh ----------
 

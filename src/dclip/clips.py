@@ -228,7 +228,9 @@ def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, tran
     """Bước Nhận clip: quét + chép lời + khung hình, lấy @tên từ link, rồi AI xem."""
     set_step(v, "clips", "dang-chay")
     if not any(p.suffix.lower() in media.VIDEO_EXTS for p in v.clips_dir.iterdir() if p.is_file()):
-        set_step(v, "clips", "cho-ban", why="Tải clip vào thư mục clips rồi bấm Nhận clip.")
+        set_step(v, "clips", "cho-ban", why=("Tải clip vào thư mục clips (từ khoá tìm clip ở thẻ Dàn ý) rồi bấm ▶ Chạy tiếp: "
+                                             "AI xem clip, dựng, soát, đọc giọng và xuất CapCut một mạch."
+                                             if v.auto else "Tải clip vào thư mục clips rồi bấm Nhận clip."))
         return read_index(v)
     index = scan_clips(v, cfg, log=log, probe=probe or media.probe, transcribe=transcribe or whisper.transcribe,
                        stop=stop)

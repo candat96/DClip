@@ -174,3 +174,227 @@ def test_segments_mode_voice_waits_for_uploads(cfg, channel, mp3_2s):
     assert client.calls == []
     st = read_state(v)["steps"]["voice"]
     assert st["status"] == "cho-ban" and "g02" in st["why"]
+
+
+# ---------- AI chọn chủ đề ----------
+
+AI_TOPIC = {"topic": "Insurers are dropping homes in Utah", "why_now": "Utah regulator report, 2026-11-30.",
+            "links": ["https://news.example/utah-insurance"], "notes": "Angle: renters vs owners."}
+
+
+def test_pick_topic(cfg, channel):
+    from dclip.outline import TOPIC_SCHEMA, pick_topic
+
+    create_video(channel, "Rent renewal letters", [], "", today=TODAY)
+    v = create_video(channel, "", [], "", today=TODAY, auto=True, hint="home insurance")
+    seen = []
+
+    def ask(prompt, **kw):
+        seen.append((prompt, kw))
+        return AI_TOPIC
+
+    pick_topic(v, cfg, log=lambda m: None, ask=ask)
+    prompt, kw = seen[0]
+    assert kw["schema"] is TOPIC_SCHEMA and "WebSearch" in kw["tools"]
+    assert "Rent renewal letters" in prompt and "home insurance" in prompt and "2026" in prompt
+    again = load_video(channel, v.id)
+    assert again.topic == AI_TOPIC["topic"] and again.links == AI_TOPIC["links"]
+    assert "Utah regulator" in again.notes and "renters vs owners" in again.notes
+
+
+def test_run_outline_picks_topic_when_auto(cfg, channel):
+    from dclip.outline import OUTLINE_SCHEMA, TOPIC_SCHEMA, run_outline
+
+    v = create_video(channel, "", [], "", today=TODAY, auto=True)
+    asked = []
+
+    def ask(prompt, *, schema=None, **kw):
+        asked.append(schema)
+        if schema is TOPIC_SCHEMA:
+            return AI_TOPIC
+        raise UserError("dừng thử")
+
+    with pytest.raises(UserError):
+        run_outline(v, cfg, log=lambda m: None, ask=ask)
+    assert asked == [TOPIC_SCHEMA, OUTLINE_SCHEMA]
+    assert load_video(channel, v.id).topic == AI_TOPIC["topic"]
+
+
+def test_pick_topic_rejects_empty(cfg, channel):
+    from dclip.outline import pick_topic
+
+    v = create_video(channel, "", [], "", today=TODAY, auto=True)
+    with pytest.raises(UserError, match="chủ đề"):
+        pick_topic(v, cfg, log=lambda m: None, ask=lambda p, **k: {"topic": " ", "why_now": "", "links": [], "notes": ""})
+
+
+# ---------- AI tự soát kịch bản ----------
+
+
+@pytest.fixture
+def board_video(channel):
+    from dclip.clips import save_index
+    from tests.test_edit import CLIPS, OUTLINE
+
+    v = create_video(channel, "Topic", [], "", today=TODAY)
+    save_index(v, CLIPS)
+    write_json_atomic(v.path("outline.json"), OUTLINE)
+    write_json_atomic(v.path("edit.json"), {"version": 1, "warnings": [], "segments": [
+        {"id": "g01", "kind": "narration", "text": "Prices are going absolutely insane right now everywhere.", "visual": "kinetic"},
+        {"id": "g02", "kind": "clip", "clip": "k01", "in": 0, "out": 5},
+        {"id": "g03", "kind": "narration", "text": "Nobody prints that loss on the receipt.", "visual": "kinetic"}],
+        "warnings": ["cảnh báo cũ"]})
+    return v
+
+
+def test_review_board_changes(cfg, board_video):
+    from dclip.edit import REVIEW_SCHEMA, review_board
+
+    seen = []
+
+    def ask(prompt, *, schema=None, **kw):
+        seen.append((prompt, schema))
+        return {"changes": [{"id": "g01", "text": "Shelf prices rose again this year.", "reason": "Bớt giật gân."},
+                            {"id": "g02", "text": "clips are not narration", "reason": "x"},
+                            {"id": "g99", "text": "unknown", "reason": "x"}]}
+
+    out = review_board(board_video, cfg, log=lambda m: None, ask=ask)
+    assert seen[0][1] is REVIEW_SCHEMA and "absolutely insane" in seen[0][0]
+    assert "cảnh báo cũ" in out["warnings"]
+    texts = {s["id"]: s.get("text") for s in out["segments"]}
+    assert texts["g01"] == "Shelf prices rose again this year." and texts["g03"].startswith("Nobody")
+    assert out["review"] == [{"id": "g01", "reason": "Bớt giật gân.",
+                              "before": "Prices are going absolutely insane right now everywhere."}]
+    assert read_json(board_video.path("edit.json")) == out
+    again = review_board(board_video, cfg, log=lambda m: None, ask=lambda p, **k: {"changes": []})
+    assert again["review"] == out["review"]  # lần soát sau không sửa gì: giữ lý do của lần trước
+
+
+def test_review_board_own_script_only_warns(cfg, board_video):
+    from dclip import own
+    from dclip.edit import review_board
+
+    own.save_script(board_video, "Prices are going absolutely insane right now everywhere. Nobody prints that loss on the receipt.")
+    ask = lambda p, **k: {"changes": [{"id": "g01", "text": "Calmer.", "reason": "Bớt giật gân."}]}
+    out = review_board(board_video, cfg, log=lambda m: None, ask=ask)
+    assert out["segments"][0]["text"].startswith("Prices are going")
+    assert any("g01" in w and "Bớt giật gân" in w for w in out["warnings"])
+
+
+def test_run_edit_reviews_when_auto(cfg, channel):
+    from dclip.clips import save_index
+    from dclip.edit import EDIT_SCHEMA, REVIEW_SCHEMA, run_edit
+    from tests.test_edit import AI_EDIT, CLIPS, OUTLINE
+
+    v = create_video(channel, "", [], "", today=TODAY, auto=True)
+    save_index(v, CLIPS)
+    write_json_atomic(v.path("outline.json"), OUTLINE)
+    asked = []
+
+    def ask(prompt, *, schema=None, **kw):
+        asked.append(schema)
+        return copy.deepcopy(AI_EDIT) if schema is EDIT_SCHEMA else {"changes": []}
+
+    run_edit(v, cfg, log=lambda m: None, ask=ask)
+    assert asked == [EDIT_SCHEMA, REVIEW_SCHEMA]
+    assert read_state(v)["steps"]["edit"]["status"] == "xong"  # không dừng chờ duyệt
+
+
+# ---------- thẻ Đăng ----------
+
+AI_PUBLISH = {"titles": ["Homeowners Are FURIOUS Over One Letter", "The Letter Came", "Dropped. No Claim."],
+              "thumbnail": {"texts": ["THE LETTER CAME!", "DROPPED!"], "image_prompt": "A man on a porch holding a letter."},
+              "description": "One envelope changed everything for these homeowners."}
+
+
+def test_publish(cfg, board_video):
+    from dclip.publish import PUBLISH_SCHEMA, read_publish, run_publish
+
+    edit = read_json(board_video.path("edit.json"))
+    edit["segments"].append({"id": "g04", "kind": "narration", "text": "A number.", "visual": "article", "fact": "f1"})
+    write_json_atomic(board_video.path("edit.json"), edit)
+    seen = []
+
+    def ask(prompt, *, schema=None, **kw):
+        seen.append((prompt, schema))
+        return AI_PUBLISH
+
+    out = run_publish(board_video, cfg, log=lambda m: None, ask=ask)
+    assert seen[0][1] is PUBLISH_SCHEMA and "Topic" in seen[0][0] and "Nobody prints" in seen[0][0]
+    assert out["titles"] == AI_PUBLISH["titles"] and out["thumbnail"]["texts"][0] == "THE LETTER CAME!"
+    d = out["description"]
+    assert d.startswith("One envelope") and board_video.channel.disclaimer in d
+    assert "Sources:" in d and "A — u" in d and "dropped claim" not in d and "B — u" not in d
+    assert read_publish(board_video) == out
+
+
+def test_publish_after_capcut_when_auto(cfg, channel):
+    from dclip.jobs import Jobs
+    from dclip.steps import continue_video
+
+    v = create_video(channel, "", [], "", today=TODAY, auto=True)
+    for s in ("outline", "clips", "edit", "voice", "capcut"):
+        set_step(v, s, "xong")
+    set_step(v, "capcut", "can-chay-lai")
+    write_json_atomic(v.path("outline.json"), {"topic": "T", "angle": "", "thesis": [], "hook_slots": [], "chapters": []})
+    write_json_atomic(v.path("edit.json"), {"version": 1, "warnings": [], "segments": []})
+    calls = []
+    import dclip.steps as steps
+
+    def fake_capcut(v, cfg, *, log):
+        set_step(v, "capcut", "xong")
+
+    def fake_publish(v, cfg, *, log, ask=None):
+        calls.append(v.id)
+
+    steps.RUNNERS["capcut"], old = fake_capcut, steps.RUNNERS["capcut"]
+    steps.PUBLISH, old_pub = fake_publish, steps.PUBLISH
+    try:
+        jobs = Jobs()
+        job = continue_video(v, cfg, jobs=jobs)
+        job.done.wait(10)
+    finally:
+        steps.RUNNERS["capcut"], steps.PUBLISH = old, old_pub
+    assert calls == [v.id]
+
+
+# ---------- chế độ giả ----------
+
+
+def test_fake_answers_new_questions(tmp_path):
+    from dclip.edit import REVIEW_SCHEMA
+    from dclip.fake import fake_ask, fake_transcribe
+    from dclip.outline import TOPIC_SCHEMA
+    from dclip.publish import PUBLISH_SCHEMA
+    from tests.conftest import _ff
+
+    topic = fake_ask("Owner's direction (may be empty): renters\nToday is 2026-12-18.", schema=TOPIC_SCHEMA)
+    assert "renters" in topic["topic"] and topic["why_now"]
+    seg = '{"id": "g02", "kind": "narration", "text": "One. Two more words here."}'
+    review = fake_ask(f"The cut list, one segment per line, in playback order:\n{seg}\n", schema=REVIEW_SCHEMA)
+    assert review["changes"] == [{"id": "g02", "text": "One.", "reason": review["changes"][0]["reason"]}]
+    pub = fake_ask('Write the YouTube package for the video "Big topic".', schema=PUBLISH_SCHEMA)
+    assert len(pub["titles"]) >= 3 and "Big topic" in pub["titles"][0]
+    (tmp_path / "voice").mkdir()
+    write_json_atomic(tmp_path / "edit.json", {"segments": [{"id": "g02", "kind": "narration", "text": "Hello there friend."}]})
+    _ff("-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "1.5", "-c:a", "libmp3lame", str(tmp_path / "voice" / "g02.mp3"))
+    words = fake_transcribe(tmp_path / "voice" / "g02.mp3", None)
+    assert [w.w for w in words] == ["Hello", "there", "friend."]
+
+
+def test_tts_keeps_uploaded_segment(cfg, tts_video, mp3_2s):
+    from dclip.voice import save_upload
+
+    client = FakeClient(mp3_2s)
+    run_voice(tts_video, cfg, log=lambda m: None, client=client, transcribe=echo_transcribe)
+    save_upload(tts_video, "g03", mp3_2s, ".wav")
+    assert read_state(tts_video)["steps"]["voice"]["status"] == "can-chay-lai"
+    client.calls.clear()
+    index = run_voice(tts_video, cfg, log=lambda m: None, client=client, transcribe=echo_transcribe)
+    assert client.calls == [] and index["items"]["g03"]["file"] == "voice/g03.wav"
+    assert index["items"]["g03"]["duration"] > 0 and index["items"]["g03"]["words"]
+    edit = read_json(tts_video.path("edit.json"))
+    edit["segments"][2]["text"] = "Second line, changed."
+    write_json_atomic(tts_video.path("edit.json"), edit)
+    run_voice(tts_video, cfg, log=lambda m: None, client=client, transcribe=echo_transcribe)
+    assert [c[0] for c in client.calls] == ["Second line, changed."]  # chữ đổi: file tải lên không còn đúng

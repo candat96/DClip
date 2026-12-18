@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -257,3 +258,68 @@ def test_web_script_and_own_voice(client, video_url, tmp_path):
     out = client.delete(f"{video_url}/own-voice").json()
     assert out["voice_files"] == [] and out["locked"] is False
     assert client.put(f"{video_url}/script", json={"text": ""}).json()["script"] is None
+
+
+@pytest.fixture
+def fake_client(cfg):
+    """App ở chế độ giả đầy đủ (AI, lời chép, giọng, trang web đều giả)."""
+    from dclip.fake import fakes
+
+    with TestClient(create_app(cfg, fakes=fakes(cfg)), base_url="http://127.0.0.1") as c:
+        yield c
+
+
+def test_web_auto_video_runs_until_clips(fake_client):
+    client = fake_client
+    ch = client.post("/api/channels", json={"name": "Kênh A-Z"}).json()
+    base = f"/api/channels/{ch['id']}/videos"
+    r = client.post(f"{base}/auto", json={"voice_mode": "segments", "hint": "renters"})
+    assert r.status_code == 200, r.text
+    vid = r.json()["video"]["id"]
+    data = _wait_idle(client, f"{base}/{vid}")
+    assert data["video"]["auto"] is True and data["video"]["voice_mode"] == "segments"
+    assert "renters" in data["video"]["topic"]
+    steps = data["state"]["steps"]
+    assert steps["outline"]["status"] == "xong" and steps["clips"]["status"] == "cho-ban"
+    # Chủ đề khác: chạy lại từ dàn ý với chủ đề mới
+    client.put(f"{base}/{vid}", json={"topic": "Old topic"})
+    r = client.post(f"{base}/{vid}/new-topic", json={"hint": "landlords"})
+    assert r.status_code == 200, r.text
+    data = _wait_idle(client, f"{base}/{vid}")
+    assert "landlords" in data["video"]["topic"] and data["video"]["hint"] == "landlords"
+
+
+def test_web_video_voice_mode(client):
+    ch = client.post("/api/channels", json={"name": "Kênh thử"}).json()
+    base = f"/api/channels/{ch['id']}/videos"
+    v = client.post(base, json={"topic": "T", "voice_mode": "tts"}).json()
+    assert v["voice_mode"] == "tts"
+    r = client.put(f"{base}/{v['id']}", json={"voice_mode": "segments"})
+    assert r.json()["voice_mode"] == "segments"
+    assert client.put(f"{base}/{v['id']}", json={"voice_mode": "x"}).status_code == 400
+
+
+def test_web_review_publish_redo(cfg, tmp_path):
+    from dclip.fake import FakeVoice, fake_ask, fake_transcribe
+    from dclip.store import write_json_atomic
+
+    app = create_app(cfg, fakes={"transcribe": fake_transcribe, "ask": fake_ask, "client": FakeVoice()})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        c.put(f"/api/channels/{ch['id']}", json={"voice": {"provider": "ai33", "voice_id": "v1", "speed": 1}})
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "Big topic"}).json()
+        url = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        folder = Path(c.get(url).json()["folder"])
+        write_json_atomic(folder / "outline.json", {"topic": "Big topic", "angle": "", "thesis": [], "hook_slots": [], "chapters": []})
+        write_json_atomic(folder / "edit.json", {"version": 1, "warnings": [], "segments": [
+            {"id": "g01", "kind": "narration", "text": "One. Two more words.", "visual": "kinetic"}]})
+        r = c.post(f"{url}/edit/review")
+        assert r.status_code == 200, r.text
+        assert r.json()["segments"][0]["text"] == "One." and r.json()["review"][0]["id"] == "g01"
+        assert c.get(f"{url}/publish").json() is None
+        pub = c.post(f"{url}/publish").json()
+        assert "Big topic" in pub["titles"][0] and c.get(f"{url}/publish").json() == pub
+        r = c.post(f"{url}/voice/g01/redo", json={"text": "A new line here."})
+        assert r.status_code == 200, r.text
+        assert r.json()["items"]["g01"]["check"] == ""
+        assert c.get(url + "/edit").json()["segments"][0]["text"] == "A new line here."

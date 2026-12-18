@@ -57,6 +57,14 @@ _SEGMENT = {
 EDIT_SCHEMA = {"type": "object", "properties": {"segments": {"type": "array", "items": _SEGMENT}},
                "required": ["segments"]}
 REWRITE_SCHEMA = {"type": "object", "properties": {"segment": _SEGMENT}, "required": ["segment"]}
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {"changes": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "text": {"type": "string"}, "reason": {"type": "string"}},
+        "required": ["id", "text", "reason"]}}},
+    "required": ["changes"],
+}
 
 
 def usable_fact(f: dict) -> bool:
@@ -355,6 +363,8 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
     edit["warnings"] = warnings + problems
     write_json_atomic(v.path("edit.json"), edit)
+    if v.auto:
+        edit = review_board(v, cfg, log=log, ask=ask)
     s = stats(edit, clips, {}, outline)
     log(f"Bảng dựng: {s['segments']} đoạn, khoảng {s['total_s'] / 60:.1f} phút, clip {s['clip_share']:.0%}.")
     for w in edit["warnings"]:
@@ -426,4 +436,44 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
     edit["warnings"] = [w for w in edit.get("warnings", []) if segment_id not in w] + problems
     write_json_atomic(v.path("edit.json"), edit)
     mark_later_stale(v, "edit")
+    return edit
+
+
+def review_board(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None) -> dict:
+    """AI soát lời bình của bảng dựng theo sổ phong cách và sửa đoạn chưa ổn. Kịch bản của chủ kênh thì chỉ gợi ý."""
+    outline, clips = _load_inputs(v)
+    edit = read_edit(v)
+    before = list(edit.get("warnings") or [])
+    script, _locked = _own(v)
+    ok = usable_clips(clips)
+    system, task = prompts.load("review")
+    compact = "\n".join(json.dumps(s, ensure_ascii=False) for s in edit["segments"])
+    prompt = prompts.fill(task, topic=v.topic, angle=outline.get("angle", ""), facts=_facts_text(outline),
+                          clips=_clips_text(v, ok), segments=compact)
+    log("AI đang soát lại lời bình…")
+    raw = ask_step(cfg, "review", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.style()),
+                   schema=REVIEW_SCHEMA)
+    by_id = {s["id"]: s for s in edit["segments"] if s.get("kind") == "narration"}
+    review, notes = [], []
+    for ch in raw.get("changes") or []:
+        seg = by_id.get(str(ch.get("id") or ""))
+        text, reason = str(ch.get("text") or "").strip(), str(ch.get("reason") or "").strip()
+        if seg is None or not text or text == seg.get("text"):
+            continue
+        if script is not None:
+            notes.append(f"Gợi ý soát kịch bản, đoạn {seg['id']}: {reason}")
+            continue
+        review.append({"id": seg["id"], "reason": reason, "before": seg.get("text", "")})
+        seg["text"] = text
+        log(f"Soát: sửa đoạn {seg['id']}: {reason}")
+    if review:
+        edit, problems = validate(edit, clips, outline, script=script, locked=_locked, fill_gaps=False)
+        notes += problems
+    ids = {s.get("id") for s in edit["segments"]}
+    earlier = [r for r in edit.get("review") or [] if r.get("id") in ids and r["id"] not in {x["id"] for x in review}]
+    edit["review"] = earlier + review
+    edit["warnings"] = list(dict.fromkeys(before + notes))
+    write_json_atomic(v.path("edit.json"), edit)
+    if not review and not notes:
+        log("Soát: lời bình ổn, không sửa gì.")
     return edit

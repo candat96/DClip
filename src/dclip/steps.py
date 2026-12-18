@@ -14,12 +14,14 @@ from dclip.export import run_capcut
 from dclip.jobs import UNEXPECTED, Job, Jobs
 from dclip.log import get_logger
 from dclip.outline import run_outline
+from dclip.publish import run_publish
 from dclip.videos import STEP_NAMES, STEPS, Video, read_state, set_step, stops_after
 from dclip.voice import run_voice
 
 _log = get_logger("steps")
 RUNNERS: dict[str, Callable[..., object]] = {"outline": run_outline, "clips": run_clips, "edit": run_edit,
                                              "voice": run_voice, "capcut": run_capcut}
+PUBLISH = run_publish  # video A–Z: sau CapCut thì AI viết luôn thẻ Đăng
 APPROVABLE = {"edit": "edit.json"}
 WAIT_AFTER = {"outline": ("clips", "Tải clip vào thư mục clips rồi bấm Nhận clip.")}
 
@@ -47,6 +49,14 @@ def _call(step: str, v: Video, cfg: Config, job: Job, fakes: dict | None) -> Non
     except Exception:
         set_step(v, step, "loi", error=UNEXPECTED)
         raise
+
+
+def _publish(v: Video, cfg: Config, job: Job, fakes: dict | None) -> None:
+    job.log("— Đăng —")
+    try:
+        PUBLISH(v, cfg, log=job.log, ask=(fakes or {}).get("ask"))
+    except UserError as exc:  # thẻ Đăng hỏng không làm hỏng video: bấm Viết lại ở thẻ Đăng
+        job.log(f"Chưa viết được thẻ Đăng: {exc}")
 
 
 def _log_path(v: Video, what: str):
@@ -90,6 +100,8 @@ def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = No
         while True:
             step = first.pop() if first else next_step(v)
             if step is None:
+                if v.auto:
+                    _publish(v, cfg, job, fakes)
                 job.log("Đã xong mọi bước.")
                 return
             _call(step, v, cfg, job, fakes)

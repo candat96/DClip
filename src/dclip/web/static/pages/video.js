@@ -5,9 +5,12 @@ import * as clips from "./clips.js";
 import * as edit from "./edit.js";
 import * as voice from "./voice.js";
 import * as capcut from "./capcut.js";
+import * as publish from "./publish.js";
 
-const TABS = { outline, clips, edit, voice, capcut };
-const TAB_TITLES = { outline: "Dàn ý & tìm clip", clips: "Clip", edit: "Bảng dựng", voice: "Giọng", capcut: "CapCut" };
+const TABS = { outline, clips, edit, voice, capcut, publish };
+const TAB_TITLES = { outline: "Dàn ý & tìm clip", clips: "Clip", edit: "Bảng dựng", voice: "Giọng", capcut: "CapCut", publish: "Đăng" };
+const VOICE_MODE_NAMES = { "": "theo kênh", tts: "giọng AI", segments: "tải từng đoạn" };
+const topicText = (v) => v.topic || "AI đang chọn chủ đề…";
 const POLL_MS = 1500;
 
 export async function render(root, vid, tab) {
@@ -24,7 +27,8 @@ export async function render(root, vid, tab) {
   let alive = true;
   const tabState = { dirty: false };
 
-  const title = h("h1", {}, data.video.topic);
+  const title = h("h1", {}, topicText(data.video));
+  const azBox = h("div");
   const strip = h("div", { class: "steps" });
   const why = h("div");
   const runBtn = h("button", { class: "primary", onclick: () => runOn() }, "▶ Chạy tiếp");
@@ -41,7 +45,9 @@ export async function render(root, vid, tab) {
     h("p", {}, h("a", { href: "#/videos" }, "← Video")),
     h("div", { class: "row between" }, h("div", { class: "grow" }, title,
       h("p", { class: "muted small" }, `${data.video.id} · thư mục: ${data.folder}`)),
+      data.video.auto ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
       h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề")),
+    azBox,
     strip,
     h("div", { class: "row" }, runBtn, stopBtn, rerun, jobLine,
       h("span", { class: "grow" }),
@@ -67,7 +73,11 @@ export async function render(root, vid, tab) {
         h("span", { class: "n" }, `Bước ${i + 1}`),
         h("span", { class: "name" }, TAB_TITLES[s]),
         h("span", { class: `badge ${st.status}` }, STATUS[st.status] || st.status));
-    }));
+    }), h("button", { class: `step extra${current === "publish" ? " on" : ""}`, onclick: () => showTab("publish") },
+      h("span", { class: "n" }, "Sau cùng"), h("span", { class: "name" }, "Đăng"),
+      h("span", { class: "badge" }, "tiêu đề · mô tả")));
+    title.textContent = topicText(data.video);
+    drawAz();
     const running = data.job && ["cho", "chay"].includes(data.job.status);
     runBtn.disabled = running || !data.next;
     stopBtn.disabled = !running;
@@ -80,6 +90,25 @@ export async function render(root, vid, tab) {
       if (st && st.status === "loi" && st.error) msgs.push(h("div", { class: "why loi" }, h("b", {}, `${STEP_NAMES[s]} lỗi: `), st.error));
     }
     why.replaceChildren(...msgs);
+  }
+
+  function drawAz() {
+    const v = data.video;
+    if (!v.auto) { azBox.replaceChildren(); return; }
+    azBox.replaceChildren(h("div", { class: "card az" },
+      h("b", {}, "✨ AI làm từ A–Z"),
+      v.hint ? h("span", { class: "muted" }, ` · hướng gợi ý: ${v.hint}`) : null,
+      v.notes ? h("p", { class: "small", style: { whiteSpace: "pre-wrap", margin: ".3rem 0 0" } }, v.notes) : null,
+      h("p", { class: "small muted", style: { margin: ".3rem 0 0" } },
+        "Việc của bạn: tải clip vào thư mục clips rồi bấm ▶ Chạy tiếp một lần. AI tự soát lời bình và giọng; xem các đoạn bị đánh dấu ở thẻ Giọng.")));
+  }
+
+  async function newTopic() {
+    const out = await ask("Chủ đề khác", [
+      { name: "hint", label: "Hướng gợi ý cho AI (để trống thì AI tự chọn)", value: data.video.hint || "" },
+    ], "Chọn lại");
+    if (!out) return;
+    if (await act(() => api("POST", `${base}/new-topic`, out), "AI đang tìm chủ đề khác…")) poll(true);
   }
 
   async function drawLog() {
@@ -146,10 +175,16 @@ export async function render(root, vid, tab) {
     const own = await api("GET", `${base}/own`).catch(() => null);
     if (!own) return;
     const scriptText = own.script ? `Kịch bản của bạn: ${own.lines} câu.` : "Kịch bản: AI viết.";
+    const mode = data.video.voice_mode || "";
     const voiceText = own.voice_files.length
       ? `Giọng của bạn: ${own.voice_files.length} file${own.locked ? ", chữ lời bình khoá theo giọng" : ""}.`
-      : "Giọng: đọc bằng giọng của kênh.";
-    ownCard.querySelector("summary").textContent = `Kịch bản & giọng · ${own.script ? "của bạn" : "AI viết"} · ${own.voice_files.length ? "giọng của bạn" : "giọng kênh"}`;
+      : null;
+    const modeSel = h("select", { "aria-label": "Cách đọc giọng", onchange: async (e) => {
+      const v = await act(() => api("PUT", base, { voice_mode: e.target.value }), "Đã đổi cách đọc giọng. Chạy lại từ bước Giọng.");
+      if (v) { data.video = v; drawOwn(); poll(); } else e.target.value = mode;
+    } }, Object.entries({ "": "Theo kênh", tts: "Giọng AI (khoá API)", segments: "Tải từng đoạn" })
+      .map(([value, label]) => h("option", { value, selected: value === mode }, label)));
+    ownCard.querySelector("summary").textContent = `Kịch bản & giọng · ${own.script ? "của bạn" : "AI viết"} · ${own.voice_files.length ? "file giọng cả bài" : VOICE_MODE_NAMES[mode]}`;
     const pick = h("input", { type: "file", multiple: true, accept: ".mp3,.wav,.m4a,.ogg,.flac,.aac", hidden: true,
       onchange: async (e) => {
         if (!e.target.files.length) return;
@@ -158,7 +193,8 @@ export async function render(root, vid, tab) {
         if (await act(() => api("POST", `${base}/own-voice`, fd), "Đã lưu file giọng. Chạy lại từ bước Giọng.")) { drawOwn(); poll(); }
       } });
     ownBox.replaceChildren(
-      h("div", { class: "grow" }, h("div", {}, scriptText), h("div", {}, voiceText)),
+      h("div", { class: "grow" }, h("div", {}, scriptText),
+        voiceText ? h("div", {}, voiceText) : h("label", { class: "inline" }, "Giọng: ", modeSel)),
       h("button", { class: "ghost", onclick: () => editScript(own.script || "") }, own.script ? "Sửa kịch bản" : "Dán kịch bản"),
       pick,
       h("button", { class: "ghost", onclick: () => pick.click() }, own.voice_files.length ? "Đổi file giọng" : "Dùng file giọng của tôi"),
@@ -186,7 +222,7 @@ export async function render(root, vid, tab) {
     ]);
     if (!out) return;
     const v = await act(() => api("PUT", base, out), "Đã lưu. Chạy lại Dàn ý nếu muốn AI dùng chủ đề mới.");
-    if (v) title.textContent = v.topic;
+    if (v) title.textContent = topicText(v);
     poll();
   }
 

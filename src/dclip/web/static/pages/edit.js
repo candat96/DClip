@@ -25,6 +25,7 @@ export async function render(el, ctx) {
 
   let segs = structuredClone(edit.segments);
   let warnings = edit.warnings || [];
+  let reviewed = Object.fromEntries((edit.review || []).map((r) => [r.id, r]));
   let dirty = false;
   let version = Date.now();
   const waiting = ctx.data.state.steps.edit.status === "cho-ban";
@@ -127,6 +128,8 @@ export async function render(el, ctx) {
     if (s.kind === "clip") body.append(clipEditor(s, set));
     else if (s.kind === "narration") body.append(narrationEditor(s, set));
     else body.append(chapterEditor(s, set));
+    const r = s.kind === "narration" && reviewed[s.id];
+    if (r) body.append(h("div", { class: "review-note", title: `Trước khi soát: ${r.before}` }, `🔍 AI soát đã sửa: ${r.reason}`));
     if (s.kind !== "clip") body.append(rewriteBox(s, i));
     return card;
   }
@@ -275,6 +278,7 @@ export async function render(el, ctx) {
   function load(e) {
     segs = structuredClone(e.segments);
     warnings = e.warnings || [];
+    reviewed = Object.fromEntries((e.review || []).map((r) => [r.id, r]));
     version = Date.now();
     clean();
     drawWarnings();
@@ -289,12 +293,24 @@ export async function render(el, ctx) {
     return true;
   }
 
+  async function review() {
+    if (dirty && !(await save())) return;
+    reviewBtn.disabled = true; reviewBtn.textContent = "AI đang soát…";
+    const out = await act(() => api("POST", `${ctx.base}/edit/review`));
+    reviewBtn.disabled = false; reviewBtn.textContent = "🔍 AI soát lại";
+    if (!out) return;
+    load(out);
+    const n = (out.review || []).length;
+    toast(n ? `AI đã sửa ${n} đoạn lời bình. Lý do ghi dưới từng đoạn.` : (locked ? "Kịch bản của bạn được giữ nguyên; gợi ý (nếu có) nằm trong phần cảnh báo." : "Lời bình ổn, AI không sửa gì."), "ok");
+  }
+
   async function approve() {
     if (dirty && !(await save())) return;
     const out = await act(() => api("POST", `${ctx.base}/approve/edit`), "Đã duyệt. Đang chạy tiếp…");
     if (out) ctx.refresh();
   }
 
+  const reviewBtn = h("button", { onclick: review, title: "AI đọc lại toàn bộ lời bình theo sổ phong cách: câu dài, lặp ý, giật gân, số liệu chưa kiểm, lời dẫn lệch clip" }, "🔍 AI soát lại");
   drawStats(stats);
   drawWarnings();
   drawList();
@@ -302,6 +318,7 @@ export async function render(el, ctx) {
     h("div", { class: "sticky-bar row" },
       h("button", { class: "primary", onclick: save }, "💾 Lưu"),
       h("button", { class: waiting ? "primary" : "", onclick: approve }, "✓ Duyệt & chạy tiếp"),
+      reviewBtn,
       dirtyMark,
       h("span", { class: "grow" }),
       h("span", { class: "small muted" }, waiting ? "Bảng dựng đang chờ bạn duyệt." : "")));

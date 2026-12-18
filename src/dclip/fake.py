@@ -16,9 +16,10 @@ import httpx
 from dclip.capcut.install import CapCutHome
 from dclip.clips import INSPECT_SCHEMA
 from dclip.config import Config
-from dclip.edit import EDIT_SCHEMA, REWRITE_SCHEMA
+from dclip.edit import EDIT_SCHEMA, REVIEW_SCHEMA, REWRITE_SCHEMA
 from dclip.media import probe, run_tool
-from dclip.outline import OUTLINE_SCHEMA
+from dclip.outline import OUTLINE_SCHEMA, TOPIC_SCHEMA
+from dclip.publish import PUBLISH_SCHEMA
 from dclip.whisper import Word
 
 QUOTES = ["Prices on the shelf did not match the register in one of every four stores checked.",
@@ -122,7 +123,52 @@ def fake_ask(prompt: str, *, schema=None, **_kw) -> dict:
         return _edit(prompt)
     if schema is REWRITE_SCHEMA:
         return _rewrite(prompt)
+    if schema is TOPIC_SCHEMA:
+        return _topic(prompt)
+    if schema is REVIEW_SCHEMA:
+        return _review(prompt)
+    if schema is PUBLISH_SCHEMA:
+        return _publish(prompt)
     raise ValueError("Chế độ giả không biết trả lời câu hỏi này.")
+
+
+def _topic(prompt: str) -> dict:
+    m = re.search(r"Owner's direction \(may be empty\): (.*)", prompt)
+    hint = m.group(1).strip() if m and m.group(1).strip() not in ("", "(none)") else "rising home costs"
+    return {"topic": f"Fake topic: Americans react to {hint}", "why_now": "Fake news report, 2026-12-01 (chế độ giả).",
+            "links": [], "notes": "Chế độ giả: chủ đề mẫu để thử luồng A–Z."}
+
+
+def _review(prompt: str) -> dict:
+    """Soát giả: đoạn lời bình đầu tiên có hơn một câu thì cắt còn câu đầu."""
+    for line in prompt.splitlines():
+        if not line.startswith("{"):
+            continue
+        seg = json.loads(line)
+        parts = re.split(r"(?<=[.!?])\s+", str(seg.get("text") or "").strip())
+        if seg.get("kind") == "narration" and len(parts) > 1:
+            return {"changes": [{"id": seg["id"], "text": parts[0], "reason": "Câu dài, cắt gọn (chế độ giả)."}]}
+    return {"changes": []}
+
+
+def _publish(prompt: str) -> dict:
+    m = re.search(r'video "(.*?)"', prompt)
+    topic = m.group(1) if m else "This story"
+    return {"titles": [f"{topic}: What Nobody Tells You", f"{topic} (Chế độ giả)", f"Why {topic} Matters"],
+            "thumbnail": {"texts": ["THEY SAID NO", "IT'S BACK"], "image_prompt": "A homeowner on a porch reading a letter."},
+            "description": f"A look at {topic}, through the people living it."}
+
+
+def _segment_text(path: Path) -> list[str]:
+    """Giọng một đoạn (voice/gNN.mp3): lời chép giả đọc đúng chữ của đoạn đó trong edit.json."""
+    if path.parent.name != "voice" or not re.fullmatch(r"g\d+", path.stem):
+        return []
+    try:
+        edit = json.loads((path.parent.parent / "edit.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    seg = next((s for s in edit.get("segments", []) if s.get("id") == path.stem), None)
+    return str(seg.get("text") or "").split() if seg else []
 
 
 def _own_script(path: Path) -> list[str]:
@@ -144,7 +190,7 @@ def fake_transcribe(path, cfg) -> list[Word]:
             length = audio_duration(Path(path))
         except Exception:  # noqa: BLE001
             return []
-    said = _own_script(Path(path))
+    said = _own_script(Path(path)) or _segment_text(Path(path))
     if said:
         step = max(0.05, (length - 0.3) / len(said))
         return [Word(w, round(0.2 + n * step, 2), round(0.2 + n * step + step * 0.8, 2)) for n, w in enumerate(said)]

@@ -19,7 +19,8 @@ DEFAULTS: dict[str, Any] = {
     "data_dir": "E:/DClip-data",
     "port": 8790,
     "ai": {
-        "engine_by_step": {"outline": "claude", "inspect": "antigravity", "edit": "claude", "rewrite": "claude"},
+        "engine_by_step": {"outline": "claude", "inspect": "antigravity", "edit": "claude", "rewrite": "claude",
+                           "topic": "claude", "review": "claude", "publish": "claude"},
         "model_by_engine": {"claude": "", "antigravity": ""},
         "fallback_on_quota": True,
         "timeout_seconds": 900,

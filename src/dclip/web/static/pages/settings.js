@@ -8,7 +8,8 @@ const KEY_NAMES = {
   NINEROUTER_API_KEY: "Khoá 9router",
   YOUTUBE_API_KEY: "Khoá YouTube Data API",
 };
-const STEP_LABELS = { outline: "Viết dàn ý", inspect: "Xem clip", edit: "Dựng bảng", rewrite: "Viết lại một đoạn" };
+const STEP_LABELS = { outline: "Viết dàn ý", inspect: "Xem clip", edit: "Dựng bảng", rewrite: "Viết lại một đoạn",
+  topic: "Chọn chủ đề (A–Z)", review: "Soát lời bình", publish: "Viết thẻ Đăng" };
 const ENGINES = [["claude", "Claude (lệnh claude)"], ["antigravity", "Antigravity (lệnh agy)"]];
 
 export async function render(root) {

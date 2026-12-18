@@ -45,6 +45,32 @@ Có giọng mà không dán kịch bản thì DClip dùng lời chép làm kịc
 
 Muốn đổi sau khi đã tạo video: mở thẻ **Kịch bản & giọng** trên trang video.
 
+## ✨ AI làm từ A–Z
+
+Ở trang Video, bấm **✨ AI làm từ A–Z**. Có thể gõ hướng chủ đề hoặc để trống, rồi chọn cách đọc giọng.
+
+1. AI đọc sổ phong cách của kênh và tìm tin mới, rồi chọn một chủ đề chưa làm. Lý do chọn và nguồn có ngày nằm ở ô A–Z trên trang video. Không ưng thì bấm **🎲 Chủ đề khác**.
+2. AI viết dàn ý và đưa từ khoá tìm clip, sau đó dừng chờ clip.
+3. **Việc của bạn:** tải clip vào thư mục `clips` rồi bấm **▶ Chạy tiếp** một lần.
+4. Phần còn lại AI làm một mạch:
+   - xem clip và dựng bảng;
+   - **tự soát lời bình**: sửa câu dài, ý lặp, chữ giật gân, số liệu chưa kiểm, lời dẫn lệch clip. Lý do ghi dưới từng đoạn;
+   - đọc giọng và **tự nghe lại**: đoạn thiếu chữ, sai số, đọc quá nhanh hay quá chậm, hoặc im lặng lâu sẽ được đọc lại tối đa 2 lần. Còn lỗi thì đoạn đó hiện đỏ ở thẻ Giọng;
+   - xuất bản nháp CapCut;
+   - viết thẻ **Đăng**: tiêu đề, chữ thumbnail, gợi ý ảnh, mô tả kèm nguồn và câu miễn trừ.
+
+Video A–Z không dừng chờ duyệt ở Dàn ý và Bảng dựng. Video thường vẫn dừng như cài ở trang Kênh.
+
+**Cách đọc giọng của từng video.** Chọn khi tạo video, hoặc đổi trong mục "Kịch bản & giọng" của trang video.
+- **Giọng AI (khoá API)**: dùng giọng đã chọn ở trang Kênh.
+- **Tải từng đoạn**: bạn tải file lên cho từng đoạn ở thẻ Giọng.
+- **File giọng cả bài**: DClip cắt file theo kịch bản.
+
+**Ở thẻ Giọng, mỗi đoạn có các nút:**
+- **🔁 Đọc lại**: đọc lại với cùng chữ; mỗi lần đọc là một lần tính tiền.
+- **✏ Sửa lời**: sửa chữ rồi đọc lại riêng đoạn đó.
+- **Tải file lên…**: dùng file của bạn cho đoạn này. File được giữ cho đến khi bạn đổi chữ của đoạn.
+
 ## Kiểm thử
 
 ```

@@ -217,7 +217,9 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
     for s in narr:
         h = sha1_text(f"{provider}|{voice_id}|{speed:g}|{s['text']}")
         item = items.get(s["id"])
-        if item and item.get("hash") == h and (v.folder / item["file"]).is_file():
+        if item and item.get("hash") in (h, _upload_hash(s["text"])) and (v.folder / item["file"]).is_file():
+            if not item.get("duration"):
+                _finish(v, cfg, item, transcribe, s["text"])
             continue
         src = by_hash.get(h)
         if src is not None:
@@ -252,7 +254,8 @@ def save_upload(v: Video, segment_id: str, data: bytes, suffix: str) -> dict:
     suffix = (suffix or "").lower()
     if suffix not in UPLOAD_TYPES:
         raise UserError(f"File giọng phải là một trong: {', '.join(UPLOAD_TYPES)}.")
-    if segment_id not in {s["id"] for s in _narrations(v)}:
+    seg = next((s for s in _narrations(v) if s["id"] == segment_id), None)
+    if seg is None:
         raise UserError(f"Đoạn {segment_id} không phải đoạn lời bình.")
     folder = voice_dir(v)
     folder.mkdir(exist_ok=True)
@@ -260,9 +263,15 @@ def save_upload(v: Video, segment_id: str, data: bytes, suffix: str) -> dict:
         old.unlink()
     (folder / f"{segment_id}{suffix}").write_bytes(data)
     index = read_voice_index(v)
-    index["items"][segment_id] = {"hash": "upload", "file": f"voice/{segment_id}{suffix}"}
+    index["items"][segment_id] = {"hash": _upload_hash(seg["text"]), "file": f"voice/{segment_id}{suffix}"}
     write_json_atomic(folder / "index.json", index)
+    mark_later_stale(v, "edit")  # bước Giọng chạy lại để đo file mới; CapCut làm lại
     return index
+
+
+def _upload_hash(text: str) -> str:
+    """File chủ kênh tải lên cho một đoạn: còn dùng khi chữ của đoạn chưa đổi, kể cả ở chế độ giọng AI."""
+    return "upload|" + sha1_text(text)
 
 
 def redo_segment(v: Video, cfg: Config, segment_id: str, *, text: str | None = None, client=None,
@@ -288,7 +297,7 @@ def redo_segment(v: Video, cfg: Config, segment_id: str, *, text: str | None = N
             if old and (v.folder / old["file"]).is_file():
                 set_aside(v.folder / old["file"], v.channel.trash / v.id / "voice")
             write_json_atomic(voice_dir(v) / "index.json", index)
-            mark_later_stale(v, "voice")
+            mark_later_stale(v, "edit")
             return index
     elif provider == "upload":
         raise UserError("Đoạn này dùng giọng bạn tải lên: bấm Tải file lên để thay file khác.")

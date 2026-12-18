@@ -133,3 +133,16 @@ dialog:has(.dlg.wide) { width: min(760px, 94vw); }
 input[type=color] { width: 4.5rem; height: 2.3rem; padding: .15rem; cursor: pointer; }
 #fake-banner { position: sticky; top: 0; z-index: 11; height: 2rem; line-height: 1.3rem; }
 body.fake .top { top: 2rem; }
+
+/* AI làm từ A–Z, thẻ Đăng, soát giọng */
+.step.extra { flex: .7; border-style: dashed; }
+.card.az { border-left: 4px solid var(--accent); padding: .6rem .9rem; margin: .4rem 0; }
+ul.publish, ol.publish { padding-left: 1.4rem; }
+ul.publish li, ol.publish li { margin: .25rem 0; }
+ul.publish li > *, ol.publish li > * { vertical-align: middle; }
+ul.publish li .grow, ol.publish li .grow { margin-right: .6rem; }
+textarea.mono { font-family: Consolas, ui-monospace, monospace; font-size: .85rem; }
+tr.bad td { background: var(--soft-err); }
+.check-bad { color: var(--err); font-weight: 600; }
+.seg-tools { display: flex; flex-wrap: wrap; gap: .3rem; }
+.review-note { font-size: .8rem; color: var(--muted); margin-top: .25rem; }

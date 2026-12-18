@@ -9,9 +9,10 @@ import httpx
 from dclip import prompts
 from dclip.ai import AskFn, ask_step
 from dclip.config import Config
+from dclip.errors import UserError
 from dclip.factcheck import UA, check_fact
 from dclip.store import write_json_atomic
-from dclip.videos import Video, set_step
+from dclip.videos import Video, list_videos, save_video, set_step
 
 _SLOT = {
     "type": "object",
@@ -90,6 +91,39 @@ def all_slots(outline: dict) -> list[dict]:
     return list(outline.get("hook_slots", [])) + [s for ch in outline.get("chapters", []) for s in ch.get("slots", [])]
 
 
+TOPIC_SCHEMA = {
+    "type": "object",
+    "properties": {"topic": {"type": "string"}, "why_now": {"type": "string"},
+                   "links": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}},
+    "required": ["topic", "why_now", "links", "notes"],
+}
+
+
+def pick_topic(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | None = None) -> Video:
+    """AI chọn chủ đề cho video tự động (tìm tin mới, tránh trùng video cũ của kênh) rồi ghi vào video.json."""
+    from datetime import date
+
+    done = [o.topic for o in list_videos(v.channel) if o.id != v.id and o.topic.strip()]
+    system, task = prompts.load("topic")
+    prompt = prompts.fill(task, channel=v.channel.name, today=date.today().isoformat(), hint=v.hint or "(none)",
+                          done="\n".join(f"- {t}" for t in done) or "(none yet)")
+    log("AI đang tìm tin mới để chọn chủ đề…")
+    raw = ask_step(cfg, "topic", log=log, ask=ask, prompt=prompt,
+                   system=prompts.fill(system, style=v.channel.style()), schema=TOPIC_SCHEMA,
+                   tools=("WebSearch", "WebFetch"))
+    topic = str(raw.get("topic") or "").strip()
+    if not topic:
+        raise UserError("AI không chọn được chủ đề. Bấm Chủ đề khác để thử lại, hoặc gõ chủ đề ở Sửa chủ đề.")
+    v.topic = topic
+    v.links = [str(u).strip() for u in raw.get("links") or [] if str(u).strip().startswith("http")][:5]
+    v.notes = "\n".join(x for x in (str(raw.get("why_now") or "").strip(), str(raw.get("notes") or "").strip()) if x)
+    save_video(v)
+    log(f"Chủ đề: {topic}")
+    if raw.get("why_now"):
+        log(f"Vì sao lúc này: {raw['why_now']}")
+    return v
+
+
 OWN_SCRIPT_NOTE = (
     "\nThe owner's own script is below. It is the narration, word for word. Do not write a new story: take the angle, "
     "thesis, chapters and clip slots from it (chapters follow the script's order), and facts only for numbers or "
@@ -102,6 +136,8 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
 
     set_step(v, "outline", "dang-chay")
     try:
+        if v.auto and not v.topic.strip():
+            pick_topic(v, cfg, log=log, ask=ask)
         own.ensure_script(v, cfg, transcribe or whisper.transcribe, log=log)
     except UserError as exc:
         set_step(v, "outline", "loi", error=str(exc))

@@ -7,20 +7,24 @@ export async function render(root) {
   add(root, 
     h("div", { class: "row between" },
       h("div", {}, h("h1", {}, "Video"), h("p", { class: "muted" }, `Kênh ${ch.name}`)),
-      h("button", { class: "primary", onclick: () => newVideo() }, "＋ Video mới")),
+      h("div", { class: "row" },
+        h("button", { class: "primary", onclick: () => autoVideo() }, "✨ AI làm từ A–Z"),
+        h("button", { onclick: () => newVideo() }, "＋ Video mới"))),
     list);
   const items = await act(() => api("GET", `/api/channels/${ch.id}/videos`));
   if (!items) return;
   if (!items.length) {
     list.replaceChildren(h("div", { class: "card empty" },
       h("p", {}, "Kênh này chưa có video nào."),
-      h("button", { class: "primary", onclick: () => newVideo() }, "＋ Video mới")));
+      h("div", { class: "row" },
+        h("button", { class: "primary", onclick: () => autoVideo() }, "✨ AI làm từ A–Z"),
+        h("button", { onclick: () => newVideo() }, "＋ Video mới"))));
     return;
   }
   list.replaceChildren(...items.map((v) => {
     const label = v.step ? `${STEP_NAMES[v.step]}: ${STATUS[v.step_status] || v.step_status}` : "Xong cả 5 bước";
     return h("a", { class: "card video-card", href: `#/video/${encodeURIComponent(v.id)}` },
-      h("h3", {}, v.topic),
+      h("h3", {}, v.auto ? "✨ " : "", v.topic || "AI đang chọn chủ đề…"),
       h("div", { class: "row between" },
         h("span", { class: "muted small" }, (v.created || "").slice(0, 10)),
         h("span", { class: `badge ${v.step ? v.step_status : "xong"}` }, label)));
@@ -35,10 +39,51 @@ function radios(name, options, picked, onchange) {
       onchange: () => onchange(value) }), " ", label)));
 }
 
+const VOICE_CHOICES = [["tts", "Giọng AI (khoá API)"], ["segments", "Tải từng đoạn"]];
+const VOICE_HELP = {
+  tts: "Đọc bằng giọng AI đã chọn ở trang Kênh (cần khoá ai33 hoặc MiniMax). AI tự nghe lại, đoạn đọc lỗi được đọc lại tối đa 2 lần.",
+  segments: "Bạn tự thu hoặc tạo giọng ở nơi khác, rồi tải file lên cho từng đoạn ở thẻ Giọng.",
+};
+const defaultVoice = () => (state.channel.voice?.provider === "upload" ? "segments" : "tts");
+
+function autoVideo() {
+  const dlg = document.getElementById("dialog");
+  let voiceMode = defaultVoice();
+  const hint = h("input", { type: "text", placeholder: "Để trống thì AI tự tìm. Ví dụ: home insurance, renters, grocery prices" });
+  const help = h("p", { class: "small muted" });
+  const drawHelp = () => { help.textContent = VOICE_HELP[voiceMode]; };
+  drawHelp();
+  const form = h("form", { method: "dialog", class: "dlg wide" },
+    h("h2", {}, "✨ AI làm từ A–Z"),
+    h("ol", { class: "small" },
+      h("li", {}, "AI đọc sổ phong cách của kênh, tìm tin mới và chọn chủ đề (tránh trùng video cũ, ghi rõ lý do và nguồn)."),
+      h("li", {}, "AI nghiên cứu, viết dàn ý và đưa từ khoá tìm clip."),
+      h("li", {}, h("b", {}, "Bạn tải clip"), " vào thư mục clips rồi bấm ▶ Chạy tiếp một lần."),
+      h("li", {}, "AI xem clip, dựng bảng, tự soát lời bình, đọc giọng và tự nghe lại, xuất CapCut, viết tiêu đề và mô tả.")),
+    h("label", {}, h("span", {}, "Hướng chủ đề (không bắt buộc)"), hint),
+    h("fieldset", {}, h("legend", {}, "Giọng"),
+      radios("az-voice", VOICE_CHOICES, voiceMode, (v) => { voiceMode = v; drawHelp(); }), help),
+    h("p", { class: "small muted" }, "Không dừng chờ duyệt ở Dàn ý và Bảng dựng. Bạn vẫn sửa được mọi thứ sau đó."),
+    h("div", { class: "row end" },
+      h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "Huỷ"),
+      h("button", { type: "submit", class: "primary" }, "Bắt đầu")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    dlg.close();
+    const out = await act(() => api("POST", `/api/channels/${state.channel.id}/videos/auto`, { voice_mode: voiceMode, hint: hint.value }),
+      "AI đang chọn chủ đề…");
+    if (out) location.hash = `#/video/${encodeURIComponent(out.video.id)}`;
+  });
+  dlg.replaceChildren(form);
+  dlg.onclose = null;
+  dlg.showModal();
+  hint.focus();
+}
+
 function newVideo() {
   const dlg = document.getElementById("dialog");
   let scriptMode = "ai";
-  let voiceMode = "tts";
+  let voiceMode = defaultVoice();
   const topic = h("input", { type: "text", required: true, placeholder: "Ví dụ: Walmart shelf price tags don't match the register" });
   const links = h("textarea", { rows: 2 });
   const notes = h("textarea", { rows: 2 });
@@ -70,7 +115,7 @@ function newVideo() {
     voiceBox.replaceChildren(...(voiceMode === "own"
       ? [voiceFiles, fileList, h("p", { class: "small muted" },
         "Một file cả bài, hoặc nhiều file ghép theo tên. DClip khớp giọng với kịch bản rồi cắt theo từng đoạn lời bình; chữ lời bình bị khoá theo giọng.")]
-      : [h("p", { class: "small muted" }, "Đọc bằng giọng đã chọn ở trang Kênh.")]));
+      : [h("p", { class: "small muted" }, VOICE_HELP[voiceMode])]));
   };
   draw();
   const form = h("form", { method: "dialog", class: "dlg wide" },
@@ -82,7 +127,7 @@ function newVideo() {
       radios("script-mode", [["ai", "AI viết"], ["own", "Kịch bản của tôi"]], scriptMode, (v) => { scriptMode = v; draw(); }),
       scriptBox),
     h("fieldset", {}, h("legend", {}, "Giọng"),
-      radios("voice-mode", [["tts", "Giọng của kênh"], ["own", "File giọng của tôi"]], voiceMode, (v) => { voiceMode = v; draw(); }),
+      radios("voice-mode", [...VOICE_CHOICES, ["own", "File giọng cả bài"]], voiceMode, (v) => { voiceMode = v; draw(); }),
       voiceBox),
     h("div", { class: "row end" },
       h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "Huỷ"),
@@ -93,7 +138,7 @@ function newVideo() {
     if (voiceMode === "own" && !voiceFiles.files.length) { toast("Chọn file giọng.", "err"); return; }
     dlg.close();
     const v = await act(() => api("POST", `/api/channels/${state.channel.id}/videos`,
-      { topic: topic.value, links: links.value, notes: notes.value }));
+      { topic: topic.value, links: links.value, notes: notes.value, voice_mode: voiceMode === "own" ? "" : voiceMode }));
     if (!v) return;
     const base = `/api/channels/${state.channel.id}/videos/${encodeURIComponent(v.id)}`;
     let ok = true;
