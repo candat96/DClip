@@ -398,3 +398,32 @@ def test_tts_keeps_uploaded_segment(cfg, tts_video, mp3_2s):
     write_json_atomic(tts_video.path("edit.json"), edit)
     run_voice(tts_video, cfg, log=lambda m: None, client=client, transcribe=echo_transcribe)
     assert [c[0] for c in client.calls] == ["Second line, changed."]  # chữ đổi: file tải lên không còn đúng
+
+
+def test_check_take_numbers_written_either_way():
+    """Whisper chép số bằng con số ("2 ,000"), lời bình viết bằng chữ, hay ngược lại: không phải lỗi đọc."""
+    def heard(s):
+        return _words(s)
+
+    text = "Two thousand miles away, the reason was wind and water."
+    assert check_take(text, heard("2 ,000 miles away, the reason was wind and water."), 4.0) == ""
+    text = "State Farm said it would not renew about 72,000 policies in California."
+    assert check_take(text, heard("State Farm said it would not renew about seventy-two thousand policies in California."), 5.0) == ""
+    text = "In 2018, the same number was 1.24%."
+    assert check_take(text, heard("In 2018, the same number was 1.24%."), 3.0) == ""
+    text = "One owner started calling agents the same afternoon."
+    assert check_take(text, heard("1 owner started calling agents the same afternoon."), 3.0) == ""
+    # chữ thật sự thiếu vẫn bị bắt
+    assert "khớp" in check_take("The quotes that did come back were often far higher than the old bill.",
+                                heard("The quotes came back."), 4.0)
+
+
+def test_tts_rechecks_kept_segments_for_free(cfg, tts_video, mp3_2s):
+    client = FakeClient(mp3_2s)
+    run_voice(tts_video, cfg, log=lambda m: None, client=client, transcribe=echo_transcribe)
+    index = read_json(tts_video.path("voice/index.json"))
+    index["items"]["g02"]["check"] = "dấu lỗi cũ"
+    write_json_atomic(tts_video.path("voice/index.json"), index)
+    client.calls.clear()
+    out = run_voice(tts_video, cfg, log=lambda m: None, client=client, transcribe=echo_transcribe)
+    assert client.calls == [] and out["items"]["g02"]["check"] == ""

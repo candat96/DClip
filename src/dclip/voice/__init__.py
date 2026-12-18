@@ -42,18 +42,63 @@ def provider_for(v: Video) -> str:
     return channel
 
 
+_SMALL = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                       "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), start=2)}
+_SCALE = {"hundred": 100, "thousand": 1000, "million": 10**6, "billion": 10**9}
+
+
+def _comparable(text: str) -> list[str]:
+    """Chữ để so lời bình với lời chép: số viết bằng chữ hay bằng con số ("Two thousand", "2,000", "2 ,000") đều
+    thành "2000"."""
+    import re
+
+    from dclip.own import _norm
+
+    text = re.sub(r"(\d)\s*,\s*(?=\d{3}(?!\d))", r"\1", text.lower())
+    out: list[str] = []
+    total = cur = 0
+    in_number = False
+
+    def flush() -> None:
+        nonlocal total, cur, in_number
+        if in_number:
+            out.append(str(total + cur))
+        total = cur = 0
+        in_number = False
+
+    for raw in text.replace("-", " ").split():
+        w = _norm(raw)
+        if w in _SMALL or w in _TENS:
+            cur += _SMALL.get(w, 0) + _TENS.get(w, 0)
+            in_number = True
+        elif w in _SCALE and in_number:
+            if w == "hundred":
+                cur *= 100
+            else:
+                total += cur * _SCALE[w]
+                cur = 0
+        else:
+            flush()
+            if w:
+                out.append(w)
+            continue
+        if raw[-1:] in ".,!?;:":  # dấu câu sau chữ số: hết con số
+            flush()
+    flush()
+    return out
+
+
 def check_take(text: str, words: list[dict], duration: float) -> str:
     """Soát một đoạn giọng theo lời chép. Trả vấn đề (tiếng Việt), hoặc "" khi ổn."""
     from difflib import SequenceMatcher
 
-    from dclip.own import _norm
-
-    want = [t for t in map(_norm, text.split()) if t]
+    want = _comparable(text)
     if not want:
         return ""
     if not words:
         return "Không nghe thấy chữ nào trong file giọng."
-    heard = [t for t in (_norm(str(w.get("w", ""))) for w in words) if t]
+    heard = _comparable(" ".join(str(w.get("w", "")) for w in words))
     same = sum(b.size for b in SequenceMatcher(None, want, heard, autojunk=False).get_matching_blocks())
     if same / len(want) < MIN_MATCH:
         return f"Giọng đọc thiếu hay sai chữ: chỉ khớp {same / len(want):.0%} lời bình."
@@ -220,6 +265,8 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
         if item and item.get("hash") in (h, _upload_hash(s["text"])) and (v.folder / item["file"]).is_file():
             if not item.get("duration"):
                 _finish(v, cfg, item, transcribe, s["text"])
+            else:  # soát lại bằng lời chép đã có: không tốn lần đọc nào
+                item["check"] = check_take(s["text"], item.get("words") or [], float(item["duration"]))
             continue
         src = by_hash.get(h)
         if src is not None:
