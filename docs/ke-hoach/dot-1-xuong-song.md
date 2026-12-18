@@ -442,3 +442,55 @@ Commit `feat: phụ đề theo clip, dừng hình, cân âm lượng, chuyển c
 - `test_build_timeline_pull_quote`
 
 Commit `feat: thẻ bài báo động, thẻ trích lời cạnh clip`.
+
+---
+
+## Bổ sung 2026-12-18 (2): kịch bản dán sẵn, giọng có sẵn
+
+Chủ kênh duyệt: hộp Video mới có thêm **kịch bản của bạn** (dán hoặc file .txt) và **giọng của bạn** (một file cả bài hoặc nhiều file ghép theo tên). Lời bình giữ đúng từng chữ. Có giọng của bạn thì chữ lời bình bị khoá. Có giọng mà không có kịch bản thì lấy lời chép làm kịch bản. Làm **trước** bước kiểm thật của Task 14.
+
+### Task 17: Kịch bản và giọng của bạn
+
+**Files:**
+- Create: `src/dclip/own.py`, `src/dclip/prompts/edit-own.md`.
+- Modify: `outline.py`, `prompts/outline.md`, `edit.py`, `voice/__init__.py`, `steps.py` (nếu cần), `fake.py`, `web/__init__.py`, `web/static/pages/videos.js`, `pages/video.js`, `pages/edit.js`.
+- Test: `tests/test_own.py`, `tests/test_web.py`.
+
+**Interfaces (`own.py`):**
+- `SCRIPT_FILE = "script.txt"`, thư mục giọng `voice/goc/`.
+- `save_script(v, text)`, `read_script(v) -> str | None`, `script_lines(text) -> list[str]` (theo đoạn rồi theo câu, giữ nguyên chữ).
+- `save_voice_parts(v, parts: list[tuple[str, bytes]])`: lưu `voice/goc/NN<đuôi>` theo thứ tự tên tự nhiên, thay bộ cũ. `has_own_voice(v) -> bool`.
+- `joined_voice(v) -> Path`: nối các phần thành `voice/goc/ca-bai.mp3`.
+- `voice_words(v, cfg, transcribe) -> list[Word]`: chép lời cả bài, lưu `voice/goc/words.json` theo hash các phần.
+- `ensure_script(v, cfg, transcribe, log)`: có giọng mà chưa có kịch bản thì ghi lời chép thành kịch bản.
+- `align(lines, words) -> (spans: list[tuple[float, float] | None], matched: float)`: mốc đầu và cuối từng câu kịch bản, cùng tỉ lệ chữ khớp.
+
+**Hành vi:**
+- **Dàn ý:** có kịch bản thì lời nhắc kèm kịch bản. AI chia chương, chỗ clip và số liệu theo kịch bản, không viết câu chuyện mới.
+- **Bảng dựng:** có kịch bản thì dùng `edit-own.md`. Kịch bản đưa vào dạng câu đánh số `L1…Ln`. Đoạn lời bình trả `lines: {from, to}`.
+  - `validate(..., script=lines)` điền `text` đúng chữ từ kịch bản.
+  - Bỏ phần chồng lên câu đã dùng. Câu bị sót thì chèn thành đoạn chữ động ngay sau đoạn trước nó, kèm cảnh báo.
+  - Có giọng của bạn mà đoạn lời bình không có `lines` thì bỏ đoạn, kèm cảnh báo. Lúc lưu bảng dựng, `text` luôn lấy lại từ `lines` (chữ bị khoá).
+- **Giọng:** có giọng của bạn thì không cần mã giọng.
+  - Chép lời cả bài, khớp với kịch bản. Khớp dưới 50% thì báo lỗi "Giọng không khớp kịch bản".
+  - Mỗi đoạn lời bình được cắt `voice/gNN.mp3` từ đầu câu `from` (lùi 0,08 giây) tới cuối câu `to` (thêm 0,15 giây, không quá đầu câu sau), kèm mốc chữ đã dời về 0.
+  - Đoạn nào cũng có hash `goc|…|from|to`, nên chạy lại không cắt lại.
+- **Web:** `GET/PUT …/script`, `POST …/own-voice` (nhiều file), `GET …/own` → `{script, voice_files, matched}`.
+- **Giao diện:**
+  - Hộp Video mới có mục Kịch bản (AI viết / dán / file .txt) và Giọng (giọng kênh / file của bạn).
+  - Trang video có thẻ "Kịch bản & giọng".
+  - Bảng dựng khoá ô chữ lời bình và ẩn "＋ Lời bình" khi có giọng của bạn.
+
+**Tests:**
+- `test_script_lines`
+- `test_save_voice_parts_order`
+- `test_align_spans`
+- `test_ensure_script_from_voice`
+- `test_outline_prompt_has_script`
+- `test_edit_own_fills_text_and_gaps`
+- `test_edit_own_voice_locks_text`
+- `test_voice_cuts_own_voice`
+- `test_voice_own_mismatch_error`
+- `test_web_script_and_own_voice`
+
+Commit `feat: kịch bản và giọng có sẵn`.
