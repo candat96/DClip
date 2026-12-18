@@ -13,3 +13,4 @@ DClip chép một phần code từ hai project khác của cùng chủ kênh r�
 | `src/dclip/capcut/writer.py` | DVideoPro `src/dungphim/capcut.py` phần `_Writer`, `write_draft` | 05d0204 |
 | `src/dclip/capcut/install.py` | DVideoPro `src/dungphim/capcut.py` phần đặt bản nháp (`find_capcut`, `install`…; file dấu `dclip.json`) | 05d0204 |
 | `src/dclip/timeline.py` (Key, Media, Clip, Timeline, measure_text) | DVideoPro `src/dungphim/desk.py` | 05d0204 |
+| `src/dclip/desktop.py` | DVideoPro `src/dungphim/desktop.py` (đổi tên, chỗ để, cách xem việc đang chạy; thêm `build_app`) | c313984 |
