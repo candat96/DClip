@@ -72,14 +72,23 @@ def next_step(v: Video) -> str | None:
     return next((s for s in STEPS if state[s]["status"] != "xong"), None)
 
 
-def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = None) -> Job | None:
-    """Chạy lần lượt từ bước đầu tiên chưa xong; dừng khi một bước chờ chủ kênh, lỗi, hoặc ở bước có trong `stop_after`."""
-    if next_step(v) is None:
-        return None
+def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = None, start: str | None = None) -> Job | None:
+    """Chạy lần lượt từ bước đầu tiên chưa xong (hoặc chạy lại từ `start`); dừng khi một bước chờ chủ kênh, lỗi,
+    hoặc ở bước có trong `stop_after`."""
+    if start is not None and start not in RUNNERS:
+        raise UserError(f"Không có bước '{start}'.")
+    if start is None:
+        step = next_step(v)
+        if step is None:
+            return None
+        if step in APPROVABLE and read_state(v)["steps"][step]["status"] == "cho-ban" and v.path(APPROVABLE[step]).is_file():
+            raise UserError(f"{STEP_NAMES[step]} đang chờ bạn duyệt. Bấm Duyệt & chạy tiếp ở thẻ {STEP_NAMES[step]}, "
+                            f"hoặc chọn Chạy lại từ {STEP_NAMES[step]} để AI làm lại.")
+    first = [start] if start else []
 
     def fn(job: Job) -> None:
         while True:
-            step = next_step(v)
+            step = first.pop() if first else next_step(v)
             if step is None:
                 job.log("Đã xong mọi bước.")
                 return
@@ -94,4 +103,5 @@ def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = No
                 job.log(f"Dừng sau bước {STEP_NAMES[step]} để chủ kênh xem.")
                 return
 
-    return jobs.submit(v.channel.id, job_key(v), fn, log_path=_log_path(v, "chay-tiep"), title="Chạy tiếp")
+    title = f"Chạy lại từ {STEP_NAMES[start]}" if start else "Chạy tiếp"
+    return jobs.submit(v.channel.id, job_key(v), fn, log_path=_log_path(v, "chay-tiep"), title=title)

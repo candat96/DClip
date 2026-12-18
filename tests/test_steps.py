@@ -130,3 +130,35 @@ def test_whisper_lock_shared_across_channels(cfg, sample_clips):
     assert len(spans) == 2
     (a0, a1), (b0, b1) = sorted(spans)
     assert b0 >= a1 - 1e-3
+
+
+def test_continue_from_step_reruns_it_then_goes_on(cfg, video):
+    calls = []
+
+    def ask(prompt, **kw):
+        calls.append(1)
+        return OUTLINE
+
+    video.channel.stop_after = []
+    save_channel(video.channel)
+    _done(continue_video(video, cfg, jobs=Jobs(), fakes={"ask": ask}))
+    assert len(calls) == 1
+    _done(continue_video(video, cfg, jobs=Jobs(), fakes={"ask": ask}, start="outline"))
+    assert len(calls) == 2  # bước đã xong vẫn chạy lại khi chọn "Chạy lại từ"
+    assert read_state(video)["steps"]["clips"]["status"] == "cho-ban"
+
+
+def test_continue_from_unknown_step(cfg, video):
+    with pytest.raises(UserError):
+        continue_video(video, cfg, jobs=Jobs(), start="render")
+
+
+def test_continue_never_rewrites_board_waiting_for_approval(cfg, video):
+    write_json_atomic(video.path("edit.json"), {"version": 1, "segments": [], "warnings": []})
+    for s in ("outline", "clips"):
+        set_step(video, s, "xong")
+    set_step(video, "edit", "cho-ban", why="Duyệt bảng dựng rồi bấm Duyệt & chạy tiếp.")
+    with pytest.raises(UserError) as err:
+        continue_video(video, cfg, jobs=Jobs())
+    assert "Duyệt & chạy tiếp" in str(err.value)
+    assert read_state(video)["steps"]["edit"]["status"] == "cho-ban"

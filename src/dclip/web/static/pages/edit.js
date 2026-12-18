@@ -1,0 +1,269 @@
+// Thẻ Bảng dựng: thanh tổng, danh sách đoạn (kéo đổi thứ tự, sửa, thêm, xoá), AI viết lại, Lưu, Duyệt & chạy tiếp.
+import { act, add, api, fmtNum, fmtTime, h, toast } from "../app.js";
+
+const KIND_NAMES = { clip: "Clip", narration: "Lời bình", chapter: "Chương" };
+const VISUAL_NAMES = { kinetic: "Chữ động", article: "Thẻ bài báo", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
+const STEP = 0.5;
+
+export async function render(el, ctx) {
+  const [edit, clipData, outline, stats] = await Promise.all([
+    act(() => api("GET", `${ctx.base}/edit`)),
+    act(() => api("GET", `${ctx.base}/clips`)),
+    act(() => api("GET", `${ctx.base}/outline`)),
+    api("GET", `${ctx.base}/edit/stats`).catch(() => null),
+  ]);
+  if (edit === undefined) return;
+  if (!edit) {
+    add(el, h("p", { class: "muted" }, "Chưa có bảng dựng. Nhận clip xong thì bấm ▶ Chạy tiếp để AI dựng."));
+    return;
+  }
+  const clips = Object.fromEntries((clipData?.clips || []).filter((c) => c.status === "da-xem" && !c.skip).map((c) => [c.id, c]));
+  const facts = [];
+  for (const c of outline?.chapters || []) for (const f of c.facts || []) facts.push(f);
+
+  let segs = structuredClone(edit.segments);
+  let warnings = edit.warnings || [];
+  let dirty = false;
+  let version = Date.now();
+  const waiting = ctx.data.state.steps.edit.status === "cho-ban";
+
+  const statBar = h("div", { class: "stats card" });
+  const warnBox = h("div");
+  const list = h("div");
+  const dirtyMark = h("span", { class: "dirty" });
+
+  const markDirty = () => { dirty = true; ctx.setDirty(true); dirtyMark.textContent = "● Chưa lưu"; };
+  const clean = () => { dirty = false; ctx.setDirty(false); dirtyMark.textContent = ""; };
+
+  function drawStats(s) {
+    if (!s) { statBar.replaceChildren(h("span", { class: "muted" }, "Chưa tính được tổng.")); return; }
+    const share = Math.round((s.clip_share || 0) * 100);
+    statBar.replaceChildren(
+      stat(fmtTime(s.total_s), "Tổng thời lượng (ước tính)"),
+      stat(`${share}% / ${100 - share}%`, "Clip / lời bình + chương"),
+      stat(String(s.segments), "Số đoạn"),
+      stat(String(s.missing_handles || 0), "Clip chưa có @tên", s.missing_handles ? "var(--warn)" : ""),
+      stat(String(s.unchecked_facts || 0), "Số liệu chưa kiểm", s.unchecked_facts ? "var(--warn)" : ""));
+  }
+
+  function drawWarnings() {
+    warnBox.replaceChildren(warnings.length ? h("ul", { class: "warn-list" }, warnings.map((w) => h("li", {}, w))) : "");
+  }
+
+  function drawList() {
+    list.replaceChildren(...segs.map((s, i) => segCard(s, i)),
+      h("div", { class: "row", style: { marginTop: ".6rem" } }, h("span", { class: "muted" }, "Thêm đoạn ở cuối:"),
+        addButtons(segs.length)));
+  }
+
+  function addButtons(at) {
+    const first = Object.keys(clips)[0] || "";
+    const add = (seg) => { segs.splice(at, 0, seg); markDirty(); drawList(); };
+    return [
+      h("button", { class: "small", disabled: !first, onclick: () => add({ id: "", kind: "clip", clip: first, in: 0, out: Math.min(5, clips[first]?.duration || 5), hook: false, label: "", fixes: [] }) }, "＋ Clip"),
+      h("button", { class: "small", onclick: () => add({ id: "", kind: "narration", text: "", visual: "kinetic", label: "" }) }, "＋ Lời bình"),
+      h("button", { class: "small", onclick: () => add({ id: "", kind: "chapter", number: segs.filter((x) => x.kind === "chapter").length + 1, title: "" }) }, "＋ Chương"),
+    ];
+  }
+
+  // ----- kéo đổi thứ tự (sự kiện con trỏ: chạy với chuột, bút, cảm ứng) -----
+  function startDrag(e, from, card) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    card.classList.add("dragging");
+    let target = null;
+    const cards = () => [...list.querySelectorAll(".seg")];
+    const onMove = (ev) => {
+      const over = document.elementsFromPoint(ev.clientX, ev.clientY).find((x) => x.classList && x.classList.contains("seg"));
+      for (const c of cards()) c.classList.remove("drop-before");
+      target = over ? cards().indexOf(over) : null;
+      if (over && target !== from) over.classList.add("drop-before");
+    };
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      card.classList.remove("dragging");
+      for (const c of cards()) c.classList.remove("drop-before");
+      if (target === null || target < 0 || target === from) return;
+      const [moved] = segs.splice(from, 1);
+      segs.splice(from < target ? target - 1 : target, 0, moved);
+      markDirty();
+      drawList();
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  }
+
+  function move(i, d) {
+    const j = i + d;
+    if (j < 0 || j >= segs.length) return;
+    [segs[i], segs[j]] = [segs[j], segs[i]];
+    markDirty();
+    drawList();
+  }
+
+  function segCard(s, i) {
+    const handle = h("div", { class: "handle", title: "Kéo để đổi thứ tự (thả lên đoạn nào thì chèn trước đoạn đó)" }, "⠿");
+    const body = h("div", { class: "body" });
+    const card = h("div", { class: `seg ${s.kind}` }, handle, body);
+    handle.addEventListener("pointerdown", (e) => startDrag(e, i, card));
+    const set = (k, v) => { s[k] = v; markDirty(); };
+
+    body.append(h("div", { class: "head" },
+      h("span", { class: "kind" }, `${i + 1}. ${KIND_NAMES[s.kind] || s.kind}`),
+      h("span", { class: "muted small" }, s.id || "mới"),
+      s.kind === "clip" ? h("span", { class: "muted small" }, `${fmtNum((s.out || 0) - (s.in || 0))} giây`) : null,
+      h("span", { class: "grow" }),
+      h("button", { class: "small ghost", title: "Lên", onclick: () => move(i, -1), disabled: i === 0 }, "↑"),
+      h("button", { class: "small ghost", title: "Xuống", onclick: () => move(i, 1), disabled: i === segs.length - 1 }, "↓"),
+      h("button", { class: "small danger", onclick: () => { segs.splice(i, 1); markDirty(); drawList(); } }, "Xoá")));
+
+    if (s.kind === "clip") body.append(clipEditor(s, set));
+    else if (s.kind === "narration") body.append(narrationEditor(s, set));
+    else body.append(chapterEditor(s, set));
+    if (s.kind !== "clip") body.append(rewriteBox(s, i));
+    return card;
+  }
+
+  function clipEditor(s, set) {
+    const c = clips[s.clip];
+    const player = h("video", { src: c ? `${ctx.base}/media/${s.clip}` : "", controls: true, preload: "metadata" });
+    const toIn = () => { if (player.readyState) player.currentTime = s.in || 0; };
+    player.addEventListener("loadedmetadata", toIn);
+    player.addEventListener("play", () => { if (player.currentTime < (s.in || 0) || player.currentTime >= s.out) player.currentTime = s.in || 0; });
+    player.addEventListener("timeupdate", () => { if (player.currentTime >= s.out) player.pause(); });
+    const timeBox = (key) => {
+      const input = h("input", { type: "number", step: "0.1", min: "0", value: s[key], "aria-label": key === "in" ? "Giây vào" : "Giây ra" });
+      const apply = (v) => {
+        const max = c ? c.duration : 9999;
+        v = Math.round(Math.min(max, Math.max(0, v)) * 10) / 10;
+        input.value = v; set(key, v); if (key === "in") toIn();
+        dur.textContent = `${fmtNum(s.out - s.in)} giây`;
+      };
+      input.addEventListener("change", () => apply(parseFloat(input.value) || 0));
+      return h("div", { class: "timebox" }, h("span", { class: "small muted" }, key === "in" ? "Vào" : "Ra"),
+        h("button", { class: "small", onclick: () => apply((s[key] || 0) - STEP) }, "−0,5"), input,
+        h("button", { class: "small", onclick: () => apply((s[key] || 0) + STEP) }, "+0,5"));
+    };
+    const dur = h("span", { class: "small muted" }, `${fmtNum(s.out - s.in)} giây`);
+    const pick = h("select", { "aria-label": "Clip", onchange: (e) => { set("clip", e.target.value); player.src = `${ctx.base}/media/${e.target.value}`; } },
+      Object.values(clips).map((x) => h("option", { value: x.id }, `${x.id} · ${fmtNum(x.duration)}s · ${(x.summary || "").slice(0, 50)}`)));
+    pick.value = s.clip;
+    return h("div", { class: "seg-cols" }, player,
+      h("div", { class: "stack" },
+        c ? null : h("p", { style: { color: "var(--err)" } }, `Clip ${s.clip} không dùng được nữa. Chọn clip khác.`),
+        pick,
+        h("div", { class: "row" }, timeBox("in"), timeBox("out"), dur),
+        h("label", {}, h("span", {}, "Nhãn bối cảnh (tuỳ chọn)"),
+          h("input", { type: "text", value: s.label || "", placeholder: "Walmart · Texas", oninput: (e) => set("label", e.target.value) })),
+        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: !!s.hook, onchange: (e) => set("hook", e.target.checked) }), "Đoạn mở đầu"),
+        c ? h("p", { class: "small muted" }, `@tên: ${c.handle || "chưa có"}`) : null,
+        (s.fixes || []).length ? h("p", { class: "small muted" }, "Sửa phụ đề: ", s.fixes.map((f) => `${f.from} → ${f.to}`).join("; ")) : null));
+  }
+
+  function preview(s) {
+    if (!s.id) return h("p", { class: "small muted" }, "Lưu để xem hình.");
+    return h("img", { class: "preview", src: `${ctx.base}/edit/${s.id}/preview.png?v=${version}`, alt: "Xem trước hình",
+      onerror: (e) => e.target.replaceWith(h("p", { class: "small muted" }, "Không vẽ được hình xem trước.")) });
+  }
+
+  function narrationEditor(s, set) {
+    const extra = h("div", { class: "stack" });
+    const drawExtra = () => {
+      extra.replaceChildren();
+      if (s.visual === "article" || s.visual === "quote") {
+        const pick = h("select", { "aria-label": "Số liệu", onchange: (e) => set("fact", e.target.value) },
+          h("option", { value: "" }, "— chọn số liệu —"),
+          facts.map((f) => h("option", { value: f.id }, `${f.id} · ${f.check === "da-kiem" || f.keep ? "" : "(chưa dùng được) "}${f.claim.slice(0, 70)}`)));
+        pick.value = s.fact || "";
+        extra.append(h("label", {}, h("span", {}, "Số liệu hiện trên thẻ"), pick));
+      }
+      if (s.visual === "broll") {
+        s.broll = s.broll || { clip: Object.keys(clips)[0] || "", in: 0 };
+        const pick = h("select", { "aria-label": "Clip nền", onchange: (e) => { s.broll.clip = e.target.value; markDirty(); } },
+          Object.values(clips).map((x) => h("option", { value: x.id }, `${x.id} · ${(x.summary || "").slice(0, 50)}`)));
+        pick.value = s.broll.clip;
+        extra.append(h("div", { class: "row" }, h("label", {}, h("span", {}, "Clip chạy không tiếng"), pick),
+          h("label", {}, h("span", {}, "Từ giây"), h("input", { type: "number", step: "0.5", min: "0", value: s.broll.in,
+            onchange: (e) => { s.broll.in = parseFloat(e.target.value) || 0; markDirty(); } }))));
+      }
+      if (s.visual === "kinetic" || !s.visual) {
+        extra.append(h("label", {}, h("span", {}, "Chữ nhỏ trên nền (tuỳ chọn)"),
+          h("input", { type: "text", value: s.label || "", placeholder: "ONE IN FOUR", oninput: (e) => set("label", e.target.value) })));
+      }
+    };
+    const words = h("span", { class: "small muted" });
+    const count = () => { const n = (s.text || "").trim().split(/\s+/).filter(Boolean).length; words.textContent = `${n} từ · khoảng ${fmtNum(n / 2.6)} giây`; };
+    const text = h("textarea", { rows: 3, value: s.text || "", "aria-label": "Lời bình", oninput: (e) => { set("text", e.target.value); count(); } });
+    count();
+    const visual = h("select", { "aria-label": "Kiểu hình", onchange: (e) => { set("visual", e.target.value); drawExtra(); } },
+      Object.entries(VISUAL_NAMES).map(([k, v]) => h("option", { value: k }, v)));
+    visual.value = s.visual || "kinetic";
+    drawExtra();
+    return h("div", { class: "seg-cols" }, preview(s),
+      h("div", { class: "stack" }, text, words, h("label", {}, h("span", {}, "Kiểu hình"), visual), extra));
+  }
+
+  function chapterEditor(s, set) {
+    return h("div", { class: "seg-cols" }, preview(s),
+      h("div", { class: "row" },
+        h("label", {}, h("span", {}, "Số chương"), h("input", { type: "number", min: "1", value: s.number, style: { width: "5rem" },
+          onchange: (e) => set("number", parseInt(e.target.value, 10) || 1) })),
+        h("label", { class: "grow" }, h("span", {}, "Tên chương"), h("input", { type: "text", value: s.title || "", oninput: (e) => set("title", e.target.value) }))));
+  }
+
+  function rewriteBox(s, i) {
+    const note = h("input", { type: "text", class: "grow", placeholder: "Ghi chú cho AI, ví dụ: ngắn hơn, nhắc số liệu f2", "aria-label": "Ghi chú viết lại" });
+    const btn = h("button", { class: "small", onclick: async () => {
+      if (!s.id || dirty) { if (!(await save())) return; }
+      const seg = segs[i]; // sau khi lưu, danh sách được nạp lại nhưng giữ thứ tự
+      btn.disabled = true; btn.textContent = "AI đang viết…";
+      const out = await act(() => api("POST", `${ctx.base}/edit/${seg.id}/rewrite`, { note: note.value }), "AI đã viết lại đoạn này.");
+      btn.disabled = false; btn.textContent = "✎ AI viết lại đoạn này";
+      if (out) load(out);
+    } }, "✎ AI viết lại đoạn này");
+    return h("div", { class: "row", style: { marginTop: ".5rem" } }, note, btn);
+  }
+
+  function load(e) {
+    segs = structuredClone(e.segments);
+    warnings = e.warnings || [];
+    version = Date.now();
+    clean();
+    drawWarnings();
+    drawList();
+    api("GET", `${ctx.base}/edit/stats`).then(drawStats, () => drawStats(null));
+  }
+
+  async function save() {
+    const out = await act(() => api("PUT", `${ctx.base}/edit`, { ...edit, segments: segs }), "Đã lưu bảng dựng.");
+    if (!out) return false;
+    load(out);
+    return true;
+  }
+
+  async function approve() {
+    if (dirty && !(await save())) return;
+    const out = await act(() => api("POST", `${ctx.base}/approve/edit`), "Đã duyệt. Đang chạy tiếp…");
+    if (out) ctx.refresh();
+  }
+
+  drawStats(stats);
+  drawWarnings();
+  drawList();
+  add(el, statBar, warnBox, list,
+    h("div", { class: "sticky-bar row" },
+      h("button", { class: "primary", onclick: save }, "💾 Lưu"),
+      h("button", { class: waiting ? "primary" : "", onclick: approve }, "✓ Duyệt & chạy tiếp"),
+      dirtyMark,
+      h("span", { class: "grow" }),
+      h("span", { class: "small muted" }, waiting ? "Bảng dựng đang chờ bạn duyệt." : "")));
+}
+
+function stat(value, label, color = "") {
+  return h("div", {}, h("b", { style: color ? { color } : {} }, value), h("span", {}, label));
+}

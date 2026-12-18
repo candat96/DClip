@@ -1,0 +1,167 @@
+"""Chế độ giả cho `python -m dclip serve --fake`: AI, Whisper, giọng, mạng và CapCut đều giả, không tốn tiền, không gọi ra ngoài.
+
+Câu trả lời của AI được dựng trong code (không đọc file mẫu) vì phải nhắc đúng mã clip có trong lời hỏi.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+
+from dclip.capcut.install import CapCutHome
+from dclip.clips import INSPECT_SCHEMA
+from dclip.config import Config
+from dclip.edit import EDIT_SCHEMA, REWRITE_SCHEMA
+from dclip.media import probe, run_tool
+from dclip.outline import OUTLINE_SCHEMA
+from dclip.whisper import Word
+
+QUOTES = ["Prices on the shelf did not match the register in one of every four stores checked.",
+          "Inspectors found overcharges averaging two dollars and thirty cents per item.",
+          "The company says the errors are rare and fixed as soon as they are found."]
+FAKE_PAGE = "<html><body><p>" + "</p><p>".join(QUOTES[:2]) + "</p></body></html>"
+LINE = "so I went to the register and the price was totally different from the tag on the shelf".split()
+_CLIP_HEAD = re.compile(r"^### (k\d+) \(([\d.]+) s", re.M)
+
+
+def _outline(prompt: str) -> dict:
+    def fact(n: int) -> dict:
+        return {"id": f"f{n}", "claim": QUOTES[n - 1][:60], "source_name": f"Báo giả {n}",
+                "url": f"https://bao-gia.example/bai-{n}", "date": f"2026-11-0{n}",
+                "quote": QUOTES[n - 1]}
+
+    def slot(n: int, stance: str, describe: str, query: str) -> dict:
+        return {"id": f"s{n}", "describe": describe, "want_seconds": [10, 25], "queries": [query, query + " tiktok"],
+                "stance": stance}
+
+    return {"angle": "Shelf tags lie more often than shoppers think.",
+            "thesis": ["Mismatched tags are common.", "Shoppers rarely notice.", "Stores fix it only when caught."],
+            "hook_slots": [slot(1, "complain", "Người mua quay cảnh giá kệ khác giá quầy", "walmart price tag wrong")],
+            "chapters": [
+                {"id": "c1", "title": "The tag says one thing", "point": "Tags and registers disagree.",
+                 "slots": [slot(2, "complain", "Người mua so giá kệ với hoá đơn", "price tag receipt different")],
+                 "facts": [fact(1), fact(2)]},
+                {"id": "c2", "title": "Who pays for the mistake", "point": "Shoppers pay unless they check.",
+                 "slots": [slot(3, "defend", "Nhân viên giải thích lỗi giá", "cashier explains price error")],
+                 "facts": [fact(3)]}]}
+
+
+def _inspect(prompt: str) -> dict:
+    out = []
+    for n, (kid, dur) in enumerate(_CLIP_HEAD.findall(prompt)):
+        d = float(dur)
+        out.append({"id": kid, "summary": f"(giả) Người mua kể chuyện giá sai, clip {kid}.", "speaker": "shopper",
+                    "place": "Walmart · Texas", "emotion": "angry",
+                    "best_lines": [{"start": 0.0, "end": round(min(d, 3.0), 2), "text": " ".join(LINE[:8])}],
+                    "handle": f"@nguoi_mua_{kid}" if n % 2 == 0 else "", "privacy": [], "fits_topic": True,
+                    "slot_guess": f"s{n % 3 + 1}"})
+    return {"clips": out}
+
+
+def _edit(prompt: str) -> dict:
+    clips = [(kid, float(d)) for kid, d in _CLIP_HEAD.findall(prompt)]
+    segs: list[dict] = [{"id": "", "kind": "chapter", "number": 1, "title": "The tag says one thing"}]
+
+    def clip(kid: str, d: float, label: str = "") -> dict:
+        return {"id": "", "kind": "clip", "clip": kid, "in": 0.0, "out": round(min(d, 6.0), 2), "hook": False,
+                "label": label, "fixes": []}
+
+    def say(text: str, visual: str, **extra) -> dict:
+        return {"id": "", "kind": "narration", "text": text, "visual": visual, **extra}
+
+    if clips:
+        segs.append(clip(*clips[0], label="Walmart · Texas"))
+    segs.append(say("She checked the tag. Then she checked the receipt. They did not match.", "kinetic",
+                    label="ONE IN FOUR"))
+    segs.append(say("State inspectors found the same thing in one of every four stores.", "article", fact="f1"))
+    for kid, d in clips[1:3]:
+        segs.append(clip(kid, d))
+    segs.append({"id": "", "kind": "chapter", "number": 2, "title": "Who pays for the mistake"})
+    segs.append(say("The company says errors are rare.", "quote", fact="f3"))
+    if len(clips) > 1:
+        segs.append(say("But shoppers keep finding them.", "broll", broll={"clip": clips[1][0], "in": 0.0}))
+    segs.append(say("Check the receipt before you leave the store.", "kinetic"))
+    return {"segments": segs}
+
+
+def _rewrite(prompt: str, note: str = "") -> dict:
+    m = re.search(r"Rewrite only this segment:\n(\{.*\})\n", prompt)
+    seg = json.loads(m.group(1)) if m else {"kind": "narration", "visual": "kinetic", "text": ""}
+    if seg.get("kind") == "narration":
+        seg["text"] = "(Viết lại) " + str(seg.get("text", ""))
+    return {"segment": seg}
+
+
+def fake_ask(prompt: str, *, schema=None, **_kw) -> dict:
+    if schema is OUTLINE_SCHEMA:
+        return _outline(prompt)
+    if schema is INSPECT_SCHEMA:
+        return _inspect(prompt)
+    if schema is EDIT_SCHEMA:
+        return _edit(prompt)
+    if schema is REWRITE_SCHEMA:
+        return _rewrite(prompt)
+    raise ValueError("Chế độ giả không biết trả lời câu hỏi này.")
+
+
+def fake_transcribe(path, cfg) -> list[Word]:
+    """Lời chép giả trải đều theo độ dài file, 2,6 từ mỗi giây."""
+    try:
+        length = probe(Path(path)).duration
+    except Exception:  # noqa: BLE001 — file hỏng: không có lời
+        return []
+    words, t, i = [], 0.2, 0
+    while t + 0.3 < length:
+        words.append(Word(LINE[i % len(LINE)], round(t, 2), round(t + 0.3, 2)))
+        t, i = t + 1 / 2.6, i + 1
+    return words
+
+
+@dataclass(frozen=True)
+class _Speech:
+    audio: bytes
+
+
+class FakeVoice:
+    """Giọng giả: im lặng dài theo số từ (2,6 từ mỗi giây)."""
+
+    def synthesize(self, text: str, *, voice_id: str = "", speed: float = 1.0) -> _Speech:
+        seconds = max(1.0, len(text.split()) / 2.6)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "im-lang.mp3"
+            run_tool(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t",
+                      f"{seconds:.2f}", "-q:a", "9", str(out)], timeout=60)
+            return _Speech(out.read_bytes())
+
+    def close(self) -> None:
+        pass
+
+
+def _fake_http() -> httpx.Client:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if "oembed" in str(request.url):
+            return httpx.Response(200, json={"author_unique_id": "nguoi_that", "author_name": "Người thật",
+                                             "author_url": "https://www.youtube.com/@nguoi_that"})
+        return httpx.Response(200, text=FAKE_PAGE, headers={"content-type": "text/html"})
+
+    return httpx.Client(transport=httpx.MockTransport(handle))
+
+
+def fake_capcut(base: Path) -> CapCutHome:
+    root = base / "CapCut" / "User Data" / "Projects" / "com.lveditor.draft"
+    root.mkdir(parents=True, exist_ok=True)
+    meta = root / "root_meta_info.json"
+    if not meta.is_file():
+        meta.write_text(json.dumps({"root_path": str(root), "all_draft_store": [], "draft_ids": 0}), encoding="utf-8")
+    return CapCutHome(base / "CapCut" / "Apps" / "CapCut.exe", root, meta)
+
+
+def fakes(cfg: Config) -> dict:
+    """Mọi thứ giả để tiêm vào các bước. CapCut giả nằm trong thư mục tạm của Windows."""
+    return {"ask": fake_ask, "transcribe": fake_transcribe, "client": FakeVoice(), "http": _fake_http(),
+            "home": fake_capcut(Path(tempfile.gettempdir()) / "DClip-gia"), "running": lambda: False}

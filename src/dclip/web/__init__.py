@@ -20,7 +20,8 @@ from dclip.clips import read_index, save_index, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
 from dclip.edit import read_edit, rewrite_segment, save_edit, stats
 from dclip.errors import UserError
-from dclip.export import capcut_home, exported_draft
+from dclip.capcut.install import draft_of
+from dclip.export import capcut_home
 from dclip.jobs import Jobs
 from dclip.links import search_links
 from dclip.log import get_logger
@@ -221,8 +222,9 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         return run_step(video(cid, vid), st.cfg, step, jobs=st.jobs, fakes=st.fakes).to_json()
 
     @app.post("/api/channels/{cid}/videos/{vid}/continue")
-    def post_continue(cid: str, vid: str) -> dict:
-        job = continue_video(video(cid, vid), st.cfg, jobs=st.jobs, fakes=st.fakes)
+    def post_continue(cid: str, vid: str, body: dict | None = None) -> dict:
+        start = (body or {}).get("from") or None
+        job = continue_video(video(cid, vid), st.cfg, jobs=st.jobs, fakes=st.fakes, start=start)
         return {"job": job.to_json() if job else None}
 
     @app.post("/api/channels/{cid}/videos/{vid}/approve/{step}")
@@ -436,14 +438,14 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     @app.get("/api/channels/{cid}/videos/{vid}/capcut")
     def get_capcut(cid: str, vid: str) -> dict:
         v = video(cid, vid)
-        home = capcut_home(st.cfg)
-        draft = exported_draft(v, st.cfg) if home else None
+        home = st.fakes.get("home") or capcut_home(st.cfg)
+        draft = draft_of(home, v.channel.id, v.id) if home else None
         return {"result": read_json(v.path("capcut.json")), "has_capcut": home is not None,
                 "draft": draft.as_posix() if draft else None}
 
     @app.post("/api/open-capcut")
     def post_open_capcut() -> dict:
-        home = capcut_home(st.cfg)
+        home = st.fakes.get("home") or capcut_home(st.cfg)
         if home is None or not home.exe.is_file():
             raise UserError("Không thấy CapCut trên máy. Mở CapCut bằng tay.")
         open_path(home.exe)
@@ -463,6 +465,13 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     @app.get("/")
     def index() -> FileResponse:
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+    @app.middleware("http")
+    async def _no_cache(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

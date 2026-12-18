@@ -192,3 +192,25 @@ def test_open_folder(client, video_url, monkeypatch):
 def test_index_page(client):
     r = client.get("/")
     assert r.status_code == 200 and "DClip" in r.text
+
+
+def test_continue_from_step(client, video_url):
+    r = client.post(f"{video_url}/continue", json={"from": "outline"})
+    assert r.status_code == 200 and r.json()["job"]["title"] == "Chạy lại từ Dàn ý"
+    _wait_idle(client, video_url)
+    assert client.post(f"{video_url}/continue", json={"from": "render"}).status_code == 400
+
+
+def test_capcut_status_uses_injected_home(cfg, tmp_path):
+    from tests.capcut_helpers import fake_capcut
+
+    home = fake_capcut(tmp_path / "cc")
+    with TestClient(create_app(cfg, fakes={"home": home})) as c:
+        ch = c.post("/api/channels", json={"name": "K"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T"}).json()
+        draft = home.draft_root / f"{v['id']}-dclip"
+        draft.mkdir()
+        (draft / "dclip.json").write_text(f'{{"channel": "{ch["id"]}", "slug": "{v["id"]}"}}', encoding="utf-8")
+        out = c.get(f"/api/channels/{ch['id']}/videos/{v['id']}/capcut").json()
+        assert out["has_capcut"] is True
+        assert out["draft"] == draft.as_posix()

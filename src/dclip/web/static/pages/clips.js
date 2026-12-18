@@ -1,0 +1,92 @@
+// Thẻ Clip: kéo thả, Nhận clip, bảng clip, ô clip còn thiếu.
+import { act, add, api, fmtNum, h, toast } from "../app.js";
+
+const CLIP_STATUS = { "moi": "Mới", "da-chep-loi": "Đã chép lời", "da-xem": "AI đã xem", "loi": "Lỗi" };
+const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"];
+
+export async function render(el, ctx) {
+  const data = await act(() => api("GET", `${ctx.base}/clips`));
+  if (!data) return;
+
+  const drop = h("div", { class: "drop" },
+    h("p", {}, h("b", {}, "Kéo thả file clip vào đây"), " hoặc "),
+    h("label", { class: "btn", style: { display: "inline-flex" } }, "Chọn file…",
+      h("input", { type: "file", multiple: true, accept: VIDEO_EXT.join(","), hidden: true, onchange: (e) => upload(e.target.files) })),
+    h("p", { class: "small" }, `Hoặc bỏ file thẳng vào thư mục: ${data.folder}`));
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); });
+
+  async function upload(files) {
+    const list = [...files].filter((f) => VIDEO_EXT.some((x) => f.name.toLowerCase().endsWith(x)));
+    if (!list.length) { toast("Không có file video nào (mp4, mov, m4v, webm, mkv, avi).", "err"); return; }
+    const form = new FormData();
+    for (const f of list) form.append("files", f, f.name);
+    toast(`Đang chép ${list.length} file…`);
+    const out = await act(() => api("POST", `${ctx.base}/clips/upload`, form));
+    if (out) { toast(`Đã thêm ${out.saved.length} file. Bấm Nhận clip.`, "ok"); ctx.refresh(); }
+  }
+
+  const receive = h("button", { class: "primary", onclick: async () => {
+    await act(() => api("POST", `${ctx.base}/run/clips`), "Đang nhận clip…");
+    ctx.refresh();
+  } }, "⤓ Nhận clip");
+
+  add(el, 
+    drop,
+    h("div", { class: "row", style: { margin: ".8rem 0" } }, receive,
+      data.new_files.length ? h("span", { class: "badge cho-ban" }, `${data.new_files.length} file mới chưa nhận: ${data.new_files.join(", ")}`) : null,
+      h("span", { class: "grow" }),
+      h("button", { class: "ghost", onclick: () => act(() => api("POST", `${ctx.base}/open-folder/clips`)) }, "📂 Mở thư mục clip")));
+
+  if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
+  else add(el, clipTable(data.clips, ctx));
+
+  if (data.missing_slots.length) {
+    add(el, h("h3", { style: { marginTop: "1rem" } }, "Ô còn thiếu clip"),
+      data.missing_slots.map((s) => h("div", { class: "slot" },
+        h("b", {}, `${s.id}: `), s.describe,
+        s.search.map((q) => h("div", {}, h("span", { class: "query" }, q.query),
+          h("div", { class: "links" }, q.links.map((l) => h("a", { href: l.url, target: "_blank", rel: "noopener" }, l.platform))))))));
+  }
+}
+
+function clipTable(list, ctx) {
+  const put = (c, body) => act(() => api("PUT", `${ctx.base}/clips/${c.id}`, body));
+  const rows = list.map((c) => {
+    const sheet = h("img", { class: "sheet", src: `${ctx.base}/sheet/${c.id}`, alt: `Khung hình clip ${c.id}`, loading: "lazy",
+      onclick: (e) => e.target.classList.toggle("big"), onerror: (e) => e.target.replaceWith(h("span", { class: "muted small" }, "chưa có ảnh")) });
+    const handle = h("input", { type: "text", value: c.handle || "", placeholder: "@tên", "aria-label": `@tên clip ${c.id}`,
+      onchange: async (e) => { const out = await put(c, { handle: e.target.value }); if (out) e.target.value = out.handle; } });
+    const url = h("input", { type: "text", value: c.source_url || "", placeholder: "https://www.tiktok.com/@…/video/…", "aria-label": `Link gốc clip ${c.id}` });
+    const getHandle = h("button", { class: "small", onclick: async () => {
+      const out = await act(() => api("POST", `${ctx.base}/clips/${c.id}/source`, { url: url.value }));
+      if (out) { handle.value = out.handle || ""; toast(out.handle ? `Đã lấy ${out.handle}.` : "Không lấy được @tên từ link này. Gõ tay.", out.handle ? "ok" : "err"); }
+    } }, "Lấy @tên");
+    url.addEventListener("change", () => put(c, { source_url: url.value }));
+    const skip = h("input", { type: "checkbox", checked: !!c.skip, "aria-label": `Bỏ clip ${c.id}`,
+      onchange: (e) => put(c, { skip: e.target.checked }).then(() => ctx.refresh()) });
+    let player = null;
+    const watch = h("button", { class: "small ghost", onclick: () => {
+      if (player) { player.remove(); player = null; return; }
+      player = h("video", { src: `${ctx.base}/media/${c.id}`, controls: true, style: { width: "220px", display: "block", marginTop: ".4rem" } });
+      watch.after(player);
+      player.play().catch(() => {});
+    } }, "▶ Xem");
+    return h("tr", { style: c.skip ? { opacity: ".5" } : {} },
+      h("td", {}, sheet, watch),
+      h("td", {}, h("b", {}, c.id), h("div", { class: "small muted" }, c.file.replace(/^clips\//, "")),
+        h("div", { class: "small" }, `${fmtNum(c.duration)} giây · ${c.width}×${c.height}${c.has_audio ? "" : " · không tiếng"}`),
+        h("span", { class: `badge ${c.status === "da-xem" ? "xong" : c.status === "loi" ? "loi" : ""}` }, CLIP_STATUS[c.status] || c.status)),
+      h("td", { style: { maxWidth: "22rem" } }, c.error ? h("p", { class: "small", style: { color: "var(--err)" } }, c.error) : null,
+        h("div", {}, c.summary || h("span", { class: "muted" }, "—")),
+        c.place ? h("div", { class: "small muted" }, c.place) : null,
+        c.slot_guess ? h("div", { class: "small muted" }, `Hợp ô ${c.slot_guess}${c.fits_topic === false ? " · lạc đề" : ""}`) : null,
+        (c.privacy || []).length ? h("div", { class: "small", style: { color: "var(--warn)" } }, "Riêng tư: ", c.privacy.join(", ")) : null),
+      h("td", {}, handle, h("div", { class: "small muted" }, c.handle_from ? `nguồn: ${c.handle_from}` : "")),
+      h("td", {}, url, h("div", { style: { marginTop: ".3rem" } }, getHandle)),
+      h("td", {}, h("label", { class: "inline" }, skip, "Bỏ")));
+  });
+  return h("table", {}, h("thead", {}, h("tr", {}, ["Khung hình", "Clip", "AI thấy gì", "@tên", "Link gốc", ""].map((t) => h("th", {}, t)))),
+    h("tbody", {}, rows));
+}
