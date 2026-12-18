@@ -257,6 +257,7 @@ function windowPing() {
 }
 windowPing();
 setInterval(windowPing, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) windowPing(); });
 window.addEventListener("pagehide", () => {
   if (navigator.sendBeacon) navigator.sendBeacon("/app/bye");
 });

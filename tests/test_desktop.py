@@ -347,3 +347,16 @@ def test_quit_request_stops_the_server_even_with_the_window_open(tmp_path):
     code = _run(tmp_path, make_app=lambda: app, server=server, launch=lambda cmd: process,
                 listening=lambda port: server.started is not None, clock=clock, sleep=sleep)
     assert code == 0 and server.stopped and clock() < 1010
+
+
+def test_quiet_window_is_not_closed():
+    """Cửa sổ bị che hay thu nhỏ lâu: trình duyệt ngừng nhắn vài phút. Chỉ tắt khi cửa sổ báo đóng (bye) hoặc im rất lâu."""
+    from types import SimpleNamespace
+
+    st = SimpleNamespace(last_ping=1000.0, last_bye=0.0)
+    assert desktop._window_still_open(st, 1000.0 + 10 * 60)  # im 10 phút: vẫn mở
+    assert not desktop._window_still_open(st, 1000.0 + desktop.PING_GRACE + 1)
+    assert desktop.PING_GRACE >= 30 * 60
+    st.last_bye = 1500.0  # đóng cửa sổ thật: tắt sau BYE_GRACE
+    assert desktop._window_still_open(st, 1500.0 + 1)
+    assert not desktop._window_still_open(st, 1500.0 + desktop.BYE_GRACE + 1)

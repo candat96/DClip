@@ -33,7 +33,9 @@ HOST = "127.0.0.1"
 PORT_TRIES = 10  # cổng mặc định bận vì chương trình khác: thử thêm chừng này cổng kế tiếp
 STARTUP_TIMEOUT = 30.0  # giây chờ máy chủ lên
 BYE_GRACE = 8.0  # cửa sổ báo đóng: chờ chừng này giây xem có cửa sổ nào khác còn nhắn không
-PING_GRACE = 90.0  # không nghe cửa sổ nhắn trong chừng này giây thì coi như đã đóng (cửa sổ thu nhỏ nhắn thưa hơn)
+# Không nghe cửa sổ nhắn trong chừng này giây thì coi như đã đóng. Để dài: cửa sổ bị che hay thu nhỏ lâu thì Chrome
+# ngừng chạy trang (đóng băng), không nhắn nữa. Đóng cửa sổ thật thì trang báo "bye" và DClip tắt sau BYE_GRACE.
+PING_GRACE = 30 * 60.0
 ICON_NAME = "dclip.ico"
 SHORTCUT_NAME = "DClip.lnk"
 
