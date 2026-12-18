@@ -214,3 +214,26 @@ def test_capcut_status_uses_injected_home(cfg, tmp_path):
         out = c.get(f"/api/channels/{ch['id']}/videos/{v['id']}/capcut").json()
         assert out["has_capcut"] is True
         assert out["draft"] == draft.as_posix()
+
+
+def test_preview_freeze_shows_clip_frame(client, video_url, sample_clips):
+    import io
+
+    from PIL import Image
+
+    from dclip.store import read_json, write_json_atomic
+
+    client.post(f"{video_url}/clips/upload", files=[("files", ("a.mp4", sample_clips["doc"].read_bytes(), "video/mp4"))])
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    folder = _put_outline(client, video_url)
+    index = read_json(folder / "clips" / "index.json")
+    index["clips"][0]["status"] = "da-xem"
+    write_json_atomic(folder / "clips" / "index.json", index)
+    edit = {"segments": [{"id": "g01", "kind": "clip", "clip": "k01", "in": 0, "out": 2},
+                         {"id": "g02", "kind": "narration", "text": "Frozen.", "visual": "freeze"}]}
+    out = client.put(f"{video_url}/edit", json=edit).json()
+    assert out["segments"][1]["freeze"] == {"clip": "k01", "at": 1.9}
+    png = client.get(f"{video_url}/edit/g02/preview.png")
+    assert png.status_code == 200
+    assert Image.open(io.BytesIO(png.content)).size == (720, 1280)

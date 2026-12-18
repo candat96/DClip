@@ -17,7 +17,8 @@ from dclip.videos import Video, mark_later_stale, set_step
 
 Log = Callable[[str], None]
 KINDS = ("clip", "narration", "chapter")
-VISUALS = ("kinetic", "article", "quote", "broll")
+VISUALS = ("kinetic", "freeze", "article", "quote", "broll")
+FREEZE_BEFORE_END = 0.1  # dừng hình lấy khung trước giây ra một chút cho chắc có hình
 WORDS_PER_SECOND = 2.6
 NARRATION_PAD = 0.25
 CHAPTER_SECONDS = 2.5
@@ -32,6 +33,7 @@ _SEGMENT = {
         "in": {"type": "number"},
         "out": {"type": "number"},
         "hook": {"type": "boolean"},
+        "captions": {"type": "boolean"},
         "label": {"type": "string"},
         "fixes": {"type": "array", "items": {"type": "object", "properties": {
             "from": {"type": "string"}, "to": {"type": "string"}}, "required": ["from", "to"]}},
@@ -40,6 +42,8 @@ _SEGMENT = {
         "fact": {"type": "string"},
         "broll": {"type": "object", "properties": {"clip": {"type": "string"}, "in": {"type": "number"}},
                   "required": ["clip", "in"]},
+        "freeze": {"type": "object", "properties": {"clip": {"type": "string"}, "at": {"type": "number"}},
+                   "required": ["clip", "at"]},
         "number": {"type": "integer"},
         "title": {"type": "string"},
     },
@@ -72,6 +76,7 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
     facts = {f["id"]: f for f in all_facts(outline or {})}
     warnings: list[str] = []
     out: list[dict] = []
+    last_clip: tuple[str, float] | None = None  # (clip, giây ra) của đoạn clip gần nhất phía trước
     for raw in edit.get("segments") or []:
         seg = copy.deepcopy(raw) if isinstance(raw, dict) else {}
         sid = str(seg.get("id") or "?")
@@ -91,9 +96,12 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
             if t_in >= t_out:
                 warnings.append(f"Bỏ đoạn {sid}: giây vào không nhỏ hơn giây ra.")
                 continue
+            captions = seg.get("captions")
             seg.update({"in": round(t_in, 2), "out": round(t_out, 2), "hook": bool(seg.get("hook")),
+                        "captions": bool(captions) if isinstance(captions, bool) else not c.get("has_captions"),
                         "fixes": [f for f in seg.get("fixes") or [] if isinstance(f, dict) and f.get("from")]})
-            seg = {k: seg[k] for k in ("id", "kind", "clip", "in", "out", "hook", "label", "fixes") if k in seg}
+            seg = {k: seg[k] for k in ("id", "kind", "clip", "in", "out", "hook", "captions", "label", "fixes") if k in seg}
+            last_clip = (c["id"], t_out)
         elif kind == "narration":
             text = str(seg.get("text") or "").strip()
             if not text:
@@ -117,6 +125,18 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
                     visual, broll = "kinetic", None
                 else:
                     broll = {"clip": bc["id"], "in": round(min(max(0.0, _num(broll.get("in"))), bc["duration"]), 2)}
+            freeze = None
+            if visual == "freeze":
+                want = seg.get("freeze") if isinstance(seg.get("freeze"), dict) else {}
+                fc = ok_clips.get(str(want.get("clip")))
+                if fc is not None:
+                    at = min(_num(want.get("at")), float(fc["duration"]) - FREEZE_BEFORE_END)
+                    freeze = {"clip": fc["id"], "at": round(max(0.0, at), 2)}
+                elif last_clip is not None:
+                    freeze = {"clip": last_clip[0], "at": round(max(0.0, last_clip[1] - FREEZE_BEFORE_END), 2)}
+                else:
+                    warnings.append(f"Đoạn {sid}: chưa có clip nào phía trước để dừng hình, đổi sang chữ động.")
+                    visual = "kinetic"
             new = {"id": sid, "kind": "narration", "text": text, "visual": visual}
             if fact:
                 new["fact"] = fact
@@ -124,6 +144,8 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False) 
                 new["label"] = str(seg["label"])
             if visual == "broll":
                 new["broll"] = broll
+            if visual == "freeze":
+                new["freeze"] = freeze
             seg = new
         else:
             seg = {"id": sid, "kind": "chapter", "number": int(_num(seg.get("number"), 0)) or 1,
@@ -200,7 +222,8 @@ def _clips_text(v: Video, ok: dict[str, dict]) -> str:
     for c in ok.values():
         best = "; ".join(f"[{b['start']:.1f}-{b['end']:.1f}] {b['text']}" for b in c.get("best_lines", []))
         blocks.append(f"### {c['id']} ({c['duration']:.1f} s, {c.get('handle') or 'no handle'}"
-                      f"{', off topic' if not c.get('fits_topic', True) else ''})\n"
+                      f"{', off topic' if not c.get('fits_topic', True) else ''}"
+                      f"{', burned-in captions' if c.get('has_captions') else ''})\n"
                       f"What happens: {c.get('summary', '')} Speaker: {c.get('speaker', '')}. Place: {c.get('place', '')}."
                       f" Fits slot: {c.get('slot_guess') or '-'}.\nBest lines: {best or '-'}\n"
                       f"Transcript:\n{transcript_text(read_words(v, c['id']), limit=4000)}")

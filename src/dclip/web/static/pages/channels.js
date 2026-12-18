@@ -17,6 +17,7 @@ export async function render(root) {
     speed: h("input", { type: "number", step: "0.05", min: "0.5", max: "1.5", value: ch.voice.speed ?? 1 }),
     accent: h("input", { type: "color", value: ch.brand.accent || "#F5C518" }),
     font: h("input", { type: "text", value: ch.brand.font || "Segoe UI" }),
+    freeze: h("select", {}, [["dim", "Làm tối (nền mờ, clip giữa)"], ["mono", "Đen trắng"]].map(([v, t]) => h("option", { value: v }, t))),
     rivals: h("textarea", { rows: 4, value: (ch.rivals || []).join("\n") }),
     min: h("input", { type: "number", min: "1", max: "120", value: ch.target_minutes[0], style: { width: "6rem" } }),
     max: h("input", { type: "number", min: "1", max: "120", value: ch.target_minutes[1], style: { width: "6rem" } }),
@@ -24,6 +25,7 @@ export async function render(root) {
     style: h("textarea", { rows: 18, value: styleData?.text || "", style: { fontFamily: "Consolas, monospace", fontSize: ".85rem" } }),
   };
   f.provider.value = ch.voice.provider || "ai33";
+  f.freeze.value = ch.brand.freeze || "dim";
   const stops = Object.fromEntries(["outline", "edit"].map((s) => [s, h("input", { type: "checkbox", checked: (ch.stop_after || []).includes(s) })]));
   for (const el of [...Object.values(f), ...Object.values(stops)]) el.addEventListener("input", mark);
 
@@ -31,7 +33,7 @@ export async function render(root) {
     const body = {
       name: f.name.value,
       voice: { provider: f.provider.value, voice_id: f.voice_id.value, speed: parseFloat(f.speed.value) || 1 },
-      brand: { accent: f.accent.value.toUpperCase(), font: f.font.value },
+      brand: { accent: f.accent.value.toUpperCase(), font: f.font.value, freeze: f.freeze.value },
       rivals: f.rivals.value.split("\n").map((x) => x.trim()).filter(Boolean),
       target_minutes: [parseInt(f.min.value, 10), parseInt(f.max.value, 10)],
       disclaimer: f.disclaimer.value,
@@ -56,7 +58,8 @@ export async function render(root) {
         field("Tên kênh", f.name),
         field("Độ dài mục tiêu (phút)", h("div", { class: "row" }, f.min, "đến", f.max)),
         field("Màu chủ", f.accent, "Màu tô trên thẻ bài báo và chữ động."),
-        field("Phông chữ", f.font, "Tên phông đã cài trong Windows."))),
+        field("Phông chữ", f.font, "Tên phông đã cài trong Windows."),
+        field("Lời bình đè lên clip", f.freeze, "Khi lời bình chạy trên khung clip đã dừng, khung đó tối đi hay chuyển đen trắng."))),
     h("div", { class: "card" }, h("h2", {}, "Giọng đọc"),
       h("div", { class: "grid2" },
         field("Nhà cung cấp", f.provider),

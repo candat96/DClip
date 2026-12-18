@@ -24,7 +24,7 @@ DEFAULT_DISCLAIMER = (
     "It is not financial or legal advice."
 )
 DEFAULT_VOICE = {"provider": "ai33", "voice_id": "", "speed": 1.0}
-DEFAULT_BRAND = {"accent": "#F5C518", "font": "Segoe UI"}
+DEFAULT_BRAND = {"accent": "#F5C518", "font": "Segoe UI", "freeze": "dim"}  # freeze: dim (tối đi) | mono (đen trắng)
 
 
 @dataclass

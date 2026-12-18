@@ -26,3 +26,4 @@ For each clip return:
 - `privacy`: list of risks visible in the frames: `child_face`, `plate`, `address`, `phone`, `name_badge`; empty if none.
 - `fits_topic`: false if the clip is off topic.
 - `slot_guess`: id of the slot this clip fits best, or "".
+- `has_captions`: true if the clip already has the spoken words burned in as on-screen subtitles (TikTok-style captions that follow the speech), false otherwise. A static title or sticker is not captions.

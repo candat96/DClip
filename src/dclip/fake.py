@@ -59,7 +59,7 @@ def _inspect(prompt: str) -> dict:
                     "place": "Walmart · Texas", "emotion": "angry",
                     "best_lines": [{"start": 0.0, "end": round(min(d, 3.0), 2), "text": " ".join(LINE[:8])}],
                     "handle": f"@nguoi_mua_{kid}" if n % 2 == 0 else "", "privacy": [], "fits_topic": True,
-                    "slot_guess": f"s{n % 3 + 1}"})
+                    "slot_guess": f"s{n % 3 + 1}", "has_captions": n % 3 == 1})
     return {"clips": out}
 
 
@@ -76,6 +76,8 @@ def _edit(prompt: str) -> dict:
 
     if clips:
         segs.append(clip(*clips[0], label="Walmart · Texas"))
+        segs.append(say("That receipt is the whole story.", "freeze",
+                        freeze={"clip": clips[0][0], "at": round(min(clips[0][1], 6.0), 2)}))
     segs.append(say("She checked the tag. Then she checked the receipt. They did not match.", "kinetic",
                     label="ONE IN FOUR"))
     segs.append(say("State inspectors found the same thing in one of every four stores.", "article", fact="f1"))

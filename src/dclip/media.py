@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
 from dclip.errors import UserError
 
@@ -123,3 +124,40 @@ def contact_sheet(path: Path, out: Path, *, every: float = 2.0, most: int = 24,
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out, "JPEG", quality=85)
     return times
+
+
+SILENT_LUFS = -69.0  # ebur128 báo -70 khi gần như im lặng
+
+
+def loudness(path: Path) -> float | None:
+    """Độ to tích hợp (LUFS) của tiếng trong file; None nếu không có tiếng hoặc im lặng."""
+    p = run_tool(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=framelog=quiet",
+                  "-f", "null", "-"], timeout=600)
+    found = re.findall(r"I:\s+(-?[\d.]+|-inf)\s+LUFS", p.stderr or "")
+    if p.returncode != 0 or not found or found[-1] == "-inf":
+        return None
+    value = float(found[-1])
+    return None if value <= SILENT_LUFS else round(value, 1)
+
+
+FREEZE_STYLES = ("dim", "mono", "none")
+
+
+def freeze_frame(path: Path, at: float, out: Path, *, style: str = "dim") -> Path:
+    """Một khung hình của clip ở giây `at` thành PNG: `dim` tối đi 45%, `mono` đen trắng và tối 25%."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.stem + ".raw.png")
+    for seek in (["-ss", f"{max(0.0, at):.3f}"], ["-sseof", "-0.3"]):  # gần cuối clip có khi không còn khung
+        run_tool(["ffmpeg", "-y", "-v", "error", *seek, "-i", str(path), "-frames:v", "1", str(tmp)], timeout=120)
+        if tmp.is_file() and tmp.stat().st_size:
+            break
+    else:
+        raise UserError(f"Không lấy được khung hình ở giây {at:.1f} của “{Path(path).name}”.")
+    img = Image.open(tmp).convert("RGB")
+    if style == "mono":
+        img = ImageEnhance.Brightness(img.convert("L").convert("RGB")).enhance(0.75)
+    elif style == "dim":
+        img = ImageEnhance.Brightness(img).enhance(0.55)
+    img.save(out, "PNG")
+    tmp.unlink(missing_ok=True)
+    return out

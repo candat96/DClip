@@ -10,14 +10,15 @@ from pathlib import Path
 
 from dclip.capcut.install import CAPCUT_OPEN, NO_CAPCUT, CapCutHome, capcut_running, draft_of, find_capcut, install
 from dclip.capcut.writer import write_draft
-from dclip.clips import read_index
+from dclip import media
+from dclip.clips import read_index, save_index
 from dclip.config import Config
 from dclip.edit import read_edit
 from dclip.errors import CapCutOpen, UserError
 from dclip.store import read_json, sha1_text, write_json_atomic
 from dclip.timeline import build_timeline
 from dclip.videos import Video, set_step
-from dclip.voice import read_voice_index
+from dclip.voice import read_voice_index, voice_dir
 
 Log = Callable[[str], None]
 STAGING = "capcut-tam"
@@ -45,8 +46,28 @@ def exported_draft(v: Video, cfg: Config) -> Path | None:
     return draft_of(home, v.channel.id, v.id) if home else None
 
 
+def measure_loudness(v: Video, *, log: Log, measure: Callable[[Path], float | None] = media.loudness) -> None:
+    """Đo độ to (LUFS) các clip và file giọng chưa đo, ghi vào clips/index.json và voice/index.json."""
+    index = read_index(v)
+    todo = [c for c in index.get("clips", []) if "lufs" not in c and not c.get("skip") and c.get("status") == "da-xem"]
+    voices = read_voice_index(v)
+    vtodo = [item for item in voices.get("items", {}).values() if "lufs" not in item]
+    if not todo and not vtodo:
+        return
+    log(f"Đo độ to của {len(todo)} clip và {len(vtodo)} file giọng để cân âm lượng…")
+    for c in todo:
+        c["lufs"] = measure(v.folder / c["file"]) if c.get("has_audio") else None
+    if todo:
+        save_index(v, index)
+    for item in vtodo:
+        item["lufs"] = measure(v.folder / item["file"])
+    if vtodo:
+        write_json_atomic(voice_dir(v) / "index.json", voices)
+
+
 def run_capcut(v: Video, cfg: Config, *, log: Log, home: CapCutHome | None = None,
-               running: Callable[[], bool] | None = None, stop=None) -> dict:
+               running: Callable[[], bool] | None = None, stop=None,
+               measure: Callable[[Path], float | None] | None = None) -> dict:
     set_step(v, "capcut", "dang-chay")
     if (running or capcut_running)():
         set_step(v, "capcut", "cho-ban", why=CAPCUT_OPEN)
@@ -56,6 +77,7 @@ def run_capcut(v: Video, cfg: Config, *, log: Log, home: CapCutHome | None = Non
         set_step(v, "capcut", "loi", error=NO_CAPCUT)
         raise UserError(NO_CAPCUT)
     try:
+        measure_loudness(v, log=log, measure=measure or media.loudness)
         log("Vẽ đồ hoạ và xếp dòng thời gian…")
         timeline = build_timeline(read_edit(v), read_index(v), read_voice_index(v), folder=v.folder, channel=v.channel,
                                   graphics_dir=v.folder / "graphics", outline=read_json(v.path("outline.json")))

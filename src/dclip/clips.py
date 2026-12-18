@@ -40,7 +40,7 @@ def _new_entry(cid: str, file: str, sha1: str) -> dict:
     return {"id": cid, "file": file, "sha1": sha1, "duration": 0.0, "width": 0, "height": 0, "has_audio": False,
             "status": "moi", "error": "", "handle": "", "source_url": "", "handle_from": "", "summary": "",
             "speaker": "", "place": "", "emotion": "", "best_lines": [], "privacy": [], "fits_topic": True,
-            "slot_guess": "", "skip": False}
+            "slot_guess": "", "skip": False, "has_captions": False}
 
 
 def _next_id(clips: list[dict]) -> str:
@@ -129,6 +129,7 @@ INSPECT_SCHEMA = {
                     "privacy": {"type": "array", "items": {"type": "string"}},
                     "fits_topic": {"type": "boolean"},
                     "slot_guess": {"type": "string"},
+                    "has_captions": {"type": "boolean"},
                 },
                 "required": ["id", "summary", "best_lines", "handle", "fits_topic", "slot_guess"],
             },
@@ -171,6 +172,7 @@ def _merge(c: dict, ans: dict) -> None:
     for key in ("summary", "speaker", "place", "emotion", "slot_guess"):
         c[key] = str(ans.get(key) or "")
     c["fits_topic"] = bool(ans.get("fits_topic", True))
+    c["has_captions"] = bool(ans.get("has_captions", False))
     c["privacy"] = [str(x) for x in ans.get("privacy") or []]
     lines = []
     for b in ans.get("best_lines") or []:

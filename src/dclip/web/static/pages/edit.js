@@ -2,7 +2,7 @@
 import { act, add, api, fmtNum, fmtTime, h, toast } from "../app.js";
 
 const KIND_NAMES = { clip: "Clip", narration: "Lời bình", chapter: "Chương" };
-const VISUAL_NAMES = { kinetic: "Chữ động", article: "Thẻ bài báo", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
+const VISUAL_NAMES = { freeze: "Dừng hình clip, làm tối", kinetic: "Chữ động", article: "Thẻ bài báo", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
 const STEP = 0.5;
 
 export async function render(el, ctx) {
@@ -60,7 +60,7 @@ export async function render(el, ctx) {
     const first = Object.keys(clips)[0] || "";
     const add = (seg) => { segs.splice(at, 0, seg); markDirty(); drawList(); };
     return [
-      h("button", { class: "small", disabled: !first, onclick: () => add({ id: "", kind: "clip", clip: first, in: 0, out: Math.min(5, clips[first]?.duration || 5), hook: false, label: "", fixes: [] }) }, "＋ Clip"),
+      h("button", { class: "small", disabled: !first, onclick: () => add({ id: "", kind: "clip", clip: first, in: 0, out: Math.min(5, clips[first]?.duration || 5), hook: false, captions: !clips[first]?.has_captions, label: "", fixes: [] }) }, "＋ Clip"),
       h("button", { class: "small", onclick: () => add({ id: "", kind: "narration", text: "", visual: "kinetic", label: "" }) }, "＋ Lời bình"),
       h("button", { class: "small", onclick: () => add({ id: "", kind: "chapter", number: segs.filter((x) => x.kind === "chapter").length + 1, title: "" }) }, "＋ Chương"),
     ];
@@ -161,6 +161,8 @@ export async function render(el, ctx) {
         h("label", {}, h("span", {}, "Nhãn bối cảnh (tuỳ chọn)"),
           h("input", { type: "text", value: s.label || "", placeholder: "Walmart · Texas", oninput: (e) => set("label", e.target.value) })),
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: !!s.hook, onchange: (e) => set("hook", e.target.checked) }), "Đoạn mở đầu"),
+        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: s.captions !== false, onchange: (e) => set("captions", e.target.checked) }),
+          "Thêm phụ đề", c?.has_captions ? h("span", { class: "small muted" }, " (clip đã có chữ in sẵn)") : null),
         c ? h("p", { class: "small muted" }, `@tên: ${c.handle || "chưa có"}`) : null,
         (s.fixes || []).length ? h("p", { class: "small muted" }, "Sửa phụ đề: ", s.fixes.map((f) => `${f.from} → ${f.to}`).join("; ")) : null));
   }
@@ -190,6 +192,17 @@ export async function render(el, ctx) {
         extra.append(h("div", { class: "row" }, h("label", {}, h("span", {}, "Clip chạy không tiếng"), pick),
           h("label", {}, h("span", {}, "Từ giây"), h("input", { type: "number", step: "0.5", min: "0", value: s.broll.in,
             onchange: (e) => { s.broll.in = parseFloat(e.target.value) || 0; markDirty(); } }))));
+      }
+      if (s.visual === "freeze") {
+        const prev = segs.slice(0, segs.indexOf(s)).reverse().find((x) => x.kind === "clip");
+        s.freeze = s.freeze || (prev ? { clip: prev.clip, at: Math.max(0, (prev.out || 0) - 0.1) } : { clip: Object.keys(clips)[0] || "", at: 0 });
+        const pick = h("select", { "aria-label": "Clip dừng hình", onchange: (e) => { s.freeze.clip = e.target.value; markDirty(); } },
+          Object.values(clips).map((x) => h("option", { value: x.id }, `${x.id} · ${(x.summary || "").slice(0, 50)}`)));
+        pick.value = s.freeze.clip;
+        extra.append(h("div", { class: "row" }, h("label", {}, h("span", {}, "Dừng ở clip"), pick),
+          h("label", {}, h("span", {}, "Ở giây"), h("input", { type: "number", step: "0.1", min: "0", value: s.freeze.at,
+            onchange: (e) => { s.freeze.at = parseFloat(e.target.value) || 0; markDirty(); } }))),
+          h("p", { class: "small muted" }, "Kiểu làm tối hay đen trắng chọn ở trang Kênh."));
       }
       if (s.visual === "kinetic" || !s.visual) {
         extra.append(h("label", {}, h("span", {}, "Chữ nhỏ trên nền (tuỳ chọn)"),

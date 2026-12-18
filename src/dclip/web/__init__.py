@@ -29,6 +29,7 @@ from dclip.media import VIDEO_EXTS
 from dclip.outline import all_facts, all_slots
 from dclip.steps import RUNNERS, approve, continue_video, job_key, next_step, run_step
 from dclip.store import read_json, write_json_atomic, write_text_atomic
+from dclip.timeline import freeze_png
 from dclip.videos import STEP_NAMES, STEPS, Video, create_video, list_videos, load_video, mark_later_stale, read_state
 from dclip.voice import read_voice_index, save_upload
 
@@ -402,8 +403,13 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             if s["id"] == gid:
                 break
         facts = {f["id"]: f for f in all_facts(read_json(v.path("outline.json")) or {})}
+        clips_by_id = {c["id"]: c for c in read_index(v).get("clips", [])}
+        frozen = (seg.get("freeze") or {}).get("clip") in clips_by_id
         if seg["kind"] == "chapter":
             path = graphics.chapter_card(chapter, seg["title"], out_dir=out)
+        elif seg.get("visual") == "freeze" and frozen:
+            path = freeze_png(v.folder, clips_by_id[seg["freeze"]["clip"]], seg["freeze"]["at"],
+                              style=str(v.channel.brand.get("freeze") or "dim"), graphics_dir=out)
         elif seg.get("visual") == "article" and seg.get("fact") in facts:
             path = graphics.article_card(facts[seg["fact"]], accent=accent, out_dir=out)
         elif seg.get("visual") == "quote" and seg.get("fact") in facts:

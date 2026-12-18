@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from dclip import graphics
+from dclip import graphics, media as ffmedia
 from dclip.captions import clip_cues, text_cues
 from dclip.channels import Channel
 from dclip.edit import CHAPTER_SECONDS, NARRATION_PAD
@@ -35,6 +35,29 @@ KINETIC_STYLE = {"fontSize": 0.066, "color": "#1b1b1f", "fontWeight": 800, "alig
 KINETIC_LEFT_PX = 230
 KINETIC_TOP = 0.36  # phần bề cao khung từ trên xuống, dòng đầu
 KINETIC_LINES = 4
+TARGET_LUFS = -16.0  # clip và giọng dẫn được đưa về cùng độ to này
+GAIN_RANGE = (0.25, 4.0)
+DISSOLVE = {"id": "concat.dissolve", "duration": 0.4}  # giữa clip và đồ hoạ; clip nối clip thì cắt thẳng
+ZOOM_TO = 1.05  # zoom chậm suốt đoạn trên clip, b-roll, dừng hình
+
+
+def gain(lufs: float | None) -> float:
+    """Hệ số âm lượng để đưa tiếng từ `lufs` về TARGET_LUFS (không đo được thì giữ nguyên)."""
+    if lufs is None:
+        return 1.0
+    return round(min(GAIN_RANGE[1], max(GAIN_RANGE[0], 10 ** ((TARGET_LUFS - float(lufs)) / 20))), 4)
+
+
+def freeze_png(folder: Path, clip: dict, at: float, *, style: str, graphics_dir: Path) -> Path:
+    """Khung dừng hình của clip (vẽ một lần, lưu trong thư mục đồ hoạ)."""
+    png = graphics_dir / f"freeze-{clip['id']}-{str(clip.get('sha1', ''))[:8]}-{float(at):.2f}-{style}.png"
+    if not png.is_file():
+        ffmedia.freeze_frame(folder / clip["file"], float(at), png, style=style)
+    return png
+
+
+def _zoom() -> dict[str, list]:
+    return {"scale": [Key(0.0, 1.0), Key(1.0, ZOOM_TO)]}
 
 
 @dataclass
@@ -188,7 +211,7 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
             c = by_clip[seg["clip"]]
             dur = round(seg["out"] - seg["in"], 3)
             tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=mid, source_in=seg["in"], background=dict(BLUR),
-                                 name=gid))
+                                 keys=_zoom(), volume=gain(c.get("lufs")), name=gid))
             portrait = c["height"] > c["width"]
             left = 0.35 if portrait else 0.03
             if c.get("handle"):
@@ -199,8 +222,10 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
                                            name=gid))
             words = [Word.from_dict(w) for w in (read_json(folder / "clips" / ".work" / c["id"] / "words.json")
                                                  or {"words": []})["words"]]
-            for cue in clip_cues(words, seg["in"], seg["out"], seg.get("fixes", [])):
-                tl.captions.append({"start": round(t + cue.start, 3), "end": round(t + cue.end, 3), "text": cue.text})
+            if seg.get("captions", not c.get("has_captions")):  # clip đã có chữ in sẵn thì không chồng thêm
+                for cue in clip_cues(words, seg["in"], seg["out"], seg.get("fixes", [])):
+                    tl.captions.append({"start": round(t + cue.start, 3), "end": round(t + cue.end, 3),
+                                        "text": cue.text})
             t += dur
             continue
         # narration
@@ -208,7 +233,8 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
         dur = round(float(item["duration"]) + NARRATION_PAD, 3)
         vid = f"giong-{gid}"
         tl.media[vid] = Media(vid, folder / item["file"], "audio", duration=float(item["duration"]), has_sound=True)
-        tl.clips.append(Clip(vid, "giong", "media", t, float(item["duration"]), media=vid, name=gid))
+        tl.clips.append(Clip(vid, "giong", "media", t, float(item["duration"]), media=vid, volume=gain(item.get("lufs")),
+                             name=gid))
         cues = text_cues(_words(item))
         visual = seg.get("visual", "kinetic")
         if visual == "broll":
@@ -218,15 +244,25 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
             if length >= dur:
                 src = min(float(b["in"]), length - dur)
                 tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=mid, source_in=max(0.0, src), volume=0.0,
-                                     background=dict(BLUR), name=gid))
+                                     background=dict(BLUR), keys=_zoom(), name=gid))
             else:
                 visual = "kinetic"
+        if visual == "freeze" and (seg.get("freeze") or {}).get("clip") in by_clip:
+            fz = seg["freeze"]
+            c = by_clip[fz["clip"]]
+            png = freeze_png(folder, c, fz["at"], style=str(channel.brand.get("freeze") or "dim"),
+                             graphics_dir=graphics_dir)
+            mid = f"img-{png.stem}"
+            tl.media.setdefault(mid, Media(mid, png, "image", c["width"], c["height"]))
+            tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=mid, background=dict(BLUR), keys=_zoom(), name=gid))
+        elif visual == "freeze":
+            visual = "kinetic"
         if visual in ("article", "quote") and seg.get("fact") in facts:
             f = facts[seg["fact"]]
             png = (graphics.article_card(f, accent=accent, out_dir=graphics_dir) if visual == "article" else
                    graphics.quote_card(f["quote"], f["source_name"], accent=accent, out_dir=graphics_dir))
             tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=image(png), name=gid))
-        elif visual != "broll":
+        elif visual not in ("broll", "freeze"):
             png = graphics.kinetic_background(seg.get("label", ""), chapter=chapter, out_dir=graphics_dir, accent=accent)
             tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=image(png), name=gid))
             pages = [cues[i:i + KINETIC_LINES] for i in range(0, len(cues), KINETIC_LINES)]
@@ -245,4 +281,14 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
         for cue in cues:
             tl.captions.append({"start": round(t + cue.start, 3), "end": round(t + cue.end, 3), "text": cue.text})
         t += dur
+    _transitions(tl)
     return tl
+
+
+def _transitions(tl: Timeline) -> None:
+    """Mờ dần giữa hai đoạn hình liền nhau, trừ khi cả hai đều là clip (clip nối clip cắt thẳng như kênh mẫu)."""
+    shots = sorted((c for c in tl.clips if c.track == "hinh"), key=lambda c: c.start)
+    for before, after in zip(shots, shots[1:]):
+        both_video = tl.media[before.media].kind == "video" and tl.media[after.media].kind == "video"
+        if not both_video and abs(before.start + before.duration - after.start) < 0.01:
+            after.transition_in = dict(DISSOLVE)
