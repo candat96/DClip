@@ -37,3 +37,12 @@ def scrub(text: str, cfg: Config | None) -> str:
         if value and len(value) >= 4:
             out = out.replace(value, "***")
     return out
+
+
+class VoiceError(UserError):
+    """Không đọc được giọng (khoá, credit, mạng, mã giọng, ffmpeg…)."""
+
+
+def without_queries(text: str) -> str:
+    """Bỏ phần sau dấu hỏi của mọi địa chỉ trong một câu báo lỗi: ở đó có thể có khoá dịch vụ."""
+    return " ".join(w.split("?", 1)[0] if "://" in w else w for w in str(text).split(" "))

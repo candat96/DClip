@@ -63,3 +63,18 @@ def sha1_file(path: Path) -> str:
 
 def sha1_text(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def set_aside(path: Path, trash: Path) -> Path:
+    """Chuyển file/thư mục vào thùng rác của kênh (không xoá hẳn), tên kèm giờ để không đè nhau."""
+    import shutil
+    import time
+
+    trash.mkdir(parents=True, exist_ok=True)
+    target = trash / f"{time.strftime('%Y%m%d-%H%M%S')}-{path.name}"
+    n = 1
+    while target.exists():
+        n += 1
+        target = trash / f"{time.strftime('%Y%m%d-%H%M%S')}-{n}-{path.name}"
+    shutil.move(str(path), str(target))
+    return target

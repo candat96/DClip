@@ -1,0 +1,194 @@
+"""Bước Giọng: mỗi đoạn lời bình một file giọng (ai33 / MiniMax / chủ kênh tự tải lên), kèm mốc từng chữ.
+
+Đọc lại chỉ khi chữ, giọng hay tốc độ đổi; đoạn đổi chỗ (đổi id) mà chữ giữ nguyên thì dùng lại file cũ.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from dclip import whisper
+from dclip.config import Config
+from dclip.errors import UserError, VoiceError, scrub
+from dclip.store import read_json, set_aside, sha1_text, write_json_atomic
+from dclip.videos import Video, set_step
+
+Log = Callable[[str], None]
+PROVIDERS = ("ai33", "minimax", "upload")
+UPLOAD_TYPES = (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac")
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def audio_duration(path: Path) -> float:
+    """Thời lượng (giây) của một file âm thanh, đọc bằng ffprobe."""
+    try:
+        p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+                           creationflags=_NO_WINDOW)
+        return round(float(json.loads(p.stdout)["format"]["duration"]), 3)
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        raise VoiceError(f"Không đọc được thời lượng của {Path(path).name}. File giọng hỏng?") from e
+
+
+def voice_dir(v: Video) -> Path:
+    return v.folder / "voice"
+
+
+def read_voice_index(v: Video) -> dict:
+    return read_json(voice_dir(v) / "index.json") or {"items": {}}
+
+
+def _narrations(v: Video) -> list[dict]:
+    edit = read_json(v.path("edit.json"))
+    if edit is None:
+        raise UserError("Chưa có bảng dựng. Chạy bước Bảng dựng trước.")
+    return [s for s in edit.get("segments", []) if s.get("kind") == "narration"]
+
+
+def make_client(cfg: Config, provider: str):
+    if provider == "ai33":
+        from dclip.voice.ai33 import Ai33Client
+
+        return Ai33Client(cfg.secret("AI33_API_KEY"))
+    if provider == "minimax":
+        from dclip.voice.minimax import MiniMaxClient
+
+        return MiniMaxClient(cfg.secret("MINIMAX_API_KEY"))
+    raise VoiceError(f"Không có nhà cung cấp giọng “{provider}”. Chọn ở trang Kênh.")
+
+
+def _speak(client, text: str, voice_id: str, speed: float, out: Path) -> None:
+    from dclip.voice.split import PART_LIMIT, split_text
+
+    parts = split_text(text, PART_LIMIT) or [text]
+    if len(parts) == 1:
+        out.write_bytes(client.synthesize(parts[0], voice_id=voice_id, speed=speed).audio)
+        return
+    tmp = out.parent / f".{out.stem}-parts"
+    tmp.mkdir(exist_ok=True)
+    names = []
+    for i, chunk in enumerate(parts, start=1):
+        (tmp / f"{i:02d}.mp3").write_bytes(client.synthesize(chunk, voice_id=voice_id, speed=speed).audio)
+        names.append(f"{i:02d}.mp3")
+    (tmp / "list.txt").write_text("".join(f"file '{n}'\n" for n in names), encoding="utf-8")
+    p = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy",
+                        str(out)], cwd=str(tmp), capture_output=True, encoding="utf-8", errors="replace", timeout=300,
+                       creationflags=_NO_WINDOW)
+    shutil.rmtree(tmp, ignore_errors=True)
+    if p.returncode != 0:
+        raise VoiceError(f"Không nối được các phần giọng: {(p.stderr or '').strip()[-300:]}")
+
+
+def _finish(v: Video, cfg: Config, item: dict, transcribe) -> None:
+    path = v.folder / item["file"]
+    item["duration"] = audio_duration(path)
+    item["words"] = [w.to_dict() for w in transcribe(path, cfg)]
+
+
+def _drop_removed(v: Video, items: dict, wanted: set[str]) -> None:
+    """Đoạn đã bị xoá khỏi bảng dựng: cất file giọng vào thùng rác của kênh, bỏ khỏi index."""
+    keep_files = {it["file"] for k, it in items.items() if k in wanted}
+    for sid in [k for k in items if k not in wanted]:
+        path = v.folder / items[sid]["file"]
+        if path.exists() and items[sid]["file"] not in keep_files:
+            set_aside(path, v.channel.trash / v.id / "voice")
+        del items[sid]
+
+
+def run_voice(v: Video, cfg: Config, *, log: Log, client=None, transcribe=None, stop=None) -> dict:
+    set_step(v, "voice", "dang-chay")
+    try:
+        return _run(v, cfg, log=log, client=client, transcribe=transcribe or whisper.transcribe, stop=stop)
+    except UserError as exc:
+        msg = scrub(str(exc), cfg)
+        set_step(v, "voice", "loi", error=msg)
+        raise type(exc)(msg) from None
+
+
+def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
+    narr = _narrations(v)
+    folder = voice_dir(v)
+    folder.mkdir(exist_ok=True)
+    index = read_voice_index(v)
+    items: dict = index["items"]
+    voice = v.channel.voice
+    provider = str(voice.get("provider") or "ai33")
+    voice_id = str(voice.get("voice_id") or "").strip()
+    speed = float(voice.get("speed") or 1.0)
+    wanted = {s["id"] for s in narr}
+
+    if provider == "upload":
+        _drop_removed(v, items, wanted)
+        missing = [s["id"] for s in narr if s["id"] not in items or not (v.folder / items[s["id"]]["file"]).is_file()]
+        for s in narr:
+            item = items.get(s["id"])
+            if item and s["id"] not in missing and not item.get("words") and not item.get("duration"):
+                _finish(v, cfg, item, transcribe)
+        write_json_atomic(folder / "index.json", index)
+        if missing:
+            set_step(v, "voice", "cho-ban", why="Tải file giọng lên cho các đoạn: " + ", ".join(missing))
+        else:
+            set_step(v, "voice", "xong")
+        return index
+
+    if not voice_id:
+        raise VoiceError("Chưa chọn giọng. Điền mã giọng ở trang Kênh.")
+    by_hash = {it.get("hash"): dict(it) for it in items.values() if (v.folder / it["file"]).is_file()}
+    todo = []
+    for s in narr:
+        h = sha1_text(f"{provider}|{voice_id}|{speed:g}|{s['text']}")
+        item = items.get(s["id"])
+        if item and item.get("hash") == h and (v.folder / item["file"]).is_file():
+            continue
+        src = by_hash.get(h)
+        if src is not None:
+            dst = f"voice/{s['id']}{Path(src['file']).suffix}"
+            if src["file"] != dst:
+                shutil.copyfile(v.folder / src["file"], v.folder / dst)
+            items[s["id"]] = {**src, "file": dst}
+            continue
+        todo.append((s, h))
+    _drop_removed(v, items, wanted)
+    write_json_atomic(folder / "index.json", index)
+    if todo:
+        own = client is None
+        client = client or make_client(cfg, provider)
+        try:
+            for n, (s, h) in enumerate(todo, start=1):
+                if stop is not None:
+                    stop.raise_if_set()
+                log(f"[{n}/{len(todo)}] Đọc giọng đoạn {s['id']}…")
+                out = folder / f"{s['id']}.mp3"
+                _speak(client, s["text"], voice_id, speed, out)
+                item = {"hash": h, "file": f"voice/{out.name}"}
+                _finish(v, cfg, item, transcribe)
+                items[s["id"]] = item
+                write_json_atomic(folder / "index.json", index)
+        finally:
+            if own and hasattr(client, "close"):
+                client.close()
+    log(f"Giọng xong: {len(narr)} đoạn, đọc mới {len(todo)}.")
+    set_step(v, "voice", "xong")
+    return index
+
+
+def save_upload(v: Video, segment_id: str, data: bytes, suffix: str) -> dict:
+    """Chủ kênh tải file giọng cho một đoạn lời bình."""
+    suffix = (suffix or "").lower()
+    if suffix not in UPLOAD_TYPES:
+        raise UserError(f"File giọng phải là một trong: {', '.join(UPLOAD_TYPES)}.")
+    if segment_id not in {s["id"] for s in _narrations(v)}:
+        raise UserError(f"Đoạn {segment_id} không phải đoạn lời bình.")
+    folder = voice_dir(v)
+    folder.mkdir(exist_ok=True)
+    for old in folder.glob(f"{segment_id}.*"):
+        old.unlink()
+    (folder / f"{segment_id}{suffix}").write_bytes(data)
+    index = read_voice_index(v)
+    index["items"][segment_id] = {"hash": "upload", "file": f"voice/{segment_id}{suffix}"}
+    write_json_atomic(folder / "index.json", index)
+    return index
