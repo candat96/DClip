@@ -1,0 +1,468 @@
+"""Máy chủ web cục bộ của DClip: API JSON cho giao diện + phục vụ file tĩnh."""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, File, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from dclip import graphics, sources
+from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
+from dclip.clips import read_index, save_index, work_dir
+from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
+from dclip.edit import read_edit, rewrite_segment, save_edit, stats
+from dclip.errors import UserError
+from dclip.export import capcut_home, exported_draft
+from dclip.jobs import Jobs
+from dclip.links import search_links
+from dclip.log import get_logger
+from dclip.media import VIDEO_EXTS
+from dclip.outline import all_facts, all_slots
+from dclip.steps import RUNNERS, approve, continue_video, job_key, next_step, run_step
+from dclip.store import read_json, write_json_atomic, write_text_atomic
+from dclip.videos import STEP_NAMES, STEPS, Video, create_video, list_videos, load_video, mark_later_stale, read_state
+from dclip.voice import read_voice_index, save_upload
+
+STATIC = Path(__file__).parent / "static"
+_log = get_logger("web")
+_NAME_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def open_path(path: Path) -> None:
+    """Mở thư mục/file bằng Explorer."""
+    os.startfile(str(path))  # noqa: S606 — chỉ mở đường dẫn trong thư mục dữ liệu của app
+
+
+def _safe_name(name: str) -> str:
+    base = Path(str(name or "").replace("\\", "/")).name
+    base = _NAME_BAD.sub("_", base).strip(" .")
+    if not base or Path(base).suffix.lower() not in VIDEO_EXTS:
+        raise UserError(f"“{name}” không phải file video ({', '.join(VIDEO_EXTS)}).")
+    return base
+
+
+class State:
+    def __init__(self, cfg: Config, jobs: Jobs, fakes: dict):
+        self.cfg = cfg
+        self.jobs = jobs
+        self.fakes = fakes
+        self.lock = threading.Lock()
+
+    def reload(self) -> None:
+        self.cfg = load_config(self.cfg.root)
+
+
+def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = None) -> FastAPI:
+    app = FastAPI(title="DClip", docs_url=None, redoc_url=None)
+    st = State(cfg, jobs or Jobs(), dict(fakes or {}))
+    app.state.dclip = st
+
+    @app.exception_handler(UserError)
+    async def _user_error(_request: Request, exc: UserError) -> JSONResponse:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    # ---------- helpers ----------
+
+    def channel(cid: str) -> Channel:
+        return load_channel(st.cfg, cid)
+
+    def video(cid: str, vid: str) -> Video:
+        return load_video(channel(cid), vid)
+
+    def clip_entry(v: Video, kid: str) -> tuple[dict, dict]:
+        index = read_index(v)
+        for c in index["clips"]:
+            if c["id"] == kid:
+                return index, c
+        raise UserError(f"Không có clip {kid}.")
+
+    def settings_view() -> dict:
+        return {"config": st.cfg.raw, "keys": {k: st.cfg.has_secret(k) for k in KNOWN_KEYS},
+                "fake": bool(st.fakes), "root": str(st.cfg.root)}
+
+    def video_summary(v: Video) -> dict:
+        state = read_state(v)["steps"]
+        step = next_step(v)
+        return {**v.to_json(), "step": step, "step_status": state[step]["status"] if step else "xong"}
+
+    # ---------- cài đặt ----------
+
+    @app.get("/api/settings")
+    def get_settings() -> dict:
+        return settings_view()
+
+    @app.post("/api/settings")
+    def post_settings(patch: dict) -> dict:
+        patch.pop("keys", None)
+        st.cfg = save_config(st.cfg, patch)
+        return settings_view()
+
+    @app.post("/api/settings/key")
+    def post_key(body: dict) -> dict:
+        name = str(body.get("name") or "")
+        set_secret(st.cfg.root, name, str(body.get("value") or ""))
+        st.reload()
+        return {"name": name, "has": st.cfg.has_secret(name)}
+
+    # ---------- kênh ----------
+
+    @app.get("/api/channels")
+    def get_channels() -> list[dict]:
+        return [c.to_json() for c in list_channels(st.cfg)]
+
+    @app.post("/api/channels")
+    def post_channel(body: dict) -> dict:
+        return create_channel(st.cfg, str(body.get("name") or "")).to_json()
+
+    @app.get("/api/channels/{cid}")
+    def get_channel(cid: str) -> dict:
+        return channel(cid).to_json()
+
+    @app.put("/api/channels/{cid}")
+    def put_channel(cid: str, body: dict) -> dict:
+        ch = channel(cid)
+        if "name" in body:
+            name = str(body["name"]).strip()
+            if not name:
+                raise UserError("Nhập tên kênh.")
+            ch.name = name
+        if isinstance(body.get("voice"), dict):
+            voice = {**ch.voice, **body["voice"]}
+            if voice.get("provider") not in ("ai33", "minimax", "upload"):
+                raise UserError("Nhà cung cấp giọng phải là ai33, minimax hoặc upload.")
+            try:
+                voice["speed"] = max(0.5, min(1.5, float(voice.get("speed") or 1.0)))
+            except (TypeError, ValueError):
+                raise UserError("Tốc độ giọng phải là số (0,5–1,5).") from None
+            voice["voice_id"] = str(voice.get("voice_id") or "").strip()
+            ch.voice = voice
+        if isinstance(body.get("brand"), dict):
+            ch.brand = {**ch.brand, **{k: str(v) for k, v in body["brand"].items()}}
+        if "rivals" in body:
+            ch.rivals = [str(x).strip() for x in body["rivals"] if str(x).strip()]
+        if "target_minutes" in body:
+            try:
+                lo, hi = (int(x) for x in body["target_minutes"])
+            except (TypeError, ValueError):
+                raise UserError("Độ dài mục tiêu là hai số phút, ví dụ 18 và 22.") from None
+            if not 1 <= lo <= hi <= 120:
+                raise UserError("Độ dài mục tiêu không hợp lệ.")
+            ch.target_minutes = [lo, hi]
+        if "disclaimer" in body:
+            ch.disclaimer = str(body["disclaimer"])
+        if "stop_after" in body:
+            bad = [s for s in body["stop_after"] if s not in STEPS]
+            if bad:
+                raise UserError(f"Không có bước {', '.join(map(str, bad))}.")
+            ch.stop_after = [s for s in STEPS if s in body["stop_after"]]
+        save_channel(ch)
+        return ch.to_json()
+
+    @app.get("/api/channels/{cid}/style")
+    def get_style(cid: str) -> dict:
+        return {"text": channel(cid).style()}
+
+    @app.put("/api/channels/{cid}/style")
+    def put_style(cid: str, body: dict) -> dict:
+        ch = channel(cid)
+        write_text_atomic(ch.style_path, str(body.get("text") or ""))
+        return {"text": ch.style()}
+
+    # ---------- video ----------
+
+    @app.get("/api/channels/{cid}/videos")
+    def get_videos(cid: str) -> list[dict]:
+        return [video_summary(v) for v in list_videos(channel(cid))]
+
+    @app.post("/api/channels/{cid}/videos")
+    def post_video(cid: str, body: dict) -> dict:
+        links = body.get("links") or []
+        if isinstance(links, str):
+            links = links.splitlines()
+        v = create_video(channel(cid), str(body.get("topic") or ""), [str(x) for x in links], str(body.get("notes") or ""),
+                         today=date.today())
+        return video_summary(v)
+
+    @app.get("/api/channels/{cid}/videos/{vid}")
+    def get_video(cid: str, vid: str) -> dict:
+        v = video(cid, vid)
+        job = st.jobs.get(job_key(v))
+        return {"video": v.to_json(), "state": read_state(v), "job": job.to_json() if job else None,
+                "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
+                "next": next_step(v)}
+
+    @app.put("/api/channels/{cid}/videos/{vid}")
+    def put_video(cid: str, vid: str, body: dict) -> dict:
+        from dclip.videos import save_video
+
+        v = video(cid, vid)
+        if "topic" in body and str(body["topic"]).strip():
+            v.topic = str(body["topic"]).strip()
+        if "notes" in body:
+            v.notes = str(body["notes"])
+        if "links" in body:
+            links = body["links"]
+            v.links = [s.strip() for s in (links.splitlines() if isinstance(links, str) else links) if str(s).strip()]
+        save_video(v)
+        return v.to_json()
+
+    @app.post("/api/channels/{cid}/videos/{vid}/run/{step}")
+    def post_run(cid: str, vid: str, step: str) -> dict:
+        if step not in RUNNERS:
+            raise UserError(f"Không có bước '{step}'.")
+        return run_step(video(cid, vid), st.cfg, step, jobs=st.jobs, fakes=st.fakes).to_json()
+
+    @app.post("/api/channels/{cid}/videos/{vid}/continue")
+    def post_continue(cid: str, vid: str) -> dict:
+        job = continue_video(video(cid, vid), st.cfg, jobs=st.jobs, fakes=st.fakes)
+        return {"job": job.to_json() if job else None}
+
+    @app.post("/api/channels/{cid}/videos/{vid}/approve/{step}")
+    def post_approve(cid: str, vid: str, step: str) -> dict:
+        v = video(cid, vid)
+        approve(v, step)
+        job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes)
+        return {"job": job.to_json() if job else None}
+
+    @app.post("/api/channels/{cid}/videos/{vid}/stop")
+    def post_stop(cid: str, vid: str) -> dict:
+        st.jobs.stop(job_key(video(cid, vid)))
+        return {"ok": True}
+
+    @app.get("/api/channels/{cid}/videos/{vid}/log")
+    def get_log(cid: str, vid: str) -> dict:
+        v = video(cid, vid)
+        job = st.jobs.get(job_key(v))
+        if job is not None:
+            return {"lines": job.log.lines()}
+        logs = sorted((v.folder / "log").glob("*.log"), key=lambda p: p.stat().st_mtime) if (v.folder / "log").is_dir() else []
+        if not logs:
+            return {"lines": []}
+        return {"lines": logs[-1].read_text(encoding="utf-8", errors="replace").splitlines()[-500:]}
+
+    # ---------- dàn ý ----------
+
+    def _with_links(outline: dict) -> dict:
+        for s in all_slots(outline):
+            s["search"] = [{"query": q, "links": search_links(q)} for q in s.get("queries", [])]
+        return outline
+
+    @app.get("/api/channels/{cid}/videos/{vid}/outline")
+    def get_outline(cid: str, vid: str) -> Any:
+        outline = read_json(video(cid, vid).path("outline.json"))
+        return _with_links(outline) if outline else None
+
+    @app.put("/api/channels/{cid}/videos/{vid}/outline")
+    def put_outline(cid: str, vid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        outline = read_json(v.path("outline.json"))
+        if outline is None:
+            raise UserError("Chưa có dàn ý.")
+        keep = {f["id"]: f.get("keep") for f in all_facts(body)}
+        for f in all_facts(outline):
+            if f["id"] in keep and keep[f["id"]] in (True, False, None):
+                f["keep"] = keep[f["id"]]
+        new_slots = {s["id"]: s for s in all_slots(body)}
+        for s in all_slots(outline):
+            ns = new_slots.get(s["id"])
+            if ns:
+                s["describe"] = str(ns.get("describe", s["describe"]))
+                s["queries"] = [str(q).strip() for q in ns.get("queries", s["queries"]) if str(q).strip()]
+        write_json_atomic(v.path("outline.json"), outline)
+        mark_later_stale(v, "outline")
+        return _with_links(outline)
+
+    # ---------- clip ----------
+
+    @app.get("/api/channels/{cid}/videos/{vid}/clips")
+    def get_clips(cid: str, vid: str) -> dict:
+        v = video(cid, vid)
+        index = read_index(v)
+        outline = read_json(v.path("outline.json")) or {}
+        used = {c.get("slot_guess") for c in index["clips"] if not c.get("skip")}
+        missing = [{"id": s["id"], "describe": s.get("describe", ""),
+                    "search": [{"query": q, "links": search_links(q)} for q in s.get("queries", [])]}
+                   for s in all_slots(outline) if s["id"] not in used]
+        waiting = sorted(p.name for p in v.clips_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS
+                         and f"clips/{p.name}" not in {c["file"] for c in index["clips"]})
+        return {"clips": index["clips"], "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir)}
+
+    @app.put("/api/channels/{cid}/videos/{vid}/clips/{kid}")
+    def put_clip(cid: str, vid: str, kid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        index, c = clip_entry(v, kid)
+        if "handle" in body:
+            handle = str(body["handle"] or "").strip()
+            if handle and not handle.startswith("@"):
+                handle = "@" + handle
+            c["handle"], c["handle_from"] = handle, "tay" if handle else ""
+        if "source_url" in body:
+            c["source_url"] = str(body["source_url"] or "").strip()
+        if "skip" in body:
+            c["skip"] = bool(body["skip"])
+        save_index(v, index)
+        mark_later_stale(v, "clips")
+        return c
+
+    @app.post("/api/channels/{cid}/videos/{vid}/clips/{kid}/source")
+    def post_clip_source(cid: str, vid: str, kid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        index, c = clip_entry(v, kid)
+        url = str(body.get("url") or "").strip()
+        c["source_url"] = url
+        http = st.fakes.get("http")
+        own = http is None
+        http = http or httpx.Client()
+        try:
+            handle, how = sources.handle_from_url(url, http=http)
+        finally:
+            if own:
+                http.close()
+        if handle and c.get("handle_from") != "tay":
+            c["handle"], c["handle_from"] = handle, how
+        save_index(v, index)
+        return c
+
+    @app.post("/api/channels/{cid}/videos/{vid}/clips/upload")
+    async def post_clip_upload(cid: str, vid: str, files: list[UploadFile] = File(...)) -> dict:
+        v = video(cid, vid)
+        names = [_safe_name(f.filename or "") for f in files]
+        saved = []
+        for f, name in zip(files, names):
+            target = v.clips_dir / name
+            stem, suffix, n = target.stem, target.suffix, 1
+            while target.exists():
+                n += 1
+                target = v.clips_dir / f"{stem} ({n}){suffix}"
+            with open(target, "wb") as out:
+                while chunk := await f.read(1 << 20):
+                    out.write(chunk)
+            saved.append(target.name)
+        return {"saved": saved}
+
+    @app.get("/api/channels/{cid}/videos/{vid}/media/{kid}")
+    def get_media(cid: str, vid: str, kid: str) -> FileResponse:
+        v = video(cid, vid)
+        _, c = clip_entry(v, kid)
+        return FileResponse(v.folder / c["file"])
+
+    @app.get("/api/channels/{cid}/videos/{vid}/sheet/{kid}")
+    def get_sheet(cid: str, vid: str, kid: str) -> FileResponse:
+        v = video(cid, vid)
+        clip_entry(v, kid)
+        path = work_dir(v, kid) / "sheet.jpg"
+        if not path.is_file():
+            raise UserError("Clip này chưa có bảng khung hình.")
+        return FileResponse(path, media_type="image/jpeg")
+
+    # ---------- bảng dựng ----------
+
+    @app.get("/api/channels/{cid}/videos/{vid}/edit")
+    def get_edit(cid: str, vid: str) -> Any:
+        return read_json(video(cid, vid).path("edit.json"))
+
+    @app.put("/api/channels/{cid}/videos/{vid}/edit")
+    def put_edit(cid: str, vid: str, body: dict) -> dict:
+        return save_edit(video(cid, vid), body)
+
+    @app.post("/api/channels/{cid}/videos/{vid}/edit/{gid}/rewrite")
+    def post_rewrite(cid: str, vid: str, gid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        logs: list[str] = []
+        return rewrite_segment(v, st.cfg, gid, str(body.get("note") or ""), log=logs.append, ask=st.fakes.get("ask"))
+
+    @app.get("/api/channels/{cid}/videos/{vid}/edit/stats")
+    def get_edit_stats(cid: str, vid: str) -> dict:
+        v = video(cid, vid)
+        return stats(read_edit(v), read_index(v), read_voice_index(v), read_json(v.path("outline.json")))
+
+    @app.get("/api/channels/{cid}/videos/{vid}/edit/{gid}/preview.png")
+    def get_preview(cid: str, vid: str, gid: str) -> FileResponse:
+        v = video(cid, vid)
+        edit = read_edit(v)
+        seg = next((s for s in edit["segments"] if s["id"] == gid), None)
+        if seg is None or seg["kind"] == "clip":
+            raise UserError("Đoạn này không có đồ hoạ.")
+        out = v.folder / "graphics"
+        accent = str(v.channel.brand.get("accent") or graphics.DEFAULT_ACCENT)
+        chapter = 1
+        for s in edit["segments"]:
+            if s["kind"] == "chapter":
+                chapter = int(s.get("number") or chapter)
+            if s["id"] == gid:
+                break
+        facts = {f["id"]: f for f in all_facts(read_json(v.path("outline.json")) or {})}
+        if seg["kind"] == "chapter":
+            path = graphics.chapter_card(chapter, seg["title"], out_dir=out)
+        elif seg.get("visual") == "article" and seg.get("fact") in facts:
+            path = graphics.article_card(facts[seg["fact"]], accent=accent, out_dir=out)
+        elif seg.get("visual") == "quote" and seg.get("fact") in facts:
+            f = facts[seg["fact"]]
+            path = graphics.quote_card(f["quote"], f["source_name"], accent=accent, out_dir=out)
+        else:
+            path = graphics.kinetic_background(seg.get("label", ""), chapter=chapter, out_dir=out, accent=accent)
+        return FileResponse(path, media_type="image/png")
+
+    # ---------- giọng ----------
+
+    @app.get("/api/channels/{cid}/videos/{vid}/voice")
+    def get_voice(cid: str, vid: str) -> dict:
+        return read_voice_index(video(cid, vid))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/voice/{gid}/upload")
+    async def post_voice_upload(cid: str, vid: str, gid: str, file: UploadFile = File(...)) -> dict:
+        v = video(cid, vid)
+        data = await file.read()
+        return save_upload(v, gid, data, Path(file.filename or "").suffix)
+
+    @app.get("/api/channels/{cid}/videos/{vid}/voice/{gid}/audio")
+    def get_voice_audio(cid: str, vid: str, gid: str) -> FileResponse:
+        v = video(cid, vid)
+        item = read_voice_index(v)["items"].get(gid)
+        if not item or not (v.folder / item["file"]).is_file():
+            raise UserError("Đoạn này chưa có giọng.")
+        return FileResponse(v.folder / item["file"])
+
+    # ---------- CapCut, thư mục ----------
+
+    @app.get("/api/channels/{cid}/videos/{vid}/capcut")
+    def get_capcut(cid: str, vid: str) -> dict:
+        v = video(cid, vid)
+        home = capcut_home(st.cfg)
+        draft = exported_draft(v, st.cfg) if home else None
+        return {"result": read_json(v.path("capcut.json")), "has_capcut": home is not None,
+                "draft": draft.as_posix() if draft else None}
+
+    @app.post("/api/open-capcut")
+    def post_open_capcut() -> dict:
+        home = capcut_home(st.cfg)
+        if home is None or not home.exe.is_file():
+            raise UserError("Không thấy CapCut trên máy. Mở CapCut bằng tay.")
+        open_path(home.exe)
+        return {"ok": True}
+
+    @app.post("/api/channels/{cid}/videos/{vid}/open-folder/{what}")
+    def post_open_folder(cid: str, vid: str, what: str) -> dict:
+        v = video(cid, vid)
+        targets = {"clips": v.clips_dir, "video": v.folder}
+        if what not in targets:
+            raise UserError("Không mở được thư mục này.")
+        open_path(targets[what])
+        return {"ok": True}
+
+    # ---------- trang ----------
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app

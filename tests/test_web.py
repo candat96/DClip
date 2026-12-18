@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import copy
+import shutil
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dclip.web import create_app
+from dclip.whisper import Word
+
+
+def fake_transcribe(path, cfg):
+    return [Word("hello", 0.1, 0.5)]
+
+
+def fake_ask(prompt, **kw):
+    return {"clips": []}
+
+
+@pytest.fixture
+def client(cfg):
+    app = create_app(cfg, fakes={"transcribe": fake_transcribe, "ask": fake_ask})
+    with TestClient(app) as c:
+        yield c
+
+
+def _wait_idle(client, base):
+    for _ in range(200):
+        data = client.get(base).json()
+        if not data["job"] or data["job"]["status"] not in ("cho", "chay"):
+            return data
+        time.sleep(0.05)
+    raise AssertionError("việc chưa xong")
+
+
+@pytest.fixture
+def video_url(client):
+    ch = client.post("/api/channels", json={"name": "Kênh thử"}).json()
+    v = client.post(f"/api/channels/{ch['id']}/videos", json={"topic": "Walmart tags", "links": "https://a.example\n",
+                                                             "notes": ""}).json()
+    return f"/api/channels/{ch['id']}/videos/{v['id']}"
+
+
+def test_settings_key_never_returned(client):
+    r = client.post("/api/settings/key", json={"name": "AI33_API_KEY", "value": "sieu-bi-mat-123"})
+    assert r.status_code == 200 and r.json() == {"name": "AI33_API_KEY", "has": True}
+    body = client.get("/api/settings").text
+    assert "sieu-bi-mat-123" not in body
+    assert client.get("/api/settings").json()["keys"]["AI33_API_KEY"] is True
+
+
+def test_settings_patch(client):
+    out = client.post("/api/settings", json={"ai": {"inspect_batch": 3}}).json()
+    assert out["config"]["ai"]["inspect_batch"] == 3
+
+
+def test_create_channel_and_video_flow(client, video_url):
+    data = client.get(video_url).json()
+    assert data["video"]["topic"] == "Walmart tags"
+    assert data["video"]["links"] == ["https://a.example"]
+    assert list(data["state"]["steps"]) == ["outline", "clips", "edit", "voice", "capcut"]
+    cid = video_url.split("/")[3]
+    listed = client.get(f"/api/channels/{cid}/videos").json()
+    assert listed[0]["id"] == data["video"]["id"] and listed[0]["step"] == "outline"
+    assert client.get("/api/channels").json()[0]["name"] == "Kênh thử"
+
+
+def test_user_error_is_400_vietnamese(client):
+    r = client.post("/api/channels", json={"name": "  "})
+    assert r.status_code == 400 and r.json()["error"] == "Nhập tên kênh."
+    r = client.get("/api/channels/khongco")
+    assert r.status_code == 400 and "Không tìm thấy kênh" in r.json()["error"]
+
+
+def test_channel_update_and_style(client):
+    ch = client.post("/api/channels", json={"name": "K"}).json()
+    out = client.put(f"/api/channels/{ch['id']}", json={"voice": {"voice_id": "minimax_x", "speed": 1.2},
+                                                       "target_minutes": [15, 20], "stop_after": ["edit"]}).json()
+    assert out["voice"]["voice_id"] == "minimax_x" and out["voice"]["provider"] == "ai33"
+    assert out["target_minutes"] == [15, 20] and out["stop_after"] == ["edit"]
+    r = client.put(f"/api/channels/{ch['id']}", json={"stop_after": ["render"]})
+    assert r.status_code == 400
+    client.put(f"/api/channels/{ch['id']}/style", json={"text": "# Sổ mới"})
+    assert client.get(f"/api/channels/{ch['id']}/style").json()["text"] == "# Sổ mới"
+
+
+def test_upload_clip_unicode_name(client, video_url, sample_clips):
+    data = sample_clips["doc"].read_bytes()
+    r = client.post(f"{video_url}/clips/upload", files=[("files", ("clip của tôi.mp4", data, "video/mp4"))])
+    assert r.status_code == 200 and r.json()["saved"] == ["clip của tôi.mp4"]
+    r = client.post(f"{video_url}/clips/upload", files=[("files", ("clip của tôi.mp4", data, "video/mp4"))])
+    assert r.json()["saved"] == ["clip của tôi (2).mp4"]
+    r = client.post(f"{video_url}/clips/upload", files=[("files", ("..\\..\\x.exe", b"x", "application/octet-stream"))])
+    assert r.status_code == 400
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    clips = client.get(f"{video_url}/clips").json()["clips"]
+    assert [c["file"] for c in clips] == ["clips/clip của tôi (2).mp4"]  # hai file trùng nội dung: giữ một
+
+
+def test_media_range_request(client, video_url, sample_clips):
+    client.post(f"{video_url}/clips/upload", files=[("files", ("a.mp4", sample_clips["doc"].read_bytes(), "video/mp4"))])
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    kid = client.get(f"{video_url}/clips").json()["clips"][0]["id"]
+    r = client.get(f"{video_url}/media/{kid}", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100
+    assert client.get(f"{video_url}/sheet/{kid}").status_code == 200
+    assert client.get(f"{video_url}/media/k99").status_code == 400
+
+
+def test_put_clip_manual_handle(client, video_url, sample_clips):
+    client.post(f"{video_url}/clips/upload", files=[("files", ("a.mp4", sample_clips["doc"].read_bytes(), "video/mp4"))])
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    out = client.put(f"{video_url}/clips/k01", json={"handle": "thatguy", "skip": True}).json()
+    assert out["handle"] == "@thatguy" and out["handle_from"] == "tay" and out["skip"] is True
+
+
+OUTLINE = {"topic": "T", "angle": "a", "thesis": [], "hook_slots": [
+    {"id": "s1", "describe": "d", "want_seconds": [10, 20], "queries": ["walmart price"], "stance": "complain"}],
+    "chapters": [{"id": "c1", "title": "One", "point": "p", "slots": [], "facts": [
+        {"id": "f1", "claim": "c", "source_name": "S", "url": "https://real.example", "date": "", "quote": "q",
+         "check": "chua-khop", "keep": None}]}]}
+
+
+def _put_outline(client, video_url):
+    from dclip.store import write_json_atomic
+    from pathlib import Path
+
+    folder = Path(client.get(video_url).json()["folder"])
+    write_json_atomic(folder / "outline.json", OUTLINE)
+    return folder
+
+
+def test_get_outline_adds_links(client, video_url):
+    _put_outline(client, video_url)
+    out = client.get(f"{video_url}/outline").json()
+    links = out["hook_slots"][0]["search"][0]
+    assert links["query"] == "walmart price" and links["links"][0]["platform"] == "TikTok"
+
+
+def test_put_outline_only_keep_and_slot_text(client, video_url):
+    folder = _put_outline(client, video_url)
+    changed = copy.deepcopy(OUTLINE)
+    changed["chapters"][0]["facts"][0].update(keep=True, url="https://evil.example", quote="khác")
+    changed["hook_slots"][0].update(describe="mô tả mới", queries=["new query"])
+    out = client.put(f"{video_url}/outline", json=changed).json()
+    fact = out["chapters"][0]["facts"][0]
+    assert fact["keep"] is True and fact["url"] == "https://real.example" and fact["quote"] == "q"
+    assert out["hook_slots"][0]["describe"] == "mô tả mới" and out["hook_slots"][0]["queries"] == ["new query"]
+    from dclip.store import read_json
+    assert read_json(folder / "outline.json")["chapters"][0]["facts"][0]["keep"] is True
+
+
+def test_put_edit_validates(client, video_url, sample_clips):
+    from dclip.store import read_json, write_json_atomic
+
+    client.post(f"{video_url}/clips/upload", files=[("files", ("a.mp4", sample_clips["doc"].read_bytes(), "video/mp4"))])
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    folder = _put_outline(client, video_url)
+    index = read_json(folder / "clips" / "index.json")
+    index["clips"][0]["status"] = "da-xem"
+    write_json_atomic(folder / "clips" / "index.json", index)
+    edit = {"segments": [{"id": "g01", "kind": "clip", "clip": "k01", "in": 0, "out": 99},
+                         {"id": "g02", "kind": "chapter", "number": 1, "title": "One"}]}
+    out = client.put(f"{video_url}/edit", json=edit).json()
+    assert out["segments"][0]["out"] == 3.0 or out["segments"][0]["out"] < 3.2
+    assert out["warnings"]
+    assert read_json(folder / "edit.json")["segments"][0]["out"] < 99
+    s = client.get(f"{video_url}/edit/stats").json()
+    assert s["segments"] == 2
+    png = client.get(f"{video_url}/edit/g02/preview.png")
+    assert png.status_code == 200 and png.headers["content-type"] == "image/png"
+
+
+def test_run_unknown_step_400(client, video_url):
+    assert client.post(f"{video_url}/run/render").status_code == 400
+
+
+def test_open_folder(client, video_url, monkeypatch):
+    opened = []
+    monkeypatch.setattr("dclip.web.open_path", lambda p: opened.append(p))
+    assert client.post(f"{video_url}/open-folder/clips").status_code == 200
+    assert opened and opened[0].name == "clips"
+    assert client.post(f"{video_url}/open-folder/windows").status_code == 400
+
+
+def test_index_page(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "DClip" in r.text
