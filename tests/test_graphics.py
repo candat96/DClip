@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import pytest
+from PIL import Image
+
+from dclip import graphics
+from dclip.graphics import (NUMBER_WORDS, article_card, chapter_card, chapter_kicker, fit_text, font,
+                            kinetic_background, quote_card)
+
+FACT = {"id": "f1", "claim": "1 in 4 stores overcharged", "source_name": "State audit finds price errors at grocery chain",
+        "url": "https://www.news-example.com/2025/06/audit", "date": "2025-06-03",
+        "quote": "Inspectors found shoppers were overcharged at one in four stores they visited."}
+
+
+def _cards(out):
+    return [
+        lambda: article_card(FACT, accent="#F5C518", out_dir=out),
+        lambda: quote_card("It's a scam, plain and simple.", "Local shopper on TikTok", accent="#F5C518", out_dir=out),
+        lambda: chapter_card(3, "When the plug says no", out_dir=out),
+        lambda: kinetic_background("OHIO", chapter=2, out_dir=out),
+    ]
+
+
+def test_cards_size_and_cache(tmp_path):
+    out = tmp_path / "đồ hoạ"
+    for make in _cards(out):
+        p = make()
+        assert p.parent == out and p.suffix == ".png" and len(p.stem) == 12
+        assert Image.open(p).size == (1920, 1080)
+        mtime = p.stat().st_mtime_ns
+        assert make() == p
+        assert p.stat().st_mtime_ns == mtime
+
+
+def test_different_params_different_files(tmp_path):
+    a = chapter_card(1, "One", out_dir=tmp_path)
+    b = chapter_card(2, "One", out_dir=tmp_path)
+    assert a != b
+
+
+def test_article_card_long_quote_wraps(tmp_path):
+    fact = {**FACT, "quote": ("Inspectors said the problem was widespread and persistent across the region. " * 6)[:400]}
+    p = article_card(fact, accent="#F5C518", out_dir=tmp_path)
+    assert p.is_file()
+    size, lines = fit_text(fact["quote"], "segoeui.ttf", 900, 330, start=44, smallest=22)
+    f = font("segoeui.ttf", size)
+    assert all(f.getlength(line) <= 900 for line in lines)
+    assert len(lines) * size * 1.35 <= 330 + 1
+
+
+def test_chapter_card_number_words():
+    assert chapter_kicker(3) == "CHAPTER THREE"
+    assert chapter_kicker(12) == "CHAPTER TWELVE"
+    assert chapter_kicker(13) == "CHAPTER 13"
+    assert NUMBER_WORDS[1] == "ONE"
+
+
+def test_unicode_and_missing_font(tmp_path):
+    f = font("khong-co-phong-nay.ttf", 40)
+    assert f.getlength("Kênh") > 0
+    p = quote_card("Giá “không” đúng — thật sự", "Người mua · Texas", accent="#3BA3FF", out_dir=tmp_path)
+    assert p.is_file()
+
+
+def test_bad_accent_falls_back(tmp_path):
+    assert kinetic_background("", chapter=1, out_dir=tmp_path).is_file()
+    assert graphics.hex_rgb("not a colour") == graphics.hex_rgb(graphics.DEFAULT_ACCENT)
