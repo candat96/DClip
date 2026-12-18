@@ -6,7 +6,9 @@ Tên file là 12 ký tự đầu SHA-1 của tham số, nên vẽ lại cùng th
 from __future__ import annotations
 
 import json
+import os
 import re
+import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -103,18 +105,26 @@ def _mix(c: tuple[int, int, int], other: tuple[int, int, int], t: float) -> tupl
     return tuple(round(a + (b - a) * t) for a, b in zip(c, other))  # type: ignore[return-value]
 
 
-def _save_rgba(img: Image.Image, path: Path) -> Path:
-    tmp = path.with_name(path.name + ".tmp.png")
-    img.convert("RGBA").save(tmp, "PNG", optimize=True)
-    tmp.replace(path)
+def _write(img: Image.Image, path: Path) -> Path:
+    """Ghi qua file tạm riêng của lượt này. Tên ảnh là mã băm nội dung, nên nếu lượt khác vừa ghi xong
+    cùng file (Windows chặn đổi tên đè) thì ảnh đó giống hệt: dùng luôn."""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp.png")
+    img.save(tmp, "PNG", optimize=True)
+    try:
+        os.replace(tmp, path)
+    except PermissionError:
+        tmp.unlink(missing_ok=True)
+        if not path.is_file():
+            raise
     return path
+
+
+def _save_rgba(img: Image.Image, path: Path) -> Path:
+    return _write(img.convert("RGBA"), path)
 
 
 def _save(img: Image.Image, path: Path) -> Path:
-    tmp = path.with_name(path.name + ".tmp.png")
-    img.convert("RGB").save(tmp, "PNG", optimize=True)
-    tmp.replace(path)
-    return path
+    return _write(img.convert("RGB"), path)
 
 
 def _article_params(fact: dict, accent: str) -> dict:

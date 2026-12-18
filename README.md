@@ -28,6 +28,23 @@ Lệnh khác:
 
 Khoá API (ai33, MiniMax) dán ở trang **Cài đặt**. DClip lưu vào `.env` và không bao giờ hiện lại giá trị.
 
+## Kịch bản và giọng của bạn
+
+Trong hộp **Video mới**, bạn có thể đổi hai mục sau:
+
+- **Kịch bản:**
+  - *AI viết* (mặc định).
+  - *Kịch bản của tôi*: dán vào ô, hoặc mở một file `.txt`. Lời bình giữ đúng từng chữ, AI chỉ xếp clip và hình xen giữa các câu.
+- **Giọng:**
+  - *Giọng của kênh*: đọc bằng giọng đã chọn ở trang Kênh.
+  - *File giọng của tôi*: chọn một file cả bài, hoặc nhiều file. Nhiều file thì ghép theo thứ tự tên.
+
+DClip chép lời giọng của bạn, khớp với kịch bản rồi cắt theo từng đoạn lời bình. Khi đó chữ lời bình trên Bảng dựng bị khoá, chỉ đổi được thứ tự, kiểu hình và clip.
+
+Có giọng mà không dán kịch bản thì DClip dùng lời chép làm kịch bản.
+
+Muốn đổi sau khi đã tạo video: mở thẻ **Kịch bản & giọng** trên trang video.
+
 ## Kiểm thử
 
 ```

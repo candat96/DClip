@@ -34,6 +34,8 @@ export async function render(root, vid, tab) {
   const jobLine = h("span", { class: "muted small" });
   const logBox = h("div", { class: "log", tabindex: "0", "aria-label": "Nhật ký" });
   const tabBox = h("div");
+  const ownBox = h("div", { class: "row" });
+  const ownCard = h("details", { class: "card" }, h("summary", {}, "Kịch bản & giọng"), ownBox);
 
   add(root, 
     h("p", {}, h("a", { href: "#/videos" }, "← Video")),
@@ -45,6 +47,7 @@ export async function render(root, vid, tab) {
       h("span", { class: "grow" }),
       h("button", { class: "ghost", onclick: () => act(() => api("POST", `${base}/open-folder/video`)) }, "📂 Mở thư mục video")),
     why,
+    ownCard,
     h("details", { class: "card", open: true }, h("summary", {}, "Nhật ký"), logBox),
     tabBox);
 
@@ -139,6 +142,42 @@ export async function render(root, vid, tab) {
     poll();
   }
 
+  async function drawOwn() {
+    const own = await api("GET", `${base}/own`).catch(() => null);
+    if (!own) return;
+    const scriptText = own.script ? `Kịch bản của bạn: ${own.lines} câu.` : "Kịch bản: AI viết.";
+    const voiceText = own.voice_files.length
+      ? `Giọng của bạn: ${own.voice_files.length} file${own.locked ? ", chữ lời bình khoá theo giọng" : ""}.`
+      : "Giọng: đọc bằng giọng của kênh.";
+    ownCard.querySelector("summary").textContent = `Kịch bản & giọng · ${own.script ? "của bạn" : "AI viết"} · ${own.voice_files.length ? "giọng của bạn" : "giọng kênh"}`;
+    const pick = h("input", { type: "file", multiple: true, accept: ".mp3,.wav,.m4a,.ogg,.flac,.aac", hidden: true,
+      onchange: async (e) => {
+        if (!e.target.files.length) return;
+        const fd = new FormData();
+        for (const f of e.target.files) fd.append("files", f, f.name);
+        if (await act(() => api("POST", `${base}/own-voice`, fd), "Đã lưu file giọng. Chạy lại từ bước Giọng.")) { drawOwn(); poll(); }
+      } });
+    ownBox.replaceChildren(
+      h("div", { class: "grow" }, h("div", {}, scriptText), h("div", {}, voiceText)),
+      h("button", { class: "ghost", onclick: () => editScript(own.script || "") }, own.script ? "Sửa kịch bản" : "Dán kịch bản"),
+      pick,
+      h("button", { class: "ghost", onclick: () => pick.click() }, own.voice_files.length ? "Đổi file giọng" : "Dùng file giọng của tôi"),
+      own.voice_files.length ? h("button", { class: "ghost", onclick: () => dropVoice() }, "Bỏ giọng của tôi") : null);
+  }
+
+  async function editScript(text) {
+    const out = await ask("Kịch bản của bạn", [
+      { name: "text", label: "Lời bình giữ đúng từng chữ. Để trống thì AI viết.", type: "textarea", rows: 14, value: text },
+    ]);
+    if (!out) return;
+    if (await act(() => api("PUT", `${base}/script`, out), "Đã lưu kịch bản. Chạy lại từ Bảng dựng để dựng theo kịch bản mới.")) { drawOwn(); poll(); }
+  }
+
+  async function dropVoice() {
+    if (!await confirmBox("Bỏ giọng của bạn", "Video sẽ đọc bằng giọng của kênh. File giọng đã tải lên bị xoá khỏi video này.", "Bỏ giọng")) return;
+    if (await act(() => api("DELETE", `${base}/own-voice`), "Đã bỏ giọng của bạn.")) { drawOwn(); poll(); }
+  }
+
   async function editTopic() {
     const out = await ask("Sửa chủ đề", [
       { name: "topic", label: "Chủ đề", value: data.video.topic },
@@ -155,6 +194,7 @@ export async function render(root, vid, tab) {
   onLeave(() => { alive = false; clearInterval(timer); });
   history.replaceState(null, "", `#/video/${encodeURIComponent(vid)}/${current}`);
   drawStrip();
+  drawOwn();
   drawTab();
   lastSig = JSON.stringify([data.state.steps, data.job && data.job.status]);
   drawLog();

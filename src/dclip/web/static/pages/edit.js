@@ -6,12 +6,14 @@ const VISUAL_NAMES = { freeze: "Dừng hình clip", kinetic: "Chữ động", ar
 const STEP = 0.5;
 
 export async function render(el, ctx) {
-  const [edit, clipData, outline, stats] = await Promise.all([
+  const [edit, clipData, outline, stats, own] = await Promise.all([
     act(() => api("GET", `${ctx.base}/edit`)),
     act(() => api("GET", `${ctx.base}/clips`)),
     act(() => api("GET", `${ctx.base}/outline`)),
     api("GET", `${ctx.base}/edit/stats`).catch(() => null),
+    api("GET", `${ctx.base}/own`).catch(() => null),
   ]);
+  const locked = !!own?.locked;
   if (edit === undefined) return;
   if (!edit) {
     add(el, h("p", { class: "muted" }, "Chưa có bảng dựng. Nhận clip xong thì bấm ▶ Chạy tiếp để AI dựng."));
@@ -61,7 +63,7 @@ export async function render(el, ctx) {
     const add = (seg) => { segs.splice(at, 0, seg); markDirty(); drawList(); };
     return [
       h("button", { class: "small", disabled: !first, onclick: () => add({ id: "", kind: "clip", clip: first, in: 0, out: Math.min(5, clips[first]?.duration || 5), hook: false, captions: !clips[first]?.has_captions, label: "", fixes: [] }) }, "＋ Clip"),
-      h("button", { class: "small", onclick: () => add({ id: "", kind: "narration", text: "", visual: "kinetic", label: "" }) }, "＋ Lời bình"),
+      locked ? null : h("button", { class: "small", onclick: () => add({ id: "", kind: "narration", text: "", visual: "kinetic", label: "" }) }, "＋ Lời bình"),
       h("button", { class: "small", onclick: () => add({ id: "", kind: "chapter", number: segs.filter((x) => x.kind === "chapter").length + 1, title: "" }) }, "＋ Chương"),
     ];
   }
@@ -234,14 +236,19 @@ export async function render(el, ctx) {
     };
     const words = h("span", { class: "small muted" });
     const count = () => { const n = (s.text || "").trim().split(/\s+/).filter(Boolean).length; words.textContent = `${n} từ · khoảng ${fmtNum(n / 2.6)} giây`; };
-    const text = h("textarea", { rows: 3, value: s.text || "", "aria-label": "Lời bình", oninput: (e) => { set("text", e.target.value); count(); } });
+    const text = h("textarea", { rows: 3, value: s.text || "", "aria-label": "Lời bình", readonly: locked,
+      oninput: (e) => { set("text", e.target.value); count(); } });
     count();
+    const lines = s.lines ? `Câu ${s.lines.from === s.lines.to ? `L${s.lines.from}` : `L${s.lines.from}–L${s.lines.to}`} của kịch bản` : "";
+    const note = locked
+      ? h("span", { class: "small muted" }, `${lines} · chữ khoá theo giọng của bạn, chỉ đổi được kiểu hình`)
+      : (lines ? h("span", { class: "small muted" }, lines) : null);
     const visual = h("select", { "aria-label": "Kiểu hình", onchange: (e) => { set("visual", e.target.value); drawExtra(); } },
       Object.entries(VISUAL_NAMES).map(([k, v]) => h("option", { value: k }, v)));
     visual.value = s.visual || "kinetic";
     drawExtra();
     return h("div", { class: "seg-cols" }, preview(s),
-      h("div", { class: "stack" }, text, words, h("label", {}, h("span", {}, "Kiểu hình"), visual), extra));
+      h("div", { class: "stack" }, text, note, words, h("label", {}, h("span", {}, "Kiểu hình"), visual), extra));
   }
 
   function chapterEditor(s, set) {

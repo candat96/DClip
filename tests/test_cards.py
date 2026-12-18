@@ -113,3 +113,42 @@ def test_build_timeline_pull_quote(video):
     assert [c.start for c in cards] == pytest.approx([0.6 - 0.5 + 2.5, 1.0 - 0.5 + 2.5, 1.4 - 0.5 + 2.5])
     assert cards[-1].start + cards[-1].duration == pytest.approx(clip.start + clip.duration)
     assert [k.value for k in cards[0].keys["opacity"]] == [0.0, 1.0]
+
+
+def test_save_same_file_at_once(tmp_path, monkeypatch):
+    """Bảng dựng xin xem trước nhiều đoạn giống nhau cùng lúc: hai lượt ghi cùng một ảnh không được làm hỏng nhau."""
+    import os
+    import threading
+    from pathlib import Path
+
+    from PIL import Image
+
+    from dclip import graphics
+
+    path = tmp_path / "a.png"
+    real = os.replace
+    gate = threading.Barrier(2)
+
+    def slow_replace(src, dst):
+        if str(dst) == str(path):
+            gate.wait(timeout=5)
+            if Path(dst).exists():
+                raise PermissionError(32, "being used by another process")
+        return real(src, dst)
+
+    monkeypatch.setattr(graphics.os, "replace", slow_replace)
+    errors = []
+
+    def one():
+        try:
+            graphics._save(Image.new("RGB", (8, 8), "red"), path)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=one) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert path.is_file() and list(tmp_path.glob("*.tmp.png")) == []

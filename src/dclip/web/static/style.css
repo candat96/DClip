@@ -123,6 +123,10 @@ td input[type=text] { width: 100%; min-width: 9rem; }
 dialog { border: none; border-radius: 12px; padding: 0; box-shadow: 0 12px 40px rgba(0,0,0,.25); width: min(560px, 92vw); }
 dialog::backdrop { background: rgba(17,21,28,.45); }
 .dlg { padding: 1.2rem 1.4rem; display: flex; flex-direction: column; gap: .75rem; }
+dialog:has(.dlg.wide) { width: min(760px, 94vw); }
+.dlg.wide { max-height: 88vh; overflow-y: auto; }
+.dlg fieldset { border: 1px solid var(--line); border-radius: 8px; padding: .6rem .9rem .8rem; display: flex; flex-direction: column; gap: .5rem; }
+.dlg legend { font-weight: 600; padding: 0 .3rem; }
 .keyrow { display: grid; grid-template-columns: 14rem 7rem 1fr auto; gap: .6rem; align-items: center; padding: .4rem 0; border-bottom: 1px solid var(--line); }
 .keyrow code { font-size: .85rem; }
 .video-list > .empty { grid-column: 1 / -1; }
