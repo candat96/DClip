@@ -125,3 +125,16 @@ def set_step(v: Video, step: str, status: str, *, error: str = "", why: str = ""
                     state["steps"][later]["status"] = "can-chay-lai"
         write_json_atomic(v.folder / "state.json", state)
         return state
+
+
+def mark_later_stale(v: Video, step: str) -> dict:
+    """Dữ liệu của `step` vừa đổi tay → mọi bước sau đang `xong` thành `can-chay-lai`."""
+    if step not in STEPS:
+        raise UserError(f"Không có bước '{step}'.")
+    with _STATE_LOCK:
+        state = read_state(v)
+        for later in STEPS[STEPS.index(step) + 1:]:
+            if state["steps"][later]["status"] == "xong":
+                state["steps"][later]["status"] = "can-chay-lai"
+        write_json_atomic(v.folder / "state.json", state)
+        return state
