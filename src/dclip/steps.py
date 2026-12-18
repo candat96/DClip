@@ -14,7 +14,7 @@ from dclip.export import run_capcut
 from dclip.jobs import UNEXPECTED, Job, Jobs
 from dclip.log import get_logger
 from dclip.outline import run_outline
-from dclip.videos import STEP_NAMES, STEPS, Video, read_state, set_step
+from dclip.videos import STEP_NAMES, STEPS, Video, read_state, set_step, stops_after
 from dclip.voice import run_voice
 
 _log = get_logger("steps")
@@ -96,7 +96,7 @@ def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = No
             status = read_state(v)["steps"][step]["status"]
             if status != "xong":
                 return
-            if step in v.channel.stop_after:
+            if stops_after(v, step):
                 nxt, why = WAIT_AFTER.get(step, (None, ""))
                 if nxt is not None:
                     set_step(v, nxt, "cho-ban", why=why)

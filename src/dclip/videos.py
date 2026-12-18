@@ -18,6 +18,7 @@ STEPS = ("outline", "clips", "edit", "voice", "capcut")
 STATUSES = ("chua-chay", "dang-chay", "xong", "loi", "cho-ban", "can-chay-lai", "da-dung")
 STEP_NAMES = {"outline": "Dàn ý", "clips": "Nhận clip", "edit": "Bảng dựng", "voice": "Giọng", "capcut": "CapCut"}
 
+VOICE_MODES = ("", "tts", "segments")  # "": theo kênh; tts: giọng AI; segments: chủ kênh tải từng đoạn
 _STATE_LOCK = threading.Lock()
 
 
@@ -30,6 +31,9 @@ class Video:
     links: list[str] = field(default_factory=list)
     notes: str = ""
     created: str = ""
+    auto: bool = False  # AI làm từ A–Z: tự chọn chủ đề, không dừng chờ duyệt
+    voice_mode: str = ""
+    hint: str = ""  # hướng chủ đề chủ kênh gợi ý cho AI (video tự động)
 
     @property
     def clips_dir(self) -> Path:
@@ -40,7 +44,8 @@ class Video:
 
     def to_json(self) -> dict:
         return {"id": self.id, "channel": self.channel.id, "topic": self.topic, "links": self.links,
-                "notes": self.notes, "created": self.created}
+                "notes": self.notes, "created": self.created, "auto": self.auto, "voice_mode": self.voice_mode,
+                "hint": self.hint}
 
 
 def _videos_dir(ch: Channel) -> Path:
@@ -51,12 +56,15 @@ def _empty_state() -> dict:
     return {"steps": {s: {"status": "chua-chay", "at": "", "error": "", "why": ""} for s in STEPS}}
 
 
-def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today: date) -> Video:
+def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today: date, auto: bool = False,
+                 voice_mode: str = "", hint: str = "") -> Video:
     topic = (topic or "").strip()
-    if not topic:
+    if not topic and not auto:
         raise UserError("Nhập chủ đề video.")
+    if voice_mode not in VOICE_MODES:
+        raise UserError("Cách đọc giọng không hợp lệ.")
     root = _videos_dir(ch)
-    base = f"{today:%Y%m%d}-{slugify(topic, 40)}"
+    base = f"{today:%Y%m%d}-{slugify(topic, 40) if topic else 'a-z'}"
     vid, n = base, 1
     while (root / vid).exists():
         n += 1
@@ -65,7 +73,8 @@ def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today
     (folder / "clips").mkdir(parents=True)
     v = Video(id=vid, channel=ch, folder=folder, topic=topic,
               links=[s.strip() for s in links if s and s.strip()], notes=notes or "",
-              created=datetime.now().isoformat(timespec="seconds"))
+              created=datetime.now().isoformat(timespec="seconds"), auto=bool(auto), voice_mode=voice_mode,
+              hint=(hint or "").strip())
     write_json_atomic(folder / "video.json", v.to_json())
     write_json_atomic(folder / "state.json", _empty_state())
     return v
@@ -74,7 +83,9 @@ def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today
 def _load(ch: Channel, folder: Path) -> Video:
     data = read_json(folder / "video.json")
     return Video(id=folder.name, channel=ch, folder=folder, topic=data.get("topic", ""),
-                 links=list(data.get("links") or []), notes=data.get("notes", ""), created=data.get("created", ""))
+                 links=list(data.get("links") or []), notes=data.get("notes", ""), created=data.get("created", ""),
+                 auto=bool(data.get("auto", False)), voice_mode=str(data.get("voice_mode") or ""),
+                 hint=str(data.get("hint") or ""))
 
 
 def list_videos(ch: Channel) -> list[Video]:
@@ -96,6 +107,11 @@ def load_video(ch: Channel, video_id: str) -> Video:
     if "/" in video_id or "\\" in video_id or ".." in video_id or not (folder / "video.json").is_file():
         raise UserError("Không tìm thấy video này trong kênh.")
     return _load(ch, folder)
+
+
+def stops_after(v: Video, step: str) -> bool:
+    """Dừng chờ chủ kênh sau bước này? Video AI làm từ A–Z thì không dừng."""
+    return step in v.channel.stop_after and not v.auto
 
 
 def save_video(v: Video) -> None:

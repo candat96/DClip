@@ -13,7 +13,7 @@ from dclip.config import Config
 from dclip.errors import UserError
 from dclip.outline import all_facts
 from dclip.store import read_json, write_json_atomic
-from dclip.videos import Video, mark_later_stale, set_step
+from dclip.videos import Video, mark_later_stale, set_step, stops_after
 
 Log = Callable[[str], None]
 KINDS = ("clip", "narration", "chapter")
@@ -359,7 +359,7 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     log(f"Bảng dựng: {s['segments']} đoạn, khoảng {s['total_s'] / 60:.1f} phút, clip {s['clip_share']:.0%}.")
     for w in edit["warnings"]:
         log(f"Cảnh báo: {w}")
-    if "edit" in v.channel.stop_after:
+    if stops_after(v, "edit"):
         set_step(v, "edit", "cho-ban", why="Duyệt bảng dựng rồi bấm Duyệt & chạy tiếp.")
     else:
         set_step(v, "edit", "xong")

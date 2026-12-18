@@ -26,6 +26,14 @@ def mp3_bytes(tmp_path_factory) -> bytes:
     return out.read_bytes()
 
 
+@pytest.fixture(autouse=True)
+def _no_retakes(monkeypatch):
+    """Lời chép giả ở đây không khớp lời bình; việc đọc lại khi lỗi có test riêng trong test_auto."""
+    import dclip.voice
+
+    monkeypatch.setattr(dclip.voice, "RETAKES", 0)
+
+
 class FakeClient:
     def __init__(self, audio: bytes):
         self.audio = audio
