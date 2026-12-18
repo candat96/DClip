@@ -55,3 +55,39 @@ def cfg(root, tmp_path):
 
     data = tmp_path / "Dữ liệu DClip"
     return save_config(load_config(root), {"data_dir": str(data)})
+
+
+def _ff(*args: str) -> None:
+    import subprocess
+
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args], check=True, timeout=120,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+@pytest.fixture(scope="session")
+def sample_clips(tmp_path_factory) -> dict[str, Path]:
+    """Clip mẫu tạo bằng ffmpeg: dọc có tiếng, ngang không tiếng, xoay 90°, webm 1 giây, thêm một clip 2 giây."""
+    d = tmp_path_factory.mktemp("mau") / "Clip của tôi"
+    d.mkdir()
+    out = {
+        "doc": d / "doc.mp4",
+        "ngang": d / "ngang khong tieng.mp4",
+        "xoay": d / "xoay.mp4",
+        "ngan": d / "ngan.webm",
+        "them": d / "video của tôi (1).mp4",
+    }
+    av = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast"]
+    _ff("-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=30:duration=3", "-f", "lavfi", "-i",
+        "sine=frequency=440:duration=3", *av, "-c:a", "aac", "-shortest", str(out["doc"]))
+    _ff("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=3", *av, str(out["ngang"]))
+    land = d / "_land.mp4"
+    _ff("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=2", "-f", "lavfi", "-i",
+        "sine=frequency=300:duration=2", *av, "-c:a", "aac", "-shortest", str(land))
+    _ff("-display_rotation:v:0", "90", "-i", str(land), "-c", "copy", str(out["xoay"]))
+    land.unlink()
+    _ff("-f", "lavfi", "-i", "testsrc2=size=480x640:rate=30:duration=1", "-f", "lavfi", "-i",
+        "sine=frequency=500:duration=1", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-c:a", "libopus",
+        "-shortest", str(out["ngan"]))
+    _ff("-f", "lavfi", "-i", "testsrc=size=720x1280:rate=30:duration=2", "-f", "lavfi", "-i",
+        "sine=frequency=600:duration=2", *av, "-c:a", "aac", "-shortest", str(out["them"]))
+    return out
