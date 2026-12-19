@@ -118,3 +118,44 @@ def test_web_preview_flow(cfg, sample_clips, mp3):
         assert state["ready"] is True and state["stale"] is False
         r = c.get(f"{base}/preview.mp4", headers={"Range": "bytes=0-99"})
         assert r.status_code == 206 and r.headers["content-type"] == "video/mp4" and len(r.content) == 100
+
+
+def _card_timeline(tmp_path, n=2, seconds=3.0):
+    img = tmp_path / "den.png"
+    Image.new("RGB", (1920, 1080), (10, 10, 10)).save(img)
+    clips = [Clip(f"x{i}", "hinh", "media", i * seconds, seconds, media="a") for i in range(n)]
+    return Timeline(media={"a": Media("a", img, "image", 1920, 1080)}, clips=clips,
+                    captions=[{"start": 2.0, "end": 2.9, "text": "LATE CAPTION"}],
+                    caption_style={"fontSize": 0.08, "color": "#ffffff", "background": "#ffffffff"},
+                    caption_offset_y=0.38)
+
+
+def test_overlay_is_read_once_and_still_shows_late(tmp_path):
+    tl = _card_timeline(tmp_path, n=1)
+    shot = preview.plan(tl, tmp_path / "chu")[0]
+    args = preview._shot_args(shot, tl, tmp_path / "o.mp4")
+    png_at = args.index(str(shot.overlays[0][2]))
+    assert args[png_at - 2:png_at] == [str(tmp_path / "den.png"), "-i"]  # ảnh đè: một khung, không lặp/không -t
+    out = tmp_path / "xem.mp4"
+    preview.render(tl, out, work=tmp_path / "tam", log=lambda _: None)
+    for t, lit in ((1.0, False), (2.5, True)):
+        frame = tmp_path / f"f{t}.png"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(t), "-i", str(out), "-frames:v", "1", str(frame)])
+        bottom = Image.open(frame).convert("L").crop((400, 560, 880, 700))
+        assert (max(bottom.get_flattened_data()) > 200) is lit, t
+
+
+def test_same_shot_is_made_once_and_sound_files_are_cleaned(tmp_path):
+    tl = _card_timeline(tmp_path, n=2)
+    tl.captions = []
+    made = []
+
+    def run(args, **kw):
+        if "-frames:v" in args:
+            made.append(args[-1])
+        return preview.media.run_tool(args, **kw)
+
+    work = tmp_path / "tam"
+    preview.render(tl, tmp_path / "xem.mp4", work=work, log=lambda _: None, run=run)
+    assert len(made) == 1
+    assert not list(work.glob("*.wav")) and not list(work.glob("*.tam.mp4"))

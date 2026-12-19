@@ -163,7 +163,7 @@ def _shot_args(s: Shot, tl: Timeline, out: Path) -> list[str]:
             filters.append(f"[c]fps={FPS},tpad=stop_mode=clone:stop_duration=2[b]")
     last = "b"
     for i, (a, b, png) in enumerate(s.overlays, start=1):
-        args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{seconds + 0.5:.3f}", "-i", str(png)]
+        args += ["-i", str(png)]  # một khung; overlay giữ khung cuối (eof_action=repeat), không giải mã lại mỗi khung
         filters.append(f"[{i}:v]scale={PW}:{PH},format=rgba[o{i}];"
                        f"[{last}][o{i}]overlay=0:0:enable='between(t,{a:.3f},{b:.3f})'[v{i}]")
         last = f"v{i}"
@@ -246,7 +246,7 @@ def render(tl: Timeline, out: Path, *, work: Path, log: Log, stop=None, run=medi
     if not shots:
         raise UserError("Dòng thời gian trống, chưa có gì để xem thử.")
     files = [work / f"canh-{_shot_key(s, tl)}.mp4" for s in shots]
-    todo = [(s, f) for s, f in zip(shots, files) if not f.is_file()]
+    todo = list({f: (s, f) for s, f in zip(shots, files) if not f.is_file()}.values())  # cảnh trùng chỉ ghép một lần
     if todo:
         log(f"Ghép {len(todo)}/{len(shots)} cảnh (cảnh không đổi được dùng lại)…")
     done = [0]
@@ -268,14 +268,18 @@ def render(tl: Timeline, out: Path, *, work: Path, log: Log, stop=None, run=medi
         stop.raise_if_set()
     total = (shots[-1].first + shots[-1].frames) / FPS
     log("Trộn giọng dẫn và tiếng clip…")
-    wav = _audio(_sounds(tl), total, work, run)
     listing = work / "danh-sach.txt"
-    listing.write_text("".join(f"file '{f.as_posix()}'\n" for f in files), encoding="utf-8")
-    tmp = out.with_name(out.stem + ".tam.mp4")
-    _check(run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wav),
-                "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-t", f"{total:.3f}",
-                "-movflags", "+faststart", str(tmp)], timeout=900))
-    os.replace(tmp, out)
+    try:
+        wav = _audio(_sounds(tl), total, work, run)
+        listing.write_text("".join(f"file '{f.as_posix()}'\n" for f in files), encoding="utf-8")
+        tmp = out.with_name(out.stem + ".tam.mp4")
+        _check(run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wav),
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-t", f"{total:.3f}",
+                    "-movflags", "+faststart", str(tmp)], timeout=900))
+        os.replace(tmp, out)
+    finally:  # tiếng trộn tạm rất nặng (hàng trăm MB): không giữ lại
+        for junk in [*work.glob("tieng*.wav"), *work.glob("*.tam.mp4"), listing]:
+            junk.unlink(missing_ok=True)
     keep = {f.name for f in files}
     for old in work.glob("canh-*.mp4"):
         if old.name not in keep:
