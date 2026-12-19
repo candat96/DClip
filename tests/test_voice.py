@@ -159,3 +159,43 @@ def test_removed_segments_files_cleaned(cfg, video, mp3_bytes):
     assert "g04" not in index["items"]
     assert not old.exists()
     assert list((video.channel.folder / ".da-xoa").rglob("*g04.mp3"))
+
+
+class TaggedClient:
+    """Mỗi câu một file khác nhau (mp3 + đuôi là chữ của câu) để biết file nào là giọng câu nào."""
+
+    def __init__(self, audio: bytes):
+        self.audio = audio
+        self.calls = []
+
+    def synthesize(self, text, *, voice_id, speed=1.0, **kw):
+        self.calls.append(text)
+        return Speech(audio=self.audio + text.encode(), characters=len(text))
+
+
+def test_reuse_after_ids_shift_keeps_each_sentence_audio(cfg, video, mp3_bytes):
+    run_voice(video, cfg, log=lambda m: None, client=TaggedClient(mp3_bytes), transcribe=fake_transcribe)
+    edit = read_json(video.path("edit.json"))
+    for seg, new in zip(edit["segments"][1:], ("g03", "g04", "g05")):  # dựng lại: mã dời lên 1
+        seg["id"] = new
+    write_json_atomic(video.path("edit.json"), edit)
+    client = TaggedClient(mp3_bytes)
+    index = run_voice(video, cfg, log=lambda m: None, client=client, transcribe=fake_transcribe)
+    assert client.calls == []
+    for sid, text in (("g03", "First line."), ("g04", "Second line."), ("g05", "Third line.")):
+        assert (video.folder / index["items"][sid]["file"]).read_bytes().endswith(text.encode()), sid
+
+
+def test_upload_mode_asks_again_when_text_changed(cfg, video, mp3_bytes):
+    video.channel.voice["provider"] = "upload"
+    save_channel(video.channel)
+    for sid in ("g02", "g03", "g04"):
+        save_upload(video, sid, mp3_bytes, ".mp3")
+    run_voice(video, cfg, log=lambda m: None, transcribe=fake_transcribe)
+    assert read_state(video)["steps"]["voice"]["status"] == "xong"
+    edit = read_json(video.path("edit.json"))
+    edit["segments"][2]["text"] = "Second line, rewritten."
+    write_json_atomic(video.path("edit.json"), edit)
+    run_voice(video, cfg, log=lambda m: None, transcribe=fake_transcribe)
+    st = read_state(video)["steps"]["voice"]
+    assert st["status"] == "cho-ban" and "g03" in st["why"] and "g02" not in st["why"]

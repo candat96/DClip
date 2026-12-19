@@ -14,7 +14,7 @@ from pathlib import Path
 from dclip import whisper
 from dclip.config import Config
 from dclip.errors import UserError, VoiceError, scrub
-from dclip.store import read_json, set_aside, sha1_text, write_json_atomic
+from dclip.store import read_json, set_aside, sha1_text, write_bytes_atomic, write_json_atomic
 from dclip.videos import Video, mark_later_stale, set_step
 
 Log = Callable[[str], None]
@@ -243,7 +243,17 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
 
     if provider == "upload":
         _drop_removed(v, items, wanted)
-        missing = [s["id"] for s in narr if s["id"] not in items or not (v.folder / items[s["id"]]["file"]).is_file()]
+        tts_voice = (str(voice.get("provider") or ""), str(voice.get("voice_id") or "").strip(),
+                     float(voice.get("speed") or 1.0))
+
+        def fits(s: dict) -> bool:  # file giọng có và đúng chữ hiện tại của đoạn (tải lên, hoặc giọng AI cùng chữ)
+            item = items.get(s["id"])
+            if not item or not (v.folder / item["file"]).is_file():
+                return False
+            ok = {_upload_hash(s["text"]), sha1_text("{}|{}|{:g}|{}".format(*tts_voice, s["text"]))}
+            return item.get("hash") in ok or not item.get("hash")
+
+        missing = [s["id"] for s in narr if not fits(s)]
         for s in narr:
             item = items.get(s["id"])
             if item and s["id"] not in missing and not item.get("words") and not item.get("duration"):
@@ -259,6 +269,8 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
         raise VoiceError("Chưa chọn giọng. Điền mã giọng ở trang Kênh.")
     by_hash = {it.get("hash"): dict(it) for it in items.values() if (v.folder / it["file"]).is_file()}
     todo = []
+    blobs: dict[str, bytes] = {}
+    copies: list[tuple[str, str]] = []
     for s in narr:
         h = sha1_text(f"{provider}|{voice_id}|{speed:g}|{s['text']}")
         item = items.get(s["id"])
@@ -271,11 +283,14 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
         src = by_hash.get(h)
         if src is not None:
             dst = f"voice/{s['id']}{Path(src['file']).suffix}"
-            if src["file"] != dst:
-                shutil.copyfile(v.folder / src["file"], v.folder / dst)
+            if src["file"] != dst:  # đọc file nguồn ngay, ghi sau: mã đoạn dời thì file nguồn có thể bị ghi đè
+                blobs.setdefault(src["file"], (v.folder / src["file"]).read_bytes())
+                copies.append((src["file"], dst))
             items[s["id"]] = {**src, "file": dst}
             continue
         todo.append((s, h))
+    for name, dst in copies:
+        write_bytes_atomic(v.folder / dst, blobs[name])
     _drop_removed(v, items, wanted)
     write_json_atomic(folder / "index.json", index)
     if todo:

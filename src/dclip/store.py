@@ -48,6 +48,15 @@ def write_json_atomic(path: Path, data: Any) -> None:
     _retry(lambda: os.replace(tmp, path))
 
 
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Như write_json_atomic nhưng cho dữ liệu nhị phân (file giọng)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    tmp.write_bytes(data)
+    _retry(lambda: os.replace(tmp, path))
+
+
 def write_text_atomic(path: Path, text: str) -> None:
     """Như write_json_atomic nhưng cho văn bản."""
     path = Path(path)
