@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+from dclip.channels import create_channel, list_channels, load_channel, save_channel
+
+DEFAULT_STYLE = __import__("pathlib").Path(__file__).parents[1] / "src" / "dclip" / "defaults" / "style.md"
+
+
+def test_create_channel_writes_defaults(cfg):
+    ch = create_channel(cfg, "Receipt Watch")
+    assert ch.folder == cfg.data_dir() / "kenh" / "receipt-watch"
+    assert (ch.folder / "channel.json").is_file()
+    assert ch.rivals == ["@usanewofone", "@PublicSignal2212", "UCIAOTahWMr-E_m866PSbubA", "@RepossessedAmerica"]
+    assert ch.stop_after == ["outline", "edit"]
+    assert ch.target_minutes == [18, 22]
+    assert ch.brand["accent"] == "#F5C518"
+    assert ch.voice["provider"] == "ai33"
+    assert len(ch.id) == 8
+    assert (ch.folder / "style.md").read_text(encoding="utf-8") == DEFAULT_STYLE.read_text(encoding="utf-8")
+
+
+def test_create_channel_same_name_gets_suffix(cfg):
+    a = create_channel(cfg, "Receipt Watch")
+    b = create_channel(cfg, "Receipt Watch")
+    assert a.slug == "receipt-watch"
+    assert b.slug == "receipt-watch-2"
+    assert a.id != b.id
+
+
+def test_list_channels_skips_broken_json(cfg):
+    create_channel(cfg, "Kênh tốt")
+    broken = cfg.data_dir() / "kenh" / "hong"
+    broken.mkdir(parents=True)
+    (broken / "channel.json").write_text("{không phải json", encoding="utf-8")
+    names = [c.name for c in list_channels(cfg)]
+    assert names == ["Kênh tốt"]
+
+
+def test_save_channel_roundtrip(cfg):
+    ch = create_channel(cfg, "Kênh mẫu")
+    ch.voice["voice_id"] = "abc"
+    ch.target_minutes = [15, 20]
+    save_channel(ch)
+    again = load_channel(cfg, ch.id)
+    assert again.voice["voice_id"] == "abc"
+    assert again.target_minutes == [15, 20]
+    assert again.name == "Kênh mẫu"
+
+
+def test_load_channel_unknown_raises_user_error(cfg):
+    import pytest
+
+    from dclip.errors import UserError
+
+    with pytest.raises(UserError):
+        load_channel(cfg, "khongco")

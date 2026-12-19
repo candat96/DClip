@@ -33,6 +33,7 @@ E:\DClip\
   NOTICE.md                 nguồn code chép từ DVideoPro / MarketDesk (file, commit gốc)
   src/dclip/
     __main__.py             `python -m dclip app|serve`
+    fake.py                 chế độ giả cho `serve --fake`: AI, Whisper, giọng, mạng, CapCut giả
     errors.py               UserError, MissingKey, QuotaHit, CapCutOpen, scrub()
     config.py               Config, load_config(), save_config(), set_secret()
     store.py                read_json(), write_json_atomic(), slugify(), sha1_file()

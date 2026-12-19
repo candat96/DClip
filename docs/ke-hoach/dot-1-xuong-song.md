@@ -382,3 +382,179 @@
   7. Giọng thật → Xuất sang CapCut (CapCut đã đóng) → mở CapCut, phát thử toàn bộ.
   8. Ghi lại vào `docs/bao-cao/dot-1-kiem-that.md`: chỗ nào lệch phong cách (cỡ chữ, vị trí @tên, nền mờ, phụ đề), dòng "thêm tay", thời gian từng bước, lượt AI đã dùng.
 - [ ] **Step 4:** Sửa các lỗi chặn tìm thấy khi kiểm thật (mỗi lỗi một commit có test). Commit báo cáo `docs: báo cáo kiểm thật đợt 1`.
+
+---
+
+## Bổ sung 2026-12-18: hiệu ứng theo mẫu
+
+Chủ kênh duyệt thêm mục 1–7 trong `docs/tham-khao/hieu-ung-va-cach-edit.md` vào Đợt 1. Làm Task 15 và 16 **trước** Task 14.
+
+### Task 15: Phụ đề, dừng hình, âm lượng, chuyển cảnh, chuyển động
+
+**Files:** `clips.py`, `prompts/inspect.md`, `prompts/edit.md`, `edit.py`, `media.py`, `voice/__init__.py`, `timeline.py`, `export.py`, `channels.py`, `fake.py`, `web/__init__.py`, `web/static/pages/edit.js`, `pages/clips.js`, `pages/channels.js`, tests.
+
+**Interfaces:**
+- `clips.json`: mỗi clip thêm `has_captions: bool` (AI xem clip điền: clip có chữ phụ đề in sẵn) và `lufs: float | null`.
+- `voice/index.json`: mỗi đoạn thêm `lufs: float | null`.
+- `edit.json`:
+  - Đoạn `clip` thêm `captions: bool`, mặc định `not has_captions`.
+  - Lời bình có thêm kiểu hình `freeze` với `freeze: {clip, at}`. Thiếu hoặc sai thì lấy clip của đoạn clip gần nhất phía trước, ở giây ra trừ 0,1. Không có thì đổi sang chữ động.
+- `channel.brand.freeze`: `"dim"` (mặc định) | `"mono"`.
+- `media.loudness(path) -> float | None` (LUFS tích hợp, ffmpeg `ebur128`). `media.freeze_frame(path, at, out, *, style) -> Path` (PNG, `dim` = tối 45%, `mono` = đen trắng và tối 25%).
+- `timeline.gain(lufs) -> float`: đưa về −16 LUFS, kẹp trong khoảng 0,25–4,0. Không đo được thì trả 1,0.
+
+**Hành vi:**
+- Phụ đề DClip chỉ thêm cho đoạn clip có `captions` true.
+- Âm lượng từng đoạn clip và giọng lấy theo `gain`. Bước CapCut đo bổ sung những file còn thiếu `lufs`.
+- Track `hinh`: đoạn nào đứng sau đoạn khác mà không phải cặp video–video thì có `transition_in` = `concat.dissolve` 0,4 giây.
+- Zoom chậm (khoá `scale` 1,00 → 1,05) trên clip, b-roll và dừng hình.
+
+**Tests:**
+- `test_inspect_has_captions`
+- `test_validate_captions_default`
+- `test_validate_freeze_defaults_to_previous_clip`
+- `test_build_timeline_skips_captions_for_burned_in`
+- `test_build_timeline_freeze`
+- `test_build_timeline_dissolve_rules`
+- `test_build_timeline_gain`
+- `test_loudness_and_freeze_frame` (ffmpeg thật)
+- `test_run_capcut_measures_missing_loudness`
+
+Commit `feat: phụ đề theo clip, dừng hình, cân âm lượng, chuyển cảnh`.
+
+### Task 16: Thẻ bài báo động, thẻ trích lời cạnh clip
+
+**Interfaces:**
+- `graphics.article_layers(fact, *, accent, out_dir, steps=4) -> (nền: Path, thẻ: list[Path])`. Thẻ là PNG trong suốt 1920×1080; ảnh thứ i tô vàng i/steps số chữ của câu trích.
+- `graphics.pull_quote_card(words: list[str], dark: int, source: str, *, accent, out_dir) -> Path`. PNG trong suốt, thẻ trắng nằm nửa trái. `dark` từ đầu được tô đậm, còn lại xám. Từ có chữ số được tô hồng.
+- Đoạn `clip` thêm `pull_quote: {text, start, end}` (giây trong clip, nằm trong `in`–`out`).
+
+**Hành vi:**
+- Timeline thêm track `the` giữa `chu` và `hinh`.
+- Thẻ bài báo: nền đặt ở `hinh`. Các ảnh thẻ đặt ở `the`, đổi ảnh theo mốc từ 0,5 giây tới 70% độ dài đoạn. Ảnh đầu trượt lên (offsetY 0,06 → 0) và hiện dần (opacity 0 → 1) trong 0,4 giây.
+- Đoạn clip có `pull_quote`: clip lệch phải `offset_x` 0,2, @tên đi theo mép trái của clip. Thẻ đặt ở `the` từ `start`, mỗi từ trong lời chép Whisper của clip một ảnh (tối đa 14), giữ tới hết đoạn.
+
+**Tests:**
+- `test_article_layers_progress`
+- `test_pull_quote_card`
+- `test_validate_pull_quote`
+- `test_build_timeline_article_layers`
+- `test_build_timeline_pull_quote`
+
+Commit `feat: thẻ bài báo động, thẻ trích lời cạnh clip`.
+
+---
+
+## Bổ sung 2026-12-18 (2): kịch bản dán sẵn, giọng có sẵn
+
+Chủ kênh duyệt: hộp Video mới có thêm **kịch bản của bạn** (dán hoặc file .txt) và **giọng của bạn** (một file cả bài hoặc nhiều file ghép theo tên). Lời bình giữ đúng từng chữ. Có giọng của bạn thì chữ lời bình bị khoá. Có giọng mà không có kịch bản thì lấy lời chép làm kịch bản. Làm **trước** bước kiểm thật của Task 14.
+
+### Task 17: Kịch bản và giọng của bạn
+
+**Files:**
+- Create: `src/dclip/own.py`, `src/dclip/prompts/edit-own.md`.
+- Modify: `outline.py`, `prompts/outline.md`, `edit.py`, `voice/__init__.py`, `steps.py` (nếu cần), `fake.py`, `web/__init__.py`, `web/static/pages/videos.js`, `pages/video.js`, `pages/edit.js`.
+- Test: `tests/test_own.py`, `tests/test_web.py`.
+
+**Interfaces (`own.py`):**
+- `SCRIPT_FILE = "script.txt"`, thư mục giọng `voice/goc/`.
+- `save_script(v, text)`, `read_script(v) -> str | None`, `script_lines(text) -> list[str]` (theo đoạn rồi theo câu, giữ nguyên chữ).
+- `save_voice_parts(v, parts: list[tuple[str, bytes]])`: lưu `voice/goc/NN<đuôi>` theo thứ tự tên tự nhiên, thay bộ cũ. `has_own_voice(v) -> bool`.
+- `joined_voice(v) -> Path`: nối các phần thành `voice/goc/ca-bai.mp3`.
+- `voice_words(v, cfg, transcribe) -> list[Word]`: chép lời cả bài, lưu `voice/goc/words.json` theo hash các phần.
+- `ensure_script(v, cfg, transcribe, log)`: có giọng mà chưa có kịch bản thì ghi lời chép thành kịch bản.
+- `align(lines, words) -> (spans: list[tuple[float, float] | None], matched: float)`: mốc đầu và cuối từng câu kịch bản, cùng tỉ lệ chữ khớp.
+
+**Hành vi:**
+- **Dàn ý:** có kịch bản thì lời nhắc kèm kịch bản. AI chia chương, chỗ clip và số liệu theo kịch bản, không viết câu chuyện mới.
+- **Bảng dựng:** có kịch bản thì dùng `edit-own.md`. Kịch bản đưa vào dạng câu đánh số `L1…Ln`. Đoạn lời bình trả `lines: {from, to}`.
+  - `validate(..., script=lines)` điền `text` đúng chữ từ kịch bản.
+  - Bỏ phần chồng lên câu đã dùng. Câu bị sót thì chèn thành đoạn chữ động ngay sau đoạn trước nó, kèm cảnh báo.
+  - Có giọng của bạn mà đoạn lời bình không có `lines` thì bỏ đoạn, kèm cảnh báo. Lúc lưu bảng dựng, `text` luôn lấy lại từ `lines` (chữ bị khoá).
+- **Giọng:** có giọng của bạn thì không cần mã giọng.
+  - Chép lời cả bài, khớp với kịch bản. Khớp dưới 50% thì báo lỗi "Giọng không khớp kịch bản".
+  - Mỗi đoạn lời bình được cắt `voice/gNN.mp3` từ đầu câu `from` (lùi 0,08 giây) tới cuối câu `to` (thêm 0,15 giây, không quá đầu câu sau), kèm mốc chữ đã dời về 0.
+  - Đoạn nào cũng có hash `goc|…|from|to`, nên chạy lại không cắt lại.
+- **Web:** `GET/PUT …/script`, `POST …/own-voice` (nhiều file), `GET …/own` → `{script, voice_files, matched}`.
+- **Giao diện:**
+  - Hộp Video mới có mục Kịch bản (AI viết / dán / file .txt) và Giọng (giọng kênh / file của bạn).
+  - Trang video có thẻ "Kịch bản & giọng".
+  - Bảng dựng khoá ô chữ lời bình và ẩn "＋ Lời bình" khi có giọng của bạn.
+
+**Tests:**
+- `test_script_lines`
+- `test_save_voice_parts_order`
+- `test_align_spans`
+- `test_ensure_script_from_voice`
+- `test_outline_prompt_has_script`
+- `test_edit_own_fills_text_and_gaps`
+- `test_edit_own_voice_locks_text`
+- `test_voice_cuts_own_voice`
+- `test_voice_own_mismatch_error`
+- `test_web_script_and_own_voice`
+
+Commit `feat: kịch bản và giọng có sẵn`.
+
+---
+
+## Bổ sung 2026-12-18 (3): AI làm từ A–Z
+
+Chủ kênh duyệt: bấm một nút là AI làm từ A đến Z, kể cả chọn chủ đề. Chủ kênh chỉ tải clip. Có thêm AI tự soát kịch bản và giọng, và các nút sửa tay. Làm trước bước kiểm thật của Task 14.
+
+### Task 18: AI làm từ A–Z
+
+**Files:**
+- Create: `src/dclip/publish.py`, `prompts/topic.md`, `prompts/review.md`, `prompts/publish.md`, `web/static/pages/publish.js`, `tests/test_auto.py`.
+- Modify: `videos.py`, `steps.py`, `outline.py`, `edit.py`, `voice/__init__.py`, `fake.py`, `web/__init__.py`, `pages/videos.js`, `pages/video.js`, `pages/voice.js`, `pages/edit.js`.
+
+**Interfaces:**
+- `Video` gains `auto: bool`, `voice_mode: "" | "tts" | "segments"` and `hint: str`.
+  - `create_video(..., auto=False, voice_mode="", hint="")`.
+  - When `auto` is set, the topic may be empty. The video id is then `YYYYMMDD-a-z`.
+- `videos.stops_after(v, step)`: true when `step` is in `channel.stop_after` and the video is not `auto`.
+- `outline.pick_topic(v, cfg, *, log, ask)`:
+  - The AI (web search) picks a topic that is not one of the channel's existing videos.
+  - It writes `topic`, `links` and `notes` into video.json.
+  - `run_outline` calls it when `auto` is set and the topic is empty.
+- Voice:
+  - `voice.provider_for(v)` returns `own | upload | ai33 | minimax`.
+  - `voice.check_take(text, words, duration) -> str` returns the problem, or `""` when the take is fine:
+    - fewer than 85% of the words match;
+    - more than 0.75 s or less than 0.2 s per word;
+    - a silence of over 1.5 s.
+  - With TTS, a faulty segment is read again at most `RETAKES = 2` times. `item["check"]` keeps the last problem.
+- `voice.redo_segment(v, cfg, gid, *, text=None, client, transcribe)`: reads one segment again, after changing its text if a new text is given.
+  - Refused for own voice.
+  - With per-segment uploads, changing the text drops the old file.
+- `edit.review_board(v, cfg, *, log, ask)`:
+  - The AI reviews the board against the style book and returns `changes [{id, text, reason}]`, for narration only.
+  - With the owner's own script it only adds warnings and changes nothing.
+  - The result is saved in `edit["review"]`. `run_edit` calls it when `auto` is set.
+- `publish.run_publish(v, cfg, *, log, ask) -> publish.json` with:
+  - `titles` (3–5);
+  - `thumbnail {texts, image_prompt}`;
+  - `description`, followed by the disclaimer and the sources of the facts used in the board.
+  - `continue_video` runs it after CapCut when `auto` is set.
+- Web:
+  - `POST …/videos/auto {voice_mode, hint}`;
+  - `POST …/new-topic`;
+  - `POST …/voice/{gid}/redo {text?}`;
+  - `POST …/edit/review`;
+  - `GET/POST …/publish`;
+  - `POST …/videos` accepts `voice_mode`.
+
+**Tests:**
+- `test_auto_video_id_and_fields`
+- `test_auto_ignores_stop_after`
+- `test_pick_topic`
+- `test_new_topic`
+- `test_provider_for`
+- `test_check_take`
+- `test_tts_retakes_bad_segment`
+- `test_redo_segment_text`
+- `test_review_board_changes`
+- `test_review_board_own_script_only_warns`
+- `test_publish`
+- `test_web_auto_flow_fake` (fake mode: the button runs the outline, then waits for clips).
+
+Commits: `feat: …` for each part.

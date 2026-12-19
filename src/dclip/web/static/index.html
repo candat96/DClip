@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DClip</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="fake-banner" hidden>Chế độ giả — AI, giọng đọc, mạng và CapCut đều là giả. Không có gì được gửi ra ngoài.</div>
+  <header class="top">
+    <a class="brand" href="#/videos">DClip</a>
+    <label class="pick-channel">Kênh
+      <select id="channel-select" aria-label="Chọn kênh"></select>
+    </label>
+    <nav>
+      <a href="#/videos" data-nav="videos">Video</a>
+      <a href="#/kenh" data-nav="kenh">Kênh</a>
+      <a href="#/cai-dat" data-nav="cai-dat">Cài đặt</a>
+    </nav>
+  </header>
+  <main id="app"></main>
+  <div id="toasts" aria-live="polite"></div>
+  <dialog id="dialog"></dialog>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

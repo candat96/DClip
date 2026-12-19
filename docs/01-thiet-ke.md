@@ -206,15 +206,36 @@ AI viết `edit.json`: danh sách **đoạn** theo thứ tự phát. AI dùng d�
 
 Rút từ khung hình và kịch bản của các video 478 nghìn view (Repossessed America) và 905 nghìn view (The Receipt Rebellion). Khung 1920×1080, 30 fps.
 
-- **Đoạn clip dọc:** clip đặt giữa, cao đúng khung. Nền hai bên là chính clip đó làm mờ (nền mờ canvas của CapCut). Clip ngang thì tràn khung.
-- **@tên tài khoản:** chữ trắng trên nền tối mờ, góc trên trái, suốt đoạn clip.
-- **Phụ đề:** chữ trắng đậm khoảng 52 px trên dải bo tròn tối mờ, giữa dưới, 1–2 dòng, theo cụm từ từ mốc chữ của Whisper. Lời bình cũng có phụ đề cùng kiểu.
-- **Thẻ bài báo (`article`):** thẻ trắng hơi nghiêng trên nền màu chủ làm mờ. Trên thẻ có tên trang và ngày, tiêu đề bài, đoạn văn chứa câu số liệu được **tô vàng**. Bản đầu dựng thẻ bằng chữ (Pillow), không chụp trang thật.
-- **Chữ động (`kinetic`):** nền gradient pastel đổi màu theo chương, dòng nhãn nhỏ (địa điểm hay chủ đề) màu chủ, câu chính chữ đậm to hiện theo từng cụm. Bản đầu dùng chữ CapCut kèm hiệu ứng hiện chữ nếu ghi được, không thì render sẵn thành clip.
+Bổ sung 2026-12-18 sau khi xem lại chuyển động thật (`docs/tham-khao/hieu-ung-va-cach-edit.md`).
+
+- **Đoạn clip dọc:** clip đặt giữa, cao đúng khung. Nền hai bên là chính clip đó làm mờ (nền mờ canvas của CapCut). Clip ngang thì tràn khung. Clip zoom chậm 100→105% suốt đoạn.
+- **@tên tài khoản:** chữ trắng trên nền tối mờ, góc trên trái của clip, suốt đoạn clip.
+- **Phụ đề:**
+  - Chữ trắng đậm khoảng 52 px trên dải bo tròn tối mờ, giữa dưới, 1–2 dòng, theo cụm từ từ mốc chữ của Whisper.
+  - Lời bình cũng có phụ đề cùng kiểu.
+  - **Clip đã có chữ in sẵn thì không thêm phụ đề** (AI xem clip đánh dấu, bảng dựng có công tắc từng đoạn).
+- **Dừng hình (`freeze`), kiểu lời bình hay dùng nhất:**
+  - Clip vừa chạy dừng ở một khung, lời bình chạy đè lên.
+  - Khung bị làm tối 45% hoặc chuyển đen trắng (chọn ở trang Kênh), có zoom chậm.
+- **Thẻ bài báo (`article`):**
+  - Thẻ trắng hơi nghiêng trên nền màu chủ làm mờ, có tên trang và ngày, tiêu đề bài.
+  - Thẻ trượt lên và hiện dần trong 0,4 giây.
+  - Câu số liệu được **tô vàng dần** từ 0,5 giây tới 70% đoạn (4 mức).
+  - Thẻ dựng bằng chữ (Pillow), không chụp trang thật.
+- **Thẻ trích lời cạnh clip (`pull_quote` của đoạn clip dọc):**
+  - Clip dời sang phải, bên trái là thẻ trắng trích đúng câu người trong clip đang nói.
+  - Chữ đậm dần theo từng từ họ nói, từ có chữ số tô hồng, dưới có `— @tên`.
+- **Chữ động (`kinetic`):** nền gradient pastel đổi màu theo chương, dòng nhãn nhỏ màu chủ, câu chính chữ đậm to hiện theo từng cụm (chữ CapCut).
 - **Khung trích dẫn (`quote`):** nền sáng, dấu ngoặc kép màu chủ, câu trích, tên nguồn dưới.
 - **Thẻ chương:** nền tối có viền đen trên dưới, "CHAPTER THREE" chữ nhỏ cách chữ, tên chương in hoa to.
-- **Âm thanh:** tiếng gốc của clip giữ nguyên (chuẩn hoá âm lượng). Giọng dẫn nằm track riêng. Nhạc nền nhẹ tuỳ chọn, hạ thấp khi có tiếng.
-- **Nhịp:** không khoảng lặng. Chuyển cảnh mặc định là cắt thẳng.
+- **Âm thanh:**
+  - Tiếng gốc của clip giữ nguyên.
+  - Clip và giọng dẫn được **cân về cùng −16 LUFS** (đo bằng ffmpeg lúc xuất CapCut).
+  - Không nhạc nền: kênh mẫu không dùng.
+- **Chuyển cảnh:**
+  - Clip nối clip: cắt thẳng.
+  - Clip sang đồ hoạ, đồ hoạ sang clip, đồ hoạ sang đồ hoạ: **mờ dần 0,4 giây** (Dissolve của CapCut).
+- **Nhịp:** không khoảng lặng. Lời bình vào ngay khi clip dừng.
 
 ### 6.8 Bước 5: Giọng đọc
 

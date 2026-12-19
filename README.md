@@ -1,0 +1,88 @@
+# DClip
+
+App dựng video tổng hợp clip người thật + giọng bình luận, xuất bản nháp CapCut.
+
+Tài liệu: `docs/01-thiet-ke.md`, `docs/02-kien-truc.md`, `docs/ke-hoach/`, phân tích kênh mẫu trong `docs/tham-khao/`.
+
+## Cài lần đầu
+
+Cần Python 3.14, ffmpeg (`winget install Gyan.FFmpeg`), CapCut, và CLI `claude` hoặc `agy` đã đăng nhập.
+
+```
+py -3.14 -m venv .venv
+.venv\Scripts\pip install -e .
+```
+
+## Mở app
+
+- Bấm đúp **`DClip.cmd`**. DClip mở trong cửa sổ riêng (Chrome, máy không có Chrome thì Edge), dữ liệu cửa sổ để trong `%LOCALAPPDATA%\DClip`.
+- Đóng cửa sổ là tắt DClip. Việc đang chạy (chép lời, AI, giọng) sẽ chạy xong rồi mới tắt.
+- Bấm đúp lần nữa khi DClip đang mở thì chỉ đưa cửa sổ cũ lên trước.
+- Tạo lối tắt trên Desktop và Start Menu: `.venv\Scripts\python -m dclip shortcut`.
+- Gặp lỗi lúc mở: xem `%LOCALAPPDATA%\DClip\dclip.log`.
+
+Lệnh khác:
+
+- `.venv\Scripts\python -m dclip app --fake`: mở ở chế độ giả (AI, giọng, mạng, CapCut đều giả) để thử giao diện.
+- `.venv\Scripts\python -m dclip serve --port 8790`: chỉ chạy máy chủ, mở `http://127.0.0.1:8790` bằng trình duyệt.
+
+Khoá API (ai33, MiniMax) dán ở trang **Cài đặt**. DClip lưu vào `.env` và không bao giờ hiện lại giá trị.
+
+## Kịch bản và giọng của bạn
+
+Trong hộp **Video mới**, bạn có thể đổi hai mục sau:
+
+- **Kịch bản:**
+  - *AI viết* (mặc định).
+  - *Kịch bản của tôi*: dán vào ô, hoặc mở một file `.txt`. Lời bình giữ đúng từng chữ, AI chỉ xếp clip và hình xen giữa các câu.
+- **Giọng:**
+  - *Giọng của kênh*: đọc bằng giọng đã chọn ở trang Kênh.
+  - *File giọng của tôi*: chọn một file cả bài, hoặc nhiều file. Nhiều file thì ghép theo thứ tự tên.
+
+DClip chép lời giọng của bạn, khớp với kịch bản rồi cắt theo từng đoạn lời bình. Khi đó chữ lời bình trên Bảng dựng bị khoá, chỉ đổi được thứ tự, kiểu hình và clip.
+
+Có giọng mà không dán kịch bản thì DClip dùng lời chép làm kịch bản.
+
+Muốn đổi sau khi đã tạo video: mở thẻ **Kịch bản & giọng** trên trang video.
+
+## ✨ AI làm từ A–Z
+
+Ở trang Video, bấm **✨ AI làm từ A–Z**. Có thể gõ hướng chủ đề hoặc để trống, rồi chọn cách đọc giọng.
+
+1. AI đọc sổ phong cách của kênh và tìm tin mới, rồi chọn một chủ đề chưa làm. Lý do chọn và nguồn có ngày nằm ở ô A–Z trên trang video. Không ưng thì bấm **🎲 Chủ đề khác**.
+2. AI viết dàn ý và đưa từ khoá tìm clip, sau đó dừng chờ clip.
+3. **Việc của bạn:** tải clip vào thư mục `clips` rồi bấm **▶ Chạy tiếp** một lần.
+4. Phần còn lại AI làm một mạch:
+   - xem clip và dựng bảng;
+   - **tự soát lời bình**: sửa câu dài, ý lặp, chữ giật gân, số liệu chưa kiểm, lời dẫn lệch clip. Lý do ghi dưới từng đoạn;
+   - đọc giọng và **tự nghe lại**: đoạn thiếu chữ, sai số, đọc quá nhanh hay quá chậm, hoặc im lặng lâu sẽ được đọc lại tối đa 2 lần. Còn lỗi thì đoạn đó hiện đỏ ở thẻ Giọng;
+   - xuất bản nháp CapCut;
+   - viết thẻ **Đăng**: tiêu đề, chữ thumbnail, gợi ý ảnh, mô tả kèm nguồn và câu miễn trừ.
+
+Video A–Z không dừng chờ duyệt ở Dàn ý và Bảng dựng. Video thường vẫn dừng như cài ở trang Kênh.
+
+**Cách đọc giọng của từng video.** Chọn khi tạo video, hoặc đổi trong mục "Kịch bản & giọng" của trang video.
+- **Giọng AI (khoá API)**: dùng giọng đã chọn ở trang Kênh.
+- **Tải từng đoạn**: bạn tải file lên cho từng đoạn ở thẻ Giọng.
+- **File giọng cả bài**: DClip cắt file theo kịch bản.
+
+**Ở thẻ Giọng, mỗi đoạn có các nút:**
+- **🔁 Đọc lại**: đọc lại với cùng chữ; mỗi lần đọc là một lần tính tiền.
+- **✏ Sửa lời**: sửa chữ rồi đọc lại riêng đoạn đó.
+- **Tải file lên…**: dùng file của bạn cho đoạn này. File được giữ cho đến khi bạn đổi chữ của đoạn.
+
+## 🎬 Xem thử trong app
+
+Sau bước Giọng, mở thẻ **🎬 Xem thử** (cạnh thẻ CapCut) và bấm **Ghép bản xem thử**. DClip ghép một MP4 720p từ đúng
+dòng thời gian sẽ xuất sang CapCut (clip, thẻ chữ, bài báo, trích lời, giọng, phụ đề) và phát ngay trong app, không cần
+mở CapCut. Video 8 phút mất khoảng 3 phút lần đầu; lần sau chỉ ghép lại cảnh đã đổi. Chuyển cảnh chỉ cắt thẳng, nên
+muốn y hệt bản cuối thì xem trong CapCut. Sửa bảng dựng hay giọng thì thẻ báo cần ghép lại. File nằm ở
+`xem-thu.mp4` trong thư mục video.
+
+## Kiểm thử
+
+```
+.venv\Scripts\python -m pytest -q
+```
+
+Test không gọi AI, giọng hay mạng thật.

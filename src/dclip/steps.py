@@ -1,0 +1,130 @@
+"""Chạy một bước, hoặc chạy tiếp các bước còn lại của một video, trong hàng việc của kênh."""
+
+from __future__ import annotations
+
+import inspect
+import time
+from collections.abc import Callable
+
+from dclip.clips import run_clips
+from dclip.config import Config
+from dclip.edit import run_edit
+from dclip.errors import Stopped, UserError
+from dclip.export import run_capcut
+from dclip.jobs import UNEXPECTED, Job, Jobs
+from dclip.log import get_logger
+from dclip.outline import run_outline
+from dclip.publish import run_publish
+from dclip.videos import STEP_NAMES, STEPS, Video, read_state, set_step, stops_after
+from dclip.voice import run_voice
+
+_log = get_logger("steps")
+RUNNERS: dict[str, Callable[..., object]] = {"outline": run_outline, "clips": run_clips, "edit": run_edit,
+                                             "voice": run_voice, "capcut": run_capcut}
+PUBLISH = run_publish  # video A–Z: sau CapCut thì AI viết luôn thẻ Đăng
+APPROVABLE = {"edit": "edit.json"}
+WAIT_AFTER = {"outline": ("clips", "Tải clip vào thư mục clips rồi bấm Nhận clip.")}
+
+
+def job_key(v: Video) -> str:
+    return f"{v.channel.id}/{v.id}"
+
+
+def _call(step: str, v: Video, cfg: Config, job: Job, fakes: dict | None) -> None:
+    runner = RUNNERS[step]
+    accepted = inspect.signature(runner).parameters
+    extra = {k: val for k, val in (fakes or {}).items() if k in accepted}
+    if "stop" in accepted:
+        extra["stop"] = job.stop
+    job.log(f"— {STEP_NAMES[step]} —")
+    try:
+        runner(v, cfg, log=job.log, **extra)
+    except Stopped:
+        set_step(v, step, "da-dung")
+        raise
+    except UserError as exc:
+        if read_state(v)["steps"][step]["status"] not in ("cho-ban", "loi"):
+            set_step(v, step, "loi", error=str(exc))
+        raise
+    except Exception:
+        set_step(v, step, "loi", error=UNEXPECTED)
+        raise
+
+
+def _publish(v: Video, cfg: Config, job: Job, fakes: dict | None) -> None:
+    job.log("— Đăng —")
+    try:
+        PUBLISH(v, cfg, log=job.log, ask=(fakes or {}).get("ask"))
+    except UserError as exc:  # thẻ Đăng hỏng không làm hỏng video: bấm Viết lại ở thẻ Đăng
+        job.log(f"Chưa viết được thẻ Đăng: {exc}")
+
+
+def _log_path(v: Video, what: str):
+    return v.folder / "log" / f"{what}-{time.strftime('%Y%m%d-%H%M%S')}.log"
+
+
+def run_step(v: Video, cfg: Config, step: str, *, jobs: Jobs, fakes: dict | None = None) -> Job:
+    if step not in RUNNERS:
+        raise UserError(f"Không có bước '{step}'.")
+    return jobs.submit(v.channel.id, job_key(v), lambda job: _call(step, v, cfg, job, fakes),
+                       log_path=_log_path(v, step), title=STEP_NAMES[step])
+
+
+def run_preview_job(v: Video, cfg: Config, *, jobs: Jobs) -> Job:
+    """🎬 Ghép bản xem thử chạy nền, chung hàng đợi với các bước của video (không chạy chồng lên nhau)."""
+    from dclip.preview import run_preview
+
+    def fn(job: Job) -> None:
+        job.log("— Xem thử —")
+        run_preview(v, cfg, log=job.log, stop=job.stop)
+
+    return jobs.submit(v.channel.id, job_key(v), fn, log_path=_log_path(v, "xem-thu"), title="Xem thử")
+
+
+def approve(v: Video, step: str) -> None:
+    """Chủ kênh duyệt bước đang chờ (bảng dựng): đánh dấu xong để chạy tiếp không làm lại bước đó."""
+    if step not in APPROVABLE or not v.path(APPROVABLE[step]).is_file():
+        raise UserError("Bước này chưa có gì để duyệt.")
+    set_step(v, step, "xong")
+
+
+def next_step(v: Video) -> str | None:
+    state = read_state(v)["steps"]
+    return next((s for s in STEPS if state[s]["status"] != "xong"), None)
+
+
+def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = None, start: str | None = None) -> Job | None:
+    """Chạy lần lượt từ bước đầu tiên chưa xong (hoặc chạy lại từ `start`); dừng khi một bước chờ chủ kênh, lỗi,
+    hoặc ở bước có trong `stop_after`."""
+    if start is not None and start not in RUNNERS:
+        raise UserError(f"Không có bước '{start}'.")
+    if start is None:
+        step = next_step(v)
+        if step is None:
+            return None
+        if step in APPROVABLE and read_state(v)["steps"][step]["status"] == "cho-ban" and v.path(APPROVABLE[step]).is_file():
+            raise UserError(f"{STEP_NAMES[step]} đang chờ bạn duyệt. Bấm Duyệt & chạy tiếp ở thẻ {STEP_NAMES[step]}, "
+                            f"hoặc chọn Chạy lại từ {STEP_NAMES[step]} để AI làm lại.")
+    first = [start] if start else []
+
+    def fn(job: Job) -> None:
+        while True:
+            step = first.pop() if first else next_step(v)
+            if step is None:
+                if v.auto:
+                    _publish(v, cfg, job, fakes)
+                job.log("Đã xong mọi bước.")
+                return
+            _call(step, v, cfg, job, fakes)
+            status = read_state(v)["steps"][step]["status"]
+            if status != "xong":
+                return
+            if stops_after(v, step):
+                nxt, why = WAIT_AFTER.get(step, (None, ""))
+                if nxt is not None:
+                    set_step(v, nxt, "cho-ban", why=why)
+                job.log(f"Dừng sau bước {STEP_NAMES[step]} để chủ kênh xem.")
+                return
+
+    title = f"Chạy lại từ {STEP_NAMES[start]}" if start else "Chạy tiếp"
+    return jobs.submit(v.channel.id, job_key(v), fn, log_path=_log_path(v, "chay-tiep"), title=title)
