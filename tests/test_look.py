@@ -58,3 +58,12 @@ def test_kinetic_card_is_dark_and_draws_text(tmp_path):
     assert sum(corner) < 120  # nền tối
     bright = lambda img: sum(1 for px in img.get_flattened_data() if sum(px) > 600)
     assert bright(b) > bright(a) > 2000  # câu thứ hai hiện thêm chữ sáng
+
+
+def test_kinetic_lines_are_whole_sentences():
+    from dclip.captions import Cue, sentence_lines
+
+    cues = [Cue(0.0, 1.0, "It arrives in a plain envelope, a"), Cue(1.0, 2.0, "few weeks before the policy ends."),
+            Cue(2.2, 3.0, "No claim was filed."), Cue(3.1, 4.0, "No payment was")]
+    assert sentence_lines(cues) == [(0.0, "It arrives in a plain envelope, a few weeks before the policy ends."),
+                                    (2.2, "No claim was filed."), (3.1, "No payment was")]

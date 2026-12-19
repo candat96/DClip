@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import ImageFont
 
 from dclip import graphics, media as ffmedia
-from dclip.captions import clip_cues, text_cues
+from dclip.captions import clip_cues, sentence_lines, text_cues
 from dclip.channels import Channel
 from dclip.edit import CHAPTER_SECONDS, NARRATION_PAD
 from dclip.errors import UserError
@@ -30,7 +30,7 @@ HANDLE_STYLE = {"fontSize": 0.03, "color": "#ffffff", "fontWeight": 600, "align"
                 "background": "#00000080", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
 LABEL_STYLE = {"fontSize": 0.032, "color": "#ffffff", "fontWeight": 700, "align": "left", "maxWidth": 0.5,
                "background": "#000000a6", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
-KINETIC_LINES = 4
+KINETIC_LINES = 3  # câu mỗi trang
 TARGET_LUFS = -16.0  # clip và giọng dẫn được đưa về cùng độ to này
 GAIN_RANGE = (0.25, 4.0)
 DISSOLVE = {"id": "concat.dissolve", "duration": 0.4}  # giữa clip và đồ hoạ; clip nối clip thì cắt thẳng
@@ -302,12 +302,13 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
         elif visual not in ("broll", "freeze"):
             # Thẻ chữ vẽ sẵn thành ảnh (chữ CapCut lệch so với ảnh xem trước): mỗi câu hiện theo lúc giọng đọc tới.
             label = seg.get("label", "")
-            pages = [cues[i:i + KINETIC_LINES] for i in range(0, len(cues), KINETIC_LINES)] or [[]]
+            lines = sentence_lines(cues)
+            pages = [lines[i:i + KINETIC_LINES] for i in range(0, len(lines), KINETIC_LINES)] or [[]]
             steps: list[tuple[float, str]] = []
             for p, page in enumerate(pages):
-                texts = [c.text for c in page] or [str(seg.get("text") or "")]
+                texts = [x[1] for x in page] or [str(seg.get("text") or "")]
                 for n in range(max(1, len(page))):
-                    at = 0.0 if (p == 0 and n == 0) else (page[n].start if page else 0.0)
+                    at = 0.0 if (p == 0 and n == 0) else (page[n][0] if page else 0.0)
                     png = graphics.kinetic_card(label, texts, shown=n + 1, chapter=chapter, accent=accent,
                                                 out_dir=graphics_dir)
                     steps.append((t + at, image(png)))

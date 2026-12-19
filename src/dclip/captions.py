@@ -32,6 +32,22 @@ def join_words(words: list[str]) -> str:
     return out
 
 
+def sentence_lines(cues: list[Cue]) -> list[tuple[float, str]]:
+    """Gộp cụm phụ đề thành trọn câu cho thẻ chữ động: (giây bắt đầu, câu). Câu không ngắt giữa chừng."""
+    out: list[tuple[float, str]] = []
+    start, parts = 0.0, []
+    for c in cues:
+        if not parts:
+            start = c.start
+        parts.append(c.text)
+        if c.text.rstrip().endswith((".", "?", "!", '."', '?"', '!"')):
+            out.append((start, join_words(parts)))
+            parts = []
+    if parts:
+        out.append((start, join_words(parts)))
+    return out
+
+
 def _bare(word: str) -> str:
     return re.sub(r"[^\w']", "", word.lower())
 
