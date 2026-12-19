@@ -249,51 +249,42 @@ def _talk_seconds(seg: dict) -> float:
 
 
 def _talk_limit(out: list[dict], warnings: list[str]) -> None:
-    """Bảng AI vừa dựng: sau mỗi clip chỉ khoảng TALK_MAX giây lời bình; phần nói quá thì bỏ (cả thẻ chương nằm trong đó),
-    thiếu clip thì video ngắn lại chứ không nói dài."""
+    """Bảng AI vừa dựng: sau mỗi clip chỉ khoảng TALK_MAX giây lời bình rồi vào clip tiếp. Thẻ chương luôn giữ; câu
+    đầu của quãng và câu mở mỗi chương luôn giữ; các câu khác giữ theo thứ tự tới khi hết TALK_MAX, còn lại bỏ.
+    Thiếu clip thì video ngắn lại chứ không nói dài."""
     if not any(s["kind"] == "clip" for s in out):
         return
-    keep: list[dict] = []
-    spent: float | None = None  # None: trước clip đầu tiên
-    cut: list[dict] = []
-    after = ""
-
-    def report() -> None:
-        talk = [s for s in cut if s["kind"] == "narration"]
-        if talk:
-            secs = sum(_talk_seconds(s) for s in talk)
-            warnings.append(f"Sau clip {after}: bỏ {len(talk)} đoạn lời bình (khoảng {secs:.0f} giây) để mỗi quãng "
-                            f"lời bình chỉ khoảng {TALK_MAX:.0f} giây rồi vào clip tiếp.")
-        cut.clear()
-
+    runs: list[tuple[str, list[dict]]] = []  # (clip ngay trước quãng, các đoạn trong quãng)
     for s in out:
         if s["kind"] == "clip":
-            report()
-            spent, after = 0.0, s["clip"]
-            keep.append(s)
-            continue
-        if spent is None:
-            keep.append(s)
-            continue
-        if cut:
-            cut.append(s)
-            continue
-        if s["kind"] == "narration":
-            sec = _talk_seconds(s)
-            if spent > 0 and spent + sec > TALK_MAX:
-                cut.append(s)
+            runs.append((s["clip"], []))
+        elif runs:
+            runs[-1][1].append(s)
+    drop: set[int] = set()
+    for after, run in runs:
+        must, opener = set(), True
+        for s in run:
+            if s["kind"] == "chapter":
+                opener = True
+            elif s["kind"] == "narration" and opener:
+                must.add(id(s))
+                opener = False
+        spent = sum(_talk_seconds(s) for s in run if id(s) in must)
+        cut = []
+        for s in run:
+            if s["kind"] != "narration" or id(s) in must:
                 continue
-            spent += sec
-        keep.append(s)
-    report()
-    if len(keep) == len(out):
-        return
-    out[:] = keep
-    number = 0
-    for s in out:
-        if s["kind"] == "chapter":
-            number += 1
-            s["number"] = number
+            sec = _talk_seconds(s)
+            if spent + sec > TALK_MAX:
+                cut.append(s)
+            else:
+                spent += sec
+        if cut:
+            drop.update(id(s) for s in cut)
+            secs = sum(_talk_seconds(s) for s in cut)
+            warnings.append(f"Sau clip {after}: bỏ {len(cut)} đoạn lời bình (khoảng {secs:.0f} giây) để mỗi quãng "
+                            f"lời bình chỉ khoảng {TALK_MAX:.0f} giây rồi vào clip tiếp.")
+    out[:] = [s for s in out if id(s) not in drop]
 
 
 def _hook_first(out: list[dict], warnings: list[str]) -> None:

@@ -26,7 +26,7 @@ def test_long_talk_between_clips_is_cut_to_half_a_minute():
     assert sum("30 giây" in w for w in warnings) == 2
 
 
-def test_cut_drops_empty_chapters_and_renumbers():
+def test_cut_keeps_chapter_cards_and_their_opening_line():
     board = {"segments": [{"id": "c1", "kind": "chapter", "number": 1, "title": "One"}, _clip("a", hook=True),
                           _talk("n0"), _talk("n1"), _talk("n2"), _talk("n3"),
                           {"id": "c2", "kind": "chapter", "number": 2, "title": "Two"}, _talk("n4"),
@@ -34,9 +34,10 @@ def test_cut_drops_empty_chapters_and_renumbers():
                           _talk("n5")]}
     out, _ = validate(board, CLIPS, OUTLINE, renumber=True)
     kinds = [s["kind"] for s in out["segments"]]
-    assert kinds == ["clip", "chapter", "narration", "narration", "narration", "clip", "chapter", "narration"]
-    assert [s["number"] for s in out["segments"] if s["kind"] == "chapter"] == [1, 2]
-    assert [s["title"] for s in out["segments"] if s["kind"] == "chapter"] == ["One", "Three"]
+    assert kinds == ["clip", "chapter", "narration", "narration", "chapter", "narration", "clip", "chapter", "narration"]
+    assert [s["number"] for s in out["segments"] if s["kind"] == "chapter"] == [1, 2, 3]
+    kept = [s["text"] for s in out["segments"] if s["kind"] == "narration"]
+    assert len(kept) == 4  # n0, n1 (còn chỗ), n4 (câu mở chương Two), n5; n2, n3 bị bỏ
 
 
 def test_owner_script_lines_can_be_skipped_and_are_named():
