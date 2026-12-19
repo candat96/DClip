@@ -323,3 +323,22 @@ def test_web_review_publish_redo(cfg, tmp_path):
         assert r.status_code == 200, r.text
         assert r.json()["items"]["g01"]["check"] == ""
         assert c.get(url + "/edit").json()["segments"][0]["text"] == "A new line here."
+
+
+def test_typing_a_handle_does_not_rebuild_the_board(cfg, client, video_url, sample_clips):
+    from dclip.channels import load_channel
+    from dclip.videos import load_video, set_step
+
+    client.post(f"{video_url}/clips/upload", files=[("files", ("a.mp4", sample_clips["doc"].read_bytes(), "video/mp4"))])
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    _, _, _, cid, _, vid = video_url.split("/")
+    v = load_video(load_channel(cfg, cid), vid)
+    for step in ("edit", "voice", "capcut"):
+        set_step(v, step, "xong")
+    client.put(f"{video_url}/clips/k01", json={"handle": "thatguy", "source_url": "https://t.example/1"})
+    steps = client.get(video_url).json()["state"]["steps"]
+    assert [steps[s]["status"] for s in ("edit", "voice", "capcut")] == ["xong", "xong", "can-chay-lai"]
+    client.put(f"{video_url}/clips/k01", json={"skip": True})
+    steps = client.get(video_url).json()["state"]["steps"]
+    assert steps["edit"]["status"] == "can-chay-lai"

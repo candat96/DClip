@@ -394,10 +394,12 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             c["handle"], c["handle_from"] = handle, "tay" if handle else ""
         if "source_url" in body:
             c["source_url"] = str(body["source_url"] or "").strip()
+        skip_changed = "skip" in body and bool(body["skip"]) != bool(c.get("skip"))
         if "skip" in body:
             c["skip"] = bool(body["skip"])
         save_index(v, index)
-        mark_later_stale(v, "clips")
+        # Bỏ/dùng lại clip đổi bảng dựng; @tên, link nguồn chỉ hiện trên bản CapCut nên chỉ CapCut cần xuất lại.
+        mark_later_stale(v, "clips" if skip_changed else "voice")
         return c
 
     @app.post("/api/channels/{cid}/videos/{vid}/clips/{kid}/source")
