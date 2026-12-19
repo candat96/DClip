@@ -137,13 +137,12 @@ def test_edit_own_fills_text_and_gaps():
     lines = own.script_lines(SCRIPT)
     out, warnings = validate(_own_edit(), CLIPS, OUTLINE, script=lines)
     narr = [s for s in out["segments"] if s["kind"] == "narration"]
-    assert [(s["lines"]["from"], s["lines"]["to"]) for s in narr] == [(1, 2), (3, 3), (4, 4), (5, 5)]
+    assert [(s["lines"]["from"], s["lines"]["to"]) for s in narr] == [(1, 2), (3, 3), (5, 5)]
     assert narr[0]["text"] == "Prices are rising fast. Shoppers noticed first!"
     assert narr[1]["text"] == "The state checked 200 stores."
-    assert narr[2]["text"] == "One in four had wrong tags." and narr[2]["visual"] == "kinetic"
     kinds = [s["kind"] for s in out["segments"]]
-    assert kinds == ["narration", "clip", "narration", "narration", "narration"]
-    assert any("L4" in w for w in warnings)
+    assert kinds == ["narration", "clip", "narration", "narration"]  # câu AI bỏ không bị chèn lại nữa
+    assert any("Bỏ câu L4" in w for w in warnings)
 
 
 def test_edit_own_voice_locks_text():

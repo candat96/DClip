@@ -195,10 +195,13 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
             seg = {"id": sid, "kind": "chapter", "number": int(_num(seg.get("number"), 0)) or 1,
                    "title": str(seg.get("title") or "").strip() or "Untitled"}
         out.append(seg)
-    if script is not None:
-        _script_gaps(out, script, used, warnings, fill=fill_gaps)
     if renumber:
         _hook_first(out, warnings)
+        _talk_limit(out, warnings)
+    if script is not None:
+        used = {i for s in out if s["kind"] == "narration" and s.get("lines")
+                for i in range(s["lines"]["from"], s["lines"]["to"] + 1)}
+        _script_gaps(out, script, used, warnings, fill=fill_gaps)
     _fix_ids(out, renumber)
     return {**{k: v for k, v in edit.items() if k not in ("segments", "warnings")}, "version": 1, "segments": out}, warnings
 
@@ -230,22 +233,67 @@ def _script_gaps(out: list[dict], script: list[str], used: set[int], warnings: l
     for run in runs:
         a, b = run[0], run[-1]
         name = f"L{a}" if a == b else f"L{a}–L{b}"
-        if not fill:
+        if fill:  # bảng AI vừa dựng: câu không có là câu bỏ để lời bình sau mỗi clip không dài quá nửa phút
+            warnings.append(f"Bỏ câu {name} của kịch bản: không đủ clip, mỗi quãng lời bình sau clip giữ khoảng "
+                            f"{TALK_MAX:.0f} giây. Thêm clip rồi dựng lại để dùng nhiều câu hơn.")
+        else:
             warnings.append(f"Câu {name} của kịch bản không còn trên bảng dựng.")
-            continue
-        warnings.append(f"Câu {name} của kịch bản bị sót, đã thêm thành đoạn chữ động.")
-        at = 0
-        for k, s in enumerate(out):
-            rng = s.get("lines") if s.get("kind") == "narration" else None
-            if rng and rng["from"] <= a - 1 <= rng["to"]:
-                at = k + 1
-                break
-        out.insert(at, {"id": "", "kind": "narration", "text": " ".join(script[a - 1:b]), "visual": "kinetic",
-                        "lines": {"from": a, "to": b}})
-        used.update(run)
 
 
 TEASER_SECONDS = 6.0
+TALK_MAX = 30.0  # giây lời bình tối đa sau mỗi clip, rồi phải vào clip tiếp
+
+
+def _talk_seconds(seg: dict) -> float:
+    return len(str(seg.get("text") or "").split()) / WORDS_PER_SECOND + NARRATION_PAD
+
+
+def _talk_limit(out: list[dict], warnings: list[str]) -> None:
+    """Bảng AI vừa dựng: sau mỗi clip chỉ khoảng TALK_MAX giây lời bình; phần nói quá thì bỏ (cả thẻ chương nằm trong đó),
+    thiếu clip thì video ngắn lại chứ không nói dài."""
+    if not any(s["kind"] == "clip" for s in out):
+        return
+    keep: list[dict] = []
+    spent: float | None = None  # None: trước clip đầu tiên
+    cut: list[dict] = []
+    after = ""
+
+    def report() -> None:
+        talk = [s for s in cut if s["kind"] == "narration"]
+        if talk:
+            secs = sum(_talk_seconds(s) for s in talk)
+            warnings.append(f"Sau clip {after}: bỏ {len(talk)} đoạn lời bình (khoảng {secs:.0f} giây) để mỗi quãng "
+                            f"lời bình chỉ khoảng {TALK_MAX:.0f} giây rồi vào clip tiếp.")
+        cut.clear()
+
+    for s in out:
+        if s["kind"] == "clip":
+            report()
+            spent, after = 0.0, s["clip"]
+            keep.append(s)
+            continue
+        if spent is None:
+            keep.append(s)
+            continue
+        if cut:
+            cut.append(s)
+            continue
+        if s["kind"] == "narration":
+            sec = _talk_seconds(s)
+            if spent > 0 and spent + sec > TALK_MAX:
+                cut.append(s)
+                continue
+            spent += sec
+        keep.append(s)
+    report()
+    if len(keep) == len(out):
+        return
+    out[:] = keep
+    number = 0
+    for s in out:
+        if s["kind"] == "chapter":
+            number += 1
+            s["number"] = number
 
 
 def _hook_first(out: list[dict], warnings: list[str]) -> None:

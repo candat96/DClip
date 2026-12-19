@@ -31,7 +31,8 @@ Return `segments` in playback order. Each segment has an `id` (g01, g02, …) an
 - `chapter`: `number`, `title`.
 
 Rules:
-- Every script line is used exactly once, in order: the `lines` of the narration segments run L1, L2, … to the last line with no gap and no overlap.
+- After every clip, at most about 30 seconds of narration (about 75 words, chapter cards not counted) before the next clip. The video is clips first: the narration only bridges them.
+- Use script lines in order, never twice, no overlap. Use every line when the clips allow it; when there are not enough clips to keep every bridge under 30 seconds, skip the weaker lines (repetition, background, side points) and keep the ones that carry the story. A shorter video is better than a long stretch of talking.
 - Put each clip right after the script line that introduces it, or right before the line that comments on it. The video always opens on a cold open of 1–3 `clip` segments with `hook: true` before L1: never on narration or text.
 - Use `freeze` for lines that comment on the clip just shown, `article`/`quote` for lines that state a number from the list above, `kinetic` for the rest, `broll` sparingly.
 - Clips should take 50–70% of the runtime when the material allows. Use each clip at most once.
