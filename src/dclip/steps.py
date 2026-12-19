@@ -70,6 +70,17 @@ def run_step(v: Video, cfg: Config, step: str, *, jobs: Jobs, fakes: dict | None
                        log_path=_log_path(v, step), title=STEP_NAMES[step])
 
 
+def run_preview_job(v: Video, cfg: Config, *, jobs: Jobs) -> Job:
+    """🎬 Ghép bản xem thử chạy nền, chung hàng đợi với các bước của video (không chạy chồng lên nhau)."""
+    from dclip.preview import run_preview
+
+    def fn(job: Job) -> None:
+        job.log("— Xem thử —")
+        run_preview(v, cfg, log=job.log, stop=job.stop)
+
+    return jobs.submit(v.channel.id, job_key(v), fn, log_path=_log_path(v, "xem-thu"), title="Xem thử")
+
+
 def approve(v: Video, step: str) -> None:
     """Chủ kênh duyệt bước đang chờ (bảng dựng): đánh dấu xong để chạy tiếp không làm lại bước đó."""
     if step not in APPROVABLE or not v.path(APPROVABLE[step]).is_file():

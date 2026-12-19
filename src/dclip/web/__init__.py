@@ -29,7 +29,8 @@ from dclip.links import search_links
 from dclip.log import get_logger
 from dclip.media import VIDEO_EXTS
 from dclip.outline import all_facts, all_slots
-from dclip.steps import RUNNERS, approve, continue_video, job_key, next_step, run_step
+from dclip import preview
+from dclip.steps import RUNNERS, approve, continue_video, job_key, next_step, run_preview_job, run_step
 from dclip.codestamp import code_stamp
 from dclip.store import read_json, write_json_atomic, write_text_atomic
 from dclip.timeline import freeze_png
@@ -610,6 +611,23 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         draft = draft_of(home, v.channel.id, v.id) if home else None
         return {"result": read_json(v.path("capcut.json")), "has_capcut": home is not None,
                 "draft": draft.as_posix() if draft else None}
+
+    @app.get("/api/channels/{cid}/videos/{vid}/preview")
+    def get_preview(cid: str, vid: str) -> dict:
+        return preview.read_preview(video(cid, vid))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/preview")
+    def post_preview(cid: str, vid: str) -> dict:
+        v = video(cid, vid)
+        idle(v)
+        return run_preview_job(v, st.cfg, jobs=st.jobs).to_json()
+
+    @app.get("/api/channels/{cid}/videos/{vid}/preview.mp4")
+    def get_preview_file(cid: str, vid: str) -> FileResponse:
+        path = video(cid, vid).path(preview.FILE)
+        if not path.is_file():
+            raise UserError("Chưa có bản xem thử. Bấm 🎬 Ghép bản xem thử.")
+        return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
     @app.post("/api/open-capcut")
     def post_open_capcut() -> dict:

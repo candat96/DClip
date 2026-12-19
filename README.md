@@ -71,6 +71,14 @@ Video A–Z không dừng chờ duyệt ở Dàn ý và Bảng dựng. Video th�
 - **✏ Sửa lời**: sửa chữ rồi đọc lại riêng đoạn đó.
 - **Tải file lên…**: dùng file của bạn cho đoạn này. File được giữ cho đến khi bạn đổi chữ của đoạn.
 
+## 🎬 Xem thử trong app
+
+Sau bước Giọng, mở thẻ **🎬 Xem thử** (cạnh thẻ CapCut) và bấm **Ghép bản xem thử**. DClip ghép một MP4 720p từ đúng
+dòng thời gian sẽ xuất sang CapCut (clip, thẻ chữ, bài báo, trích lời, giọng, phụ đề) và phát ngay trong app, không cần
+mở CapCut. Video 8 phút mất khoảng 3 phút lần đầu; lần sau chỉ ghép lại cảnh đã đổi. Chuyển cảnh chỉ cắt thẳng, nên
+muốn y hệt bản cuối thì xem trong CapCut. Sửa bảng dựng hay giọng thì thẻ báo cần ghép lại. File nằm ở
+`xem-thu.mp4` trong thư mục video.
+
 ## Kiểm thử
 
 ```

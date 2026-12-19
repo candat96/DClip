@@ -6,9 +6,10 @@ import * as edit from "./edit.js";
 import * as voice from "./voice.js";
 import * as capcut from "./capcut.js";
 import * as publish from "./publish.js";
+import * as preview from "./preview.js";
 
-const TABS = { outline, clips, edit, voice, capcut, publish };
-const TAB_TITLES = { outline: "Dàn ý & tìm clip", clips: "Clip", edit: "Bảng dựng", voice: "Giọng", capcut: "CapCut", publish: "Đăng" };
+const TABS = { outline, clips, edit, voice, capcut, preview, publish };
+const TAB_TITLES = { outline: "Dàn ý & tìm clip", clips: "Clip", edit: "Bảng dựng", voice: "Giọng", capcut: "CapCut", preview: "🎬 Xem thử", publish: "Đăng" };
 const VOICE_MODE_NAMES = { "": "theo kênh", tts: "giọng AI", segments: "tải từng đoạn" };
 const topicText = (v) => v.topic || "AI đang chọn chủ đề…";
 const POLL_MS = 1500;
@@ -73,7 +74,10 @@ export async function render(root, vid, tab) {
         h("span", { class: "n" }, `Bước ${i + 1}`),
         h("span", { class: "name" }, TAB_TITLES[s]),
         h("span", { class: `badge ${st.status}` }, STATUS[st.status] || st.status));
-    }), h("button", { class: `step extra${current === "publish" ? " on" : ""}`, onclick: () => showTab("publish") },
+    }), h("button", { class: `step extra${current === "preview" ? " on" : ""}`, onclick: () => showTab("preview") },
+      h("span", { class: "n" }, "Duyệt nhanh"), h("span", { class: "name" }, "🎬 Xem thử"),
+      h("span", { class: "badge" }, "xem trong app")),
+    h("button", { class: `step extra${current === "publish" ? " on" : ""}`, onclick: () => showTab("publish") },
       h("span", { class: "n" }, "Sau cùng"), h("span", { class: "name" }, "Đăng"),
       h("span", { class: "badge" }, "tiêu đề · mô tả")));
     title.textContent = topicText(data.video);
