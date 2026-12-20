@@ -191,7 +191,10 @@ export function findSection(data, ctx) {
     const done = st.downloads.filter((d) => d.status === "xong").length;
     if (lastDone !== null && done > lastDone) toast(`Đã tải xong ${done - lastDone} clip. Bấm ⤓ Nhận clip.`, "ok");
     lastDone = done;
-    const busy = Object.values(st.searches).some((s) => s.status === "dang-tim") || st.downloads.some((d) => d.status === "dang-tai");
+    const searching = Object.values(st.searches).filter((s) => s.status === "dang-tim").length;
+    stopAll.hidden = !searching;
+    stopAll.textContent = `⏹ Dừng tìm (${searching} ô)`;
+    const busy = searching > 0 || st.downloads.some((d) => d.status === "dang-tai");
     timer = setTimeout(poll, busy ? 2000 : 6000);
   }
 
@@ -208,8 +211,19 @@ export function findSection(data, ctx) {
       poll();
       return out;
     }) }, `🔎 Tìm tất cả ô còn thiếu (${missingCount})`);
+  const stopAll = h("button", { class: "danger", hidden: true, title: "Dừng mọi ô đang tìm hoặc đang chờ (không tốn thêm token)",
+    onclick: () => act(async () => {
+      const out = await api("POST", `${ctx.base}/find-stop`, {});
+      toast(out.message, "ok");
+      for (const k of Object.keys(shown)) delete shown[k];
+      for (const g of Object.values(grids)) g.replaceChildren();
+      for (const c of Object.values(chips)) c.classList.remove("searching");
+      poll();
+      return out;
+    }) }, "⏹ Dừng tìm");
+  box.stopAll = stopAll;
   add(box,
-    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), data.slots.length ? findAll : null),
+    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), stopAll, data.slots.length ? findAll : null),
     data.slots.length ? h("div", { class: "slot-chips" }, h("span", { class: "small muted" }, "Ô:"), Object.values(chips)) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."),
     panel,
     h("div", { class: "row find-paste" }, paste, slotPick, pasteGo),

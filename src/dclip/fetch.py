@@ -196,6 +196,10 @@ def source_for(v: Video, rel: str) -> dict:
 _write_lock = threading.Lock()
 
 
+class _Stopped(Exception):
+    """Người dùng bấm Dừng tìm."""
+
+
 def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[[str], None],
              progress: Callable[[float], None] | None = None) -> dict:
     """Tải một link vào clips/. Link đã tải rồi thì trả file cũ."""
@@ -296,6 +300,7 @@ class Fetcher:
         self.lock = threading.Lock()
         self.items: dict[str, list[dict]] = {}
         self.searching: dict[str, dict] = {}
+        self.stops: dict[tuple, threading.Event] = {}  # ô đang tìm/chờ → cờ dừng
 
     def _run(self, fn: Callable[[], None]) -> None:
         if self.pool is None:
@@ -355,6 +360,17 @@ class Fetcher:
         with self.lock:
             return dict(item)
 
+    def stop(self, v: Video) -> int:
+        """Dừng mọi ô đang tìm hoặc đang chờ của video; ô đang tìm dừng trước bước gọi AI. Trả số ô đã dừng."""
+        n = 0
+        with self.lock:
+            for key in [k for k, s in self.searching.items() if k[0] == self._key(v) and s.get("status") == "dang-tim"]:
+                if ev := self.stops.pop(key, None):
+                    ev.set()
+                self.searching.pop(key, None)
+                n += 1
+        return n
+
     def search(self, v: Video, *, cfg: Config, slot: str, query: str, collect: Collect, describe: str = "",
                more: list[str] | None = None,
                ask: AskFn | None = None, http: httpx.Client | None = None) -> dict:
@@ -365,14 +381,19 @@ class Fetcher:
             if self.searching.get(key, {}).get("status") == "dang-tim":
                 return dict(self.searching[key])
             self.searching[key] = entry
+            stop = self.stops[key] = threading.Event()
 
         notes: list[str] = []
 
-        def step(text: str) -> None:  # bước đang làm, app hiện ở ô đang tìm
+        def step(text: str) -> None:  # bước đang làm, app hiện ở ô đang tìm; đã bấm dừng thì thôi (trước khi gọi AI)
+            if stop.is_set():
+                raise _Stopped
             with self.lock:
                 entry["step"] = text
 
         def work() -> None:
+            if stop.is_set():
+                return
             try:
                 own = http is None
                 client = http or httpx.Client()
@@ -388,10 +409,16 @@ class Fetcher:
                     saved = read_json(v.folder / SEARCHES) or {}
                     saved[slot] = done
                     write_json_atomic(v.folder / SEARCHES, saved)
+            except _Stopped:
+                logger.info("Đã dừng tìm ô %s.", slot)
+                return
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Tìm %r lỗi: %s", query, exc)
                 done = {**entry, "status": "loi", "error": _error_text(exc).replace("Không tải được", "Không tìm được")}
             with self.lock:
+                if stop.is_set():
+                    return
+                self.stops.pop(key, None)
                 if done["status"] == "xong":
                     self.searching.pop(key, None)
                 else:

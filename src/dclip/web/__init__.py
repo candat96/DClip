@@ -426,6 +426,11 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
             q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", on_pick=pick_for(v)))
 
+    @app.post("/api/channels/{cid}/videos/{vid}/find-stop")
+    def post_find_stop(cid: str, vid: str) -> dict:
+        n = st.fetcher.stop(video(cid, vid))
+        return {"stopped": n, "message": f"Đã dừng {n} ô đang tìm." if n else "Không có ô nào đang tìm."}
+
     @app.post("/api/channels/{cid}/videos/{vid}/find-all")
     def post_find_all(cid: str, vid: str, body: dict | None = None) -> dict:
         """Tìm lần lượt mọi ô còn thiếu clip mà chưa có kết quả; bạn vẫn tự chọn clip nào tải."""

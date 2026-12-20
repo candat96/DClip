@@ -449,3 +449,12 @@ def test_searches_run_one_at_a_time():
     from dclip import fetch
     f = fetch.Fetcher()
     assert f.search_pool._max_workers == 1 and f.search_pool is not f.pool
+
+
+def test_find_stop_route_answers_when_nothing_runs(cfg):
+    app = create_app(cfg, fakes={"inline_fetch": True})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        out = c.post(f"/api/channels/{ch['id']}/videos/{v['id']}/find-stop").json()
+        assert out == {"stopped": 0, "message": "Không có ô nào đang tìm."}

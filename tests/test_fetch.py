@@ -317,3 +317,27 @@ def test_search_state_shows_the_current_step(video, cfg):
             time.sleep(0.02)
         assert st["status"] == "dang-tim" and st["step"].startswith("Đang tìm “letter”")
         gate.set()
+
+
+def test_stop_cancels_queued_searches_and_the_running_one_before_ai(video, cfg):
+    f = fetch.Fetcher()
+    started, gate, asked = threading.Event(), threading.Event(), []
+
+    def collect(q):
+        started.set()
+        gate.wait(5)
+        return [{"url": GOOD, "text": "@maria.k letter", "thumb": ""}]
+
+    def ask(prompt, **kw):
+        asked.append(prompt)
+        return {"picks": []}
+
+    with _tiktok_http() as http:
+        f.search(video, cfg=cfg, slot="s1", query="q1", more=["q1b"], collect=collect, ask=ask, http=http)
+        f.search(video, cfg=cfg, slot="s2", query="q2", collect=collect, ask=ask, http=http)
+        assert started.wait(5)
+        assert f.stop(video) == 2
+        gate.set()
+        f.search_pool.shutdown(wait=True)
+    assert asked == []                                   # không gọi AI sau khi bấm dừng
+    assert all(s.get("status") != "dang-tim" for s in f.state(video)["searches"].values())
