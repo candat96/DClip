@@ -250,3 +250,36 @@ def test_pick_can_update_the_button_later_on_every_tab():
     marks[0]("✓ Đã tải vào DClip", "done")
     later = [m for m in _by(conn, "Runtime.evaluate") if '"done"' in m["params"]["expression"]]
     assert {m["sessionId"] for m in later} == {"S1", "S2"} and url in later[0]["params"]["expression"]
+
+
+def test_collect_waits_for_a_slow_search_page_before_giving_up():
+    # TikTok vừa mở lại: 12 lần đọc đầu trang chưa có video nào, sau đó mới hiện.
+    calls = {"read": 0}
+    clock = {"t": 0.0}
+
+    def evaluate(params):
+        if "scrollBy" in params["expression"]:
+            return {"result": {"type": "undefined"}}
+        calls["read"] += 1
+        found = [{"url": "https://www.tiktok.com/@a/video/1", "text": "@a bill", "thumb": ""}] if calls["read"] > 12 else []
+        return {"result": {"type": "object", "value": found}}
+
+    conn = ScriptedConn({"Target.createTarget": {"targetId": "BG"}, "Target.attachToTarget": {"sessionId": "SB"},
+                         "Runtime.evaluate": evaluate})
+    cdp = browse.Cdp(conn, lambda u, s, *_: "", slot="")
+    conn.cdp = cdp
+    items = cdp.collect("https://www.tiktok.com/search/video?q=bill", sleep=lambda s: clock.update(t=clock["t"] + s),
+                        clock=lambda: clock["t"])
+    assert [i["url"] for i in items] == ["https://www.tiktok.com/@a/video/1"]
+
+
+def test_collect_stops_waiting_after_the_limit_when_nothing_shows():
+    clock = {"t": 0.0}
+    conn = ScriptedConn({"Target.createTarget": {"targetId": "BG"}, "Target.attachToTarget": {"sessionId": "SB"},
+                         "Runtime.evaluate": lambda p: {"result": {"type": "object", "value": []}}})
+    cdp = browse.Cdp(conn, lambda u, s, *_: "", slot="")
+    conn.cdp = cdp
+    assert cdp.collect("https://www.tiktok.com/search/video?q=x", sleep=lambda s: clock.update(t=clock["t"] + s),
+                       clock=lambda: clock["t"]) == []
+    assert 28 <= clock["t"] <= 34
+    assert _by(conn, "Target.closeTarget")

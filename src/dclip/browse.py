@@ -199,27 +199,36 @@ class Cdp:
             raise UserError("Cửa sổ TikTok của DClip không trả lời. Đóng cửa sổ đó rồi bấm lại.")
         return box
 
-    def collect(self, url: str, *, max_items: int = 16, rounds: int = 8, pause: float = 1.5,
-                sleep: Callable[[float], None] = time.sleep) -> list[dict]:
-        """Mở `url` ở tab nền, cuộn để TikTok tải thêm, đọc các video, rồi đóng tab."""
+    def collect(self, url: str, *, max_items: int = 16, rounds: int = 6, pause: float = 1.5, first_wait: float = 30.0,
+                sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> list[dict]:
+        """Mở `url` ở tab nền, chờ TikTok hiện video (tối đa `first_wait` giây — cửa sổ vừa mở lại thì trang chậm),
+        cuộn để tải thêm, đọc các video, rồi đóng tab."""
         tid = self.call("Target.createTarget", {"url": url, "background": True}).get("targetId")
         if not tid:
             raise UserError("Cửa sổ TikTok của DClip không mở được tab tìm. Đóng cửa sổ đó rồi bấm lại.")
         items: list[dict] = []
         try:
             sid = self.call("Target.attachToTarget", {"targetId": tid, "flatten": True}).get("sessionId")
-            last, stable = -1, 0
-            for _ in range(rounds):
-                sleep(pause)
+
+            def read() -> list[dict]:
                 r = self.call("Runtime.evaluate", {"expression": COLLECT, "returnByValue": True}, session=sid)
-                items = (r.get("result") or {}).get("value") or []
+                return (r.get("result") or {}).get("value") or []
+
+            end = clock() + first_wait
+            while not items and clock() < end:  # chờ video đầu tiên hiện
+                sleep(1.0)
+                items = read()
+            last, stable = len(items), 0
+            for _ in range(rounds if items else 0):  # có video rồi thì cuộn lấy thêm
                 if len(items) >= max_items:
                     break
-                stable = stable + 1 if items and len(items) == last else 0
+                self.call("Runtime.evaluate", {"expression": "window.scrollBy(0, 2500)"}, session=sid)
+                sleep(pause)
+                items = read()
+                stable = stable + 1 if len(items) == last else 0
                 if stable >= 2:
                     break
                 last = len(items)
-                self.call("Runtime.evaluate", {"expression": "window.scrollBy(0, 2500)"}, session=sid)
         finally:
             self.send("Target.closeTarget", {"targetId": tid})
         return items[:max_items]

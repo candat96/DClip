@@ -137,8 +137,8 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
                 found.append({**c, "id": vid, "url": str(c["url"]).split("?")[0]})
     found = found[:MAX_CANDIDATES]
     if not found:
-        log("TikTok không trả video nào cho từ khoá này. Cửa sổ TikTok của DClip đã đăng nhập chưa? Đăng nhập trong "
-            "cửa sổ đó rồi bấm tìm lại, hoặc đổi từ khoá.")
+        log("TikTok không hiện video nào sau 30 giây chờ. Xem cửa sổ TikTok của DClip: chưa đăng nhập, hiện ô xác minh, "
+            "hay mạng chậm? Xử lý trong cửa sổ đó rồi bấm tìm lại, hoặc đổi từ khoá.")
         return []
     say(f"AI đang chọn {MAX_PICKS} video đúng ô trong {len(found)} video…")
     listing = "\n".join(f"{i}. {' '.join(str(c.get('text') or '').split())[:220]}" for i, c in enumerate(found, 1))
@@ -379,7 +379,7 @@ class Fetcher:
                 finally:
                     if own:
                         client.close()
-                done = {**entry, "status": "xong", "results": results, "note": " ".join(notes),
+                done = {**entry, "status": "xong", "step": "", "results": results, "note": " ".join(notes),
                         "at": time.strftime("%Y-%m-%d %H:%M")}
                 with _write_lock:
                     saved = read_json(v.folder / SEARCHES) or {}
