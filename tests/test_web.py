@@ -414,3 +414,38 @@ def test_peek_route_serves_the_light_copy(cfg, sample_clips):
         assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
         assert r.content == sample_clips["doc"].read_bytes()
         assert c.get(f"{base}/peek", params={"url": "https://example.com/x"}).status_code == 400
+
+
+def test_find_all_searches_every_missing_slot_once(cfg):
+    from tests.test_fetch import _ask_one, _tiktok_http
+    from dclip.store import write_json_atomic
+    from pathlib import Path
+
+    asked = []
+    http = _tiktok_http()
+    app = create_app(cfg, fakes={"inline_fetch": True, "ask": _ask_one, "http": http,
+                                 "collect": lambda q: asked.append(q) or [
+                                     {"url": "https://www.tiktok.com/@maria.k/video/7412345678901234567", "text": "@maria.k", "thumb": ""}]})
+    outline = {**OUTLINE, "hook_slots": [
+        {"id": "s1", "describe": "d1", "want_seconds": [5, 9], "queries": ["a1", "a2"]},
+        {"id": "s2", "describe": "d2", "want_seconds": [5, 9], "queries": ["b1"]},
+        {"id": "s3", "describe": "d3", "want_seconds": [5, 9], "queries": []}]}
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        folder = Path(c.get(base).json()["folder"])
+        write_json_atomic(folder / "outline.json", outline)
+        write_json_atomic(folder / "tim-clip.json", {"s2": {"status": "xong", "query": "b1", "results": [{"id": "x"}]}})
+        out = c.post(f"{base}/find-all", json={}).json()
+        assert out["queued"] == ["s1"]                      # s2 đã có kết quả, s3 không có từ khoá
+        assert asked == ["a1", "a2"]
+        again = c.post(f"{base}/find-all", json={}).json()
+        assert again["queued"] == [] and "Không còn ô" in again["message"]
+    http.close()
+
+
+def test_searches_run_one_at_a_time():
+    from dclip import fetch
+    f = fetch.Fetcher()
+    assert f.search_pool._max_workers == 1 and f.search_pool is not f.pool

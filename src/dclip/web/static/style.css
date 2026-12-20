@@ -152,7 +152,7 @@ tr.bad td { background: var(--soft-err); }
 td .handle-in { font-weight: 700; width: 13rem; min-width: 0; }
 .handle-in.missing { border-color: var(--warn); background: #fff8ec; }
 .find { border: 1px solid var(--line); border-radius: var(--radius); background: #fff; margin: .8rem 0 1rem; padding: .6rem .9rem .7rem; }
-.find-head { display: flex; align-items: baseline; gap: 1rem; }
+.find-head { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .find-head h3 { margin: 0; }
 .find-help summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 .find-help p { margin: .3rem 0; }

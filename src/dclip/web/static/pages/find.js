@@ -200,8 +200,16 @@ export function findSection(data, ctx) {
       "Hoặc 🪟 Mở TikTok để tự lướt, bấm ⤓ DClip trên video ưng ý. Xem ngay trong app, ✓ Chọn & tải: DClip tải về thư mục clip, tự điền @tên và link gốc. ",
       "Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó."),
     h("p", { class: "small muted" }, "Cả hai cách dùng cửa sổ TikTok riêng của DClip (Chrome, hồ sơ riêng). Lần đầu đăng nhập TikTok trong cửa sổ đó (TikTok không cho tìm khi chưa đăng nhập); cửa sổ nhớ cho lần sau."));
+  const missingCount = data.slots.filter((s) => !s.has_clip).length;
+  const findAll = h("button", { class: "primary", title: "DClip tìm lần lượt mọi ô còn thiếu clip (mỗi ô 1–2 phút). Bạn cứ làm việc khác; ô nào xong thì kết quả hiện ở ô đó. Tải clip nào vẫn do bạn chọn.",
+    onclick: () => act(async () => {
+      const out = await api("POST", `${ctx.base}/find-all`, {});
+      toast(out.message, out.queued.length ? "ok" : "");
+      poll();
+      return out;
+    }) }, `🔎 Tìm tất cả ô còn thiếu (${missingCount})`);
   add(box,
-    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help),
+    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), data.slots.length ? findAll : null),
     data.slots.length ? h("div", { class: "slot-chips" }, h("span", { class: "small muted" }, "Ô:"), Object.values(chips)) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."),
     panel,
     h("div", { class: "row find-paste" }, paste, slotPick, pasteGo),

@@ -291,6 +291,8 @@ class Fetcher:
     def __init__(self, *, inline: bool = False, workers: int = 3):
         self.inline = inline
         self.pool = None if inline else ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tai-clip")
+        # Tìm chạy lần lượt từng ô (một cửa sổ TikTok, đỡ dồn AI); không chặn hàng tải.
+        self.search_pool = None if inline else ThreadPoolExecutor(max_workers=1, thread_name_prefix="tim-clip")
         self.lock = threading.Lock()
         self.items: dict[str, list[dict]] = {}
         self.searching: dict[str, dict] = {}
@@ -357,7 +359,8 @@ class Fetcher:
                more: list[str] | None = None,
                ask: AskFn | None = None, http: httpx.Client | None = None) -> dict:
         key = (self._key(v), slot)
-        entry = {"status": "dang-tim", "query": query, "platform": "tiktok", "results": [], "error": ""}
+        entry = {"status": "dang-tim", "query": query, "platform": "tiktok", "results": [], "error": "",
+                 "step": "Đang chờ tới lượt (DClip tìm lần lượt từng ô)…"}
         with self.lock:
             if self.searching.get(key, {}).get("status") == "dang-tim":
                 return dict(self.searching[key])
@@ -394,6 +397,9 @@ class Fetcher:
                 else:
                     self.searching[key] = done
 
-        self._run(work)
+        if self.search_pool is None:
+            work()
+        else:
+            self.search_pool.submit(work)
         with self.lock:
             return dict(self.searching.get(key) or (read_json(v.folder / SEARCHES) or {}).get(slot) or entry)

@@ -312,7 +312,7 @@ def test_search_state_shows_the_current_step(video, cfg):
         f.search(video, cfg=cfg, slot="s1", query="letter", collect=collect, ask=_ask_one, http=http)
         for _ in range(100):
             st = f.state(video)["searches"]["s1"]
-            if st.get("step"):
+            if st.get("step", "").startswith("Đang tìm"):
                 break
             time.sleep(0.02)
         assert st["status"] == "dang-tim" and st["step"].startswith("Đang tìm “letter”")

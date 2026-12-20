@@ -419,10 +419,32 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         found = next((s for s in all_slots(outline) if s["id"] == slot), {})
         describe = found.get("describe", "")
         more = [] if body.get("only") else list(found.get("queries", []))  # tìm cả các từ khoá khác của ô
-        collect = st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
+        return st.fetcher.search(v, cfg=st.cfg, slot=slot, query=query, describe=describe, collect=collector(v),
+                                 more=more, ask=st.fakes.get("ask"), http=st.fakes.get("http"))
+
+    def collector(v):
+        return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
             q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", on_pick=pick_for(v)))
-        return st.fetcher.search(v, cfg=st.cfg, slot=slot, query=query, describe=describe, collect=collect, more=more,
-                                 ask=st.fakes.get("ask"), http=st.fakes.get("http"))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/find-all")
+    def post_find_all(cid: str, vid: str, body: dict | None = None) -> dict:
+        """Tìm lần lượt mọi ô còn thiếu clip mà chưa có kết quả; bạn vẫn tự chọn clip nào tải."""
+        v = video(cid, vid)
+        outline = read_json(v.path("outline.json")) or {}
+        used = {c.get("slot_guess") for c in read_index(v)["clips"] if not c.get("skip")}
+        done = st.fetcher.state(v)["searches"]
+        queued = []
+        for s in all_slots(outline):
+            prev = done.get(s["id"]) or {}
+            if s["id"] in used or not s.get("queries") or prev.get("status") == "dang-tim" or prev.get("results"):
+                continue
+            q = list(s["queries"])
+            st.fetcher.search(v, cfg=st.cfg, slot=s["id"], query=q[0], more=q[1:], describe=s.get("describe", ""),
+                              collect=collector(v), ask=st.fakes.get("ask"), http=st.fakes.get("http"))
+            queued.append(s["id"])
+        msg = (f"Đã xếp {len(queued)} ô vào hàng tìm, DClip tìm lần lượt (mỗi ô 1–2 phút)." if queued
+               else "Không còn ô nào cần tìm: các ô đã có clip hoặc đã có kết quả.")
+        return {"queued": queued, "message": msg}
 
     @app.get("/api/channels/{cid}/videos/{vid}/peek")
     def get_peek(cid: str, vid: str, url: str) -> FileResponse:
