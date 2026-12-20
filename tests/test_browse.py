@@ -43,11 +43,16 @@ def test_read_port_file(tmp_path):
     assert browse.read_port(tmp_path) == "ws://127.0.0.1:51234/devtools/browser/abc-123"
 
 
-def test_find_browser_prefers_edge_then_chrome(tmp_path):
-    chrome = tmp_path / "chrome.exe"
-    chrome.write_text("")
-    assert browse.find_browser([tmp_path / "msedge.exe", chrome]) == chrome
+def test_find_browser_takes_the_first_that_exists(tmp_path):
+    edge = tmp_path / "msedge.exe"
+    edge.write_text("")
+    assert browse.find_browser([tmp_path / "chrome.exe", edge]) == edge
     assert browse.find_browser([tmp_path / "none.exe"]) is None
+
+
+def test_chrome_comes_before_edge():
+    names = [p.name for p in browse.CANDIDATES]
+    assert names.index("chrome.exe") < names.index("msedge.exe")
 
 
 def test_session_injects_button_into_each_page_and_forwards_picks():

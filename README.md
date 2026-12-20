@@ -87,9 +87,9 @@ Thẻ **Clip** có mục **🔎 Tìm & tải clip**, mỗi ô clip của dàn ý
   chú thích các video tìm được và chỉ giữ video đúng chủ đề video và đúng mô tả ô. Máy tìm kiếm web gần như không có
   từng video TikTok, nên DClip tìm thẳng trên TikTok. Bấm ảnh để xem ngay trong app (DClip lấy một bản nhẹ để phát),
   ưng thì **✓ Chọn & tải**.
-- **🪟 Mở TikTok có nút Tải**: mở một cửa sổ Edge (hoặc Chrome) hồ sơ riêng ở trang tìm TikTok; mỗi video có nút
+- **🪟 Mở TikTok có nút Tải**: mở một cửa sổ Chrome hồ sơ riêng (máy không có Chrome thì Edge) ở trang tìm TikTok; mỗi video có nút
   **⤓ Tải vào DClip**. Lần đầu đăng nhập TikTok trong cửa sổ đó (TikTok không cho xem video khi chưa đăng nhập);
-  hồ sơ riêng nằm ở `trinh-duyet-tiktok` trong thư mục dữ liệu, không đụng trình duyệt thường ngày của bạn.
+  hồ sơ riêng nằm ở `trinh-duyet-tiktok-chrome` trong thư mục dữ liệu, không đụng trình duyệt thường ngày của bạn.
   DClip nói chuyện với cửa sổ này qua cổng gỡ lỗi chỉ mở trên máy (127.0.0.1).
 - Hoặc dán link video TikTok vào ô trên cùng rồi bấm **⤓ Tải**.
 

@@ -393,7 +393,7 @@ def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips):
         base = f"/api/channels/{ch['id']}/videos/{v['id']}"
         assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": "non renewal letter"}).status_code == 200
         assert opened["url"] == "https://www.tiktok.com/search/video?q=non+renewal+letter"
-        assert opened["slot"] == "s2" and opened["profile"] == cfg.data_dir() / "trinh-duyet-tiktok"
+        assert opened["slot"] == "s2" and opened["profile"] == cfg.data_dir() / "trinh-duyet-tiktok-chrome"
         text = opened["on_pick"]("https://www.tiktok.com/@maria.k/video/7412345678901234567", "s2")
         assert "DClip" in text
         assert c.get(f"{base}/fetch").json()["downloads"][0]["file"] == "clips/@maria.k s2 7412345678901234567.mp4"

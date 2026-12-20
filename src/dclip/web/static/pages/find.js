@@ -129,7 +129,7 @@ export function findSection(data, ctx) {
     h("h3", {}, "🔎 Tìm & tải clip"),
     h("p", { class: "small muted" }, "Mỗi ô: bấm 🔎 AI tìm trên TikTok (DClip tìm trên TikTok, AI chỉ giữ video đúng chủ đề và đúng ô) hoặc 🪟 Mở TikTok có nút Tải để tự lướt. ",
       "Xem ngay trong app, ưng thì ✓ Chọn & tải: DClip tải về thư mục clip, tự điền @tên và link gốc. Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó."),
-    h("p", { class: "small muted" }, "Cả hai cách đều dùng cửa sổ TikTok riêng của DClip (Edge, hồ sơ riêng). Lần đầu: đăng nhập TikTok trong cửa sổ đó, vì TikTok không cho tìm khi chưa đăng nhập. Cửa sổ nhớ đăng nhập cho lần sau; để nó mở trong lúc tìm."),
+    h("p", { class: "small muted" }, "Cả hai cách đều dùng cửa sổ TikTok riêng của DClip (Chrome, hồ sơ riêng). Lần đầu: đăng nhập TikTok trong cửa sổ đó, vì TikTok không cho tìm khi chưa đăng nhập. Cửa sổ nhớ đăng nhập cho lần sau; để nó mở trong lúc tìm."),
     h("div", { class: "row" }, paste, slotPick, pasteGo),
     downloads,
     data.slots.length ? data.slots.map(slotCard) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."));

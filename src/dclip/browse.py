@@ -1,6 +1,6 @@
 """Cửa sổ TikTok có nút ⤓ Tải vào DClip.
 
-DClip mở Edge (hoặc Chrome) với một hồ sơ riêng trong thư mục dữ liệu DClip, không đụng trình duyệt và tài khoản
+DClip mở Chrome (máy không có Chrome thì Edge) với một hồ sơ riêng trong thư mục dữ liệu DClip, không đụng trình duyệt và tài khoản
 thường ngày của bạn. Cổng gỡ lỗi chỉ nghe trên máy này (127.0.0.1, số cổng ngẫu nhiên). Qua cổng đó DClip gắn
 nút "⤓ Tải vào DClip" lên mỗi video TikTok; bấm nút thì link video được gửi về DClip để tải.
 """
@@ -28,11 +28,12 @@ __all__ = ["BINDING", "Cdp", "UserError", "close_all", "collect_tiktok", "find_b
 BINDING = "dclipTai"
 _TIKTOK = re.compile(r"^https://(?:www\.|m\.)?tiktok\.com/@([\w.\-]+)/video/(\d+)")
 
-CANDIDATES = [
+CANDIDATES = [  # Chrome trước; máy không có Chrome thì dùng Edge
+    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
+    Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
     Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe",
     Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe",
-    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
-    Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
 ]
 
 # Chạy trong trang TikTok. Gắn nút lên mỗi ô video và một nút nổi khi đang xem một video.
@@ -369,7 +370,7 @@ def _launch(url: str, *, key: str, profile: Path, slot: str, on_pick, exe, candi
     with _lock:
         exe = exe or find_browser(candidates)
         if not exe:
-            raise UserError("Không thấy Microsoft Edge hay Google Chrome trên máy. Cài một trong hai rồi bấm lại.")
+            raise UserError("Không thấy Google Chrome (hay Microsoft Edge) trên máy. Cài Chrome rồi bấm lại.")
         profile.mkdir(parents=True, exist_ok=True)
         (profile / "DevToolsActivePort").unlink(missing_ok=True)
         proc = popen(launch_args(exe, profile, url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

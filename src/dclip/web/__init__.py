@@ -412,7 +412,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         outline = read_json(v.path("outline.json")) or {}
         describe = next((s.get("describe", "") for s in all_slots(outline) if s["id"] == slot), "")
         collect = st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
-            q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok", on_pick=pick_for(v)))
+            q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", on_pick=pick_for(v)))
         return st.fetcher.search(v, cfg=st.cfg, slot=slot, query=query, describe=describe, collect=collect,
                                  ask=st.fakes.get("ask"), http=st.fakes.get("http"))
 
@@ -442,7 +442,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         url = f"https://www.tiktok.com/search/video?{urlencode({'q': query})}" if query else "https://www.tiktok.com/"
 
         opener = st.fakes.get("open_window") or browse.open_window
-        opener(url, profile=st.cfg.data_dir() / "trinh-duyet-tiktok", slot=str(body.get("slot") or ""),
+        opener(url, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", slot=str(body.get("slot") or ""),
                on_pick=pick_for(v))
         return {"ok": True, "url": url}
 
