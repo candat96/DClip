@@ -17,4 +17,4 @@ TikTok searches: {{query}}
 Results:
 {{videos}}
 
-Return the numbers of up to 10 videos that fit, best fit first. For each, "why" is one short sentence (in Vietnamese) on what in its text shows it fits the slot.
+Return the numbers of up to 3 videos that fit, best fit first. For each, "why" is one short sentence (in Vietnamese) on what in its text shows it fits the slot.

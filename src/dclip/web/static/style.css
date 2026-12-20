@@ -192,3 +192,7 @@ button.pick.done { background: var(--ok); border-color: var(--ok); }
 .find-wait { position: absolute; inset: auto .5rem .5rem .5rem; color: #fff; background: #000b; border-radius: 6px; padding: .3rem .5rem; font-size: .8rem; text-align: center; }
 .drop.compact { padding: .7rem 1rem; display: flex; align-items: center; justify-content: center; gap: .6rem; flex-wrap: wrap; }
 .drop.compact p { margin: 0; }
+.find-loading { display: flex; gap: .8rem; align-items: center; padding: .8rem 1rem; border: 1px dashed #b8c6ea; border-radius: 8px; background: var(--soft-run); }
+.spin { width: 22px; height: 22px; flex: none; border: 3px solid #c9d5f3; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.slot-chip.searching::after { content: ""; display: inline-block; width: 9px; height: 9px; margin-left: .3rem; border: 2px solid #c9d5f3; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }

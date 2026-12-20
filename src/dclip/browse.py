@@ -199,7 +199,7 @@ class Cdp:
             raise UserError("Cửa sổ TikTok của DClip không trả lời. Đóng cửa sổ đó rồi bấm lại.")
         return box
 
-    def collect(self, url: str, *, max_items: int = 40, rounds: int = 14, pause: float = 1.5,
+    def collect(self, url: str, *, max_items: int = 16, rounds: int = 8, pause: float = 1.5,
                 sleep: Callable[[float], None] = time.sleep) -> list[dict]:
         """Mở `url` ở tab nền, cuộn để TikTok tải thêm, đọc các video, rồi đóng tab."""
         tid = self.call("Target.createTarget", {"url": url, "background": True}).get("targetId")

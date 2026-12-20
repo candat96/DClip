@@ -51,8 +51,9 @@ PICK_SCHEMA = {
         "required": ["n", "why"]}}},
     "required": ["picks"],
 }
-MAX_CANDIDATES = 80  # video đưa AI chọn (gộp mọi từ khoá)
-MAX_QUERIES = 4      # số từ khoá tìm mỗi lần bấm
+MAX_CANDIDATES = 30  # video đưa AI chọn (gộp mọi từ khoá, chia đều) — ít video, ít token
+MAX_QUERIES = 3      # số từ khoá tìm mỗi lần bấm
+MAX_PICKS = 3        # ứng viên AI giữ lại cho một ô
 
 
 def kind_of(url: str) -> tuple[str, str]:
@@ -113,7 +114,8 @@ Collect = Callable[[str], list[dict]]  # từ khoá → [{url, text, thumb}] l�
 
 
 def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topic: str = "", log: Callable[[str], None],
-                ask: AskFn | None = None, http: httpx.Client, collect: Collect) -> list[dict]:
+                ask: AskFn | None = None, http: httpx.Client, collect: Collect,
+                step: Callable[[str], None] | None = None) -> list[dict]:
     """Tìm trên TikTok thật (cửa sổ TikTok của DClip), rồi AI đọc chú thích và chỉ chọn video đúng chủ đề, đúng ô."""
     queries = []
     for q in [query] if isinstance(query, str) else query:
@@ -121,19 +123,25 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
         if q and q not in queries:
             queries.append(q)
     queries = queries[:MAX_QUERIES]
+    say = step or (lambda m: None)
+    share = -(-MAX_CANDIDATES // max(1, len(queries)))  # mỗi từ khoá góp tối đa chừng này video
     found, seen = [], set()
-    for q in queries:  # mỗi từ khoá một lượt tìm trên TikTok, gộp lại, bỏ trùng
+    for i, q in enumerate(queries, 1):  # mỗi từ khoá một lượt tìm trên TikTok, gộp lại, bỏ trùng
+        say(f"Đang tìm “{q}” trên TikTok ({i}/{len(queries)})…")
+        took = 0
         for c in collect(q) or []:
             kind, vid = kind_of(str(c.get("url") or ""))
-            if kind == "tiktok" and vid not in seen:
+            if kind == "tiktok" and vid not in seen and took < share:
                 seen.add(vid)
+                took += 1
                 found.append({**c, "id": vid, "url": str(c["url"]).split("?")[0]})
     found = found[:MAX_CANDIDATES]
     if not found:
         log("TikTok không trả video nào cho từ khoá này. Cửa sổ TikTok của DClip đã đăng nhập chưa? Đăng nhập trong "
             "cửa sổ đó rồi bấm tìm lại, hoặc đổi từ khoá.")
         return []
-    listing = "\n".join(f"{i}. {' '.join(str(c.get('text') or '').split())[:400]}" for i, c in enumerate(found, 1))
+    say(f"AI đang chọn {MAX_PICKS} video đúng ô trong {len(found)} video…")
+    listing = "\n".join(f"{i}. {' '.join(str(c.get('text') or '').split())[:220]}" for i, c in enumerate(found, 1))
     system, task = prompts.load("pick-tiktok")
     raw = ask_step(cfg, "outline", log=log, ask=ask, system=system, schema=PICK_SCHEMA,
                    prompt=prompts.fill(task, topic=topic or "-", describe=describe or "-", query=" · ".join(queries),
@@ -144,8 +152,12 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
             n = int(p.get("n"))
         except (TypeError, ValueError):
             continue
+        if len(out) >= MAX_PICKS:
+            break
         if not 1 <= n <= len(found) or n in used:
             continue
+        if not used:
+            say("Đang kiểm video AI chọn trên TikTok…")
         used.add(n)
         c = found[n - 1]
         try:
@@ -353,13 +365,17 @@ class Fetcher:
 
         notes: list[str] = []
 
+        def step(text: str) -> None:  # bước đang làm, app hiện ở ô đang tìm
+            with self.lock:
+                entry["step"] = text
+
         def work() -> None:
             try:
                 own = http is None
                 client = http or httpx.Client()
                 try:
                     results = find_tiktok([query, *(more or [])], cfg, describe=describe, topic=v.topic, log=notes.append,
-                                          ask=ask, http=client, collect=collect)
+                                          ask=ask, http=client, collect=collect, step=step)
                 finally:
                     if own:
                         client.close()

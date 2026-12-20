@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shutil
+import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -268,3 +270,50 @@ def test_pick_falls_back_to_link_and_caption_when_oembed_is_empty(cfg):
     assert out[0]["handle"] == "@maria.k"
     assert out[0]["title"] == "@maria.k my insurer dropped me"
     assert out[0]["thumb"] == ""
+
+
+def _many(prefix, n):
+    return [{"url": f"https://www.tiktok.com/@{prefix}{i}/video/7{prefix_num(prefix)}{i:017d}", "text": f"@{prefix}{i} clip", "thumb": ""}
+            for i in range(n)]
+
+
+def prefix_num(prefix):
+    return {"a": 1, "b": 2, "c": 3, "d": 4}[prefix]
+
+
+def test_find_tiktok_keeps_at_most_three_and_sends_ai_a_short_list(cfg):
+    seen, steps = {}, []
+    pages = {"q1": _many("a", 20), "q2": _many("b", 20), "q3": _many("c", 20), "q4": _many("d", 20)}
+
+    def ask(prompt, **kw):
+        seen["prompt"] = prompt
+        return {"picks": [{"n": n, "why": "ok"} for n in (1, 11, 21, 2, 3)]}
+
+    with _tiktok_http() as http:
+        out = fetch.find_tiktok(["q1", "q2", "q3", "q4"], cfg, log=lambda m: None, ask=ask, http=http,
+                                collect=lambda q: pages[q], step=steps.append)
+    assert len(out) == 3                                     # tối đa 3 ứng viên
+    listed = [l for l in seen["prompt"].splitlines() if l[:1].isdigit() and ". @" in l]
+    assert len(listed) == 30                                 # 3 từ khoá × 10 video, từ khoá thứ 4 không tìm
+    assert "@a0" in seen["prompt"] and "@b0" in seen["prompt"] and "@c0" in seen["prompt"] and "@d0" not in seen["prompt"]
+    assert "up to 3" in seen["prompt"]
+    assert steps[0].startswith("Đang tìm “q1” trên TikTok (1/3)") and any(s.startswith("AI đang chọn") for s in steps)
+
+
+def test_search_state_shows_the_current_step(video, cfg):
+    f = fetch.Fetcher(inline=False)
+    gate = threading.Event()
+    f._run = lambda work: threading.Thread(target=work, daemon=True).start()
+
+    def collect(q):
+        gate.wait(5)
+        return []
+    with _tiktok_http() as http:
+        f.search(video, cfg=cfg, slot="s1", query="letter", collect=collect, ask=_ask_one, http=http)
+        for _ in range(100):
+            st = f.state(video)["searches"]["s1"]
+            if st.get("step"):
+                break
+            time.sleep(0.02)
+        assert st["status"] == "dang-tim" and st["step"].startswith("Đang tìm “letter”")
+        gate.set()

@@ -49,6 +49,7 @@ export function findSection(data, ctx) {
     grids[s.id] = grid;
     const go = () => act(async () => {
       if (!q.value.trim()) throw new Error("Gõ từ khoá để tìm.");
+      drawGrid(s.id, { status: "dang-tim", query: q.value, step: "Đang gửi lệnh tìm…" });
       const out = await api("POST", `${ctx.base}/find`, { slot: s.id, query: q.value });
       drawGrid(s.id, out);
       poll();
@@ -60,7 +61,7 @@ export function findSection(data, ctx) {
     return h("div", { class: "find-one", "data-slot": s.id },
       h("div", { class: "small" }, h("b", {}, s.id), " — ", s.describe),
       h("div", { class: "row" }, q,
-        h("button", { class: "primary find-go", onclick: go, title: "DClip tìm mọi từ khoá của ô trên TikTok, AI chỉ giữ video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm"),
+        h("button", { class: "primary find-go", onclick: go, title: "DClip tìm tối đa 3 từ khoá của ô trên TikTok, AI giữ tối đa 3 video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm"),
         win),
       s.queries.length > 1 ? h("div", { class: "links" }, h("span", { class: "small muted" }, "Từ khoá:"),
         s.queries.map((t) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); q.value = t; } }, t))) : null,
@@ -84,11 +85,18 @@ export function findSection(data, ctx) {
   function drawGrid(slot, s) {
     const grid = grids[slot];
     if (!grid || !s) return;
-    const key = JSON.stringify([s.status, s.results?.length, s.error, s.query, s.platform]);
+    const key = JSON.stringify([s.status, s.results?.length, s.error, s.query, s.platform, s.step]);
     if (shown[slot] === key) return;
     shown[slot] = key;
     grid.replaceChildren();
-    if (s.status === "dang-tim") { grid.append(h("p", { class: "muted" }, `Đang tìm “${s.query}” và các từ khoá khác của ô trên TikTok, AI đang chọn video đúng ô (1–2 phút)…`)); return; }
+    const chip = chips[slot];
+    if (chip) chip.classList.toggle("searching", s.status === "dang-tim");
+    if (s.status === "dang-tim") {
+      grid.append(h("div", { class: "find-loading" }, h("span", { class: "spin" }),
+        h("div", {}, h("b", {}, s.step || "Đang mở cửa sổ TikTok…"),
+          h("div", { class: "small muted" }, `Tìm tối đa 3 từ khoá của ô, AI giữ tối đa 3 video đúng ô. Thường mất 1–2 phút; cứ làm việc khác, xong DClip tự hiện.`))));
+      return;
+    }
     if (s.status === "loi") { grid.append(h("p", { class: "small", style: { color: "var(--err)" } }, s.error)); return; }
     if (!s.results.length) { grid.append(h("p", { class: "muted" }, s.note ? `${s.note} ` : "", "Thử từ khoá khác, hoặc bấm 🪟 Mở TikTok có nút Tải để tự tìm.")); return; }
     grid.append(h("p", { class: "small muted find-note" },
