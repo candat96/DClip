@@ -79,6 +79,24 @@ mở CapCut. Video 8 phút mất khoảng 3 phút lần đầu; lần sau chỉ 
 muốn y hệt bản cuối thì xem trong CapCut. Sửa bảng dựng hay giọng thì thẻ báo cần ghép lại. File nằm ở
 `xem-thu.mp4` trong thư mục video.
 
+## 🔎 Tìm & tải clip TikTok
+
+Thẻ **Clip** có mục **🔎 Tìm & tải clip**, mỗi ô clip của dàn ý một dòng:
+
+- **🔎 AI tìm trên TikTok**: DClip tìm từ khoá của ô trên TikTok (tab nền trong cửa sổ TikTok của DClip), AI đọc
+  chú thích các video tìm được và chỉ giữ video đúng chủ đề video và đúng mô tả ô. Máy tìm kiếm web gần như không có
+  từng video TikTok, nên DClip tìm thẳng trên TikTok. Bấm ảnh để xem ngay trong app (DClip lấy một bản nhẹ để phát),
+  ưng thì **✓ Chọn & tải**.
+- **🪟 Mở TikTok có nút Tải**: mở một cửa sổ Edge (hoặc Chrome) hồ sơ riêng ở trang tìm TikTok; mỗi video có nút
+  **⤓ Tải vào DClip**. Lần đầu đăng nhập TikTok trong cửa sổ đó (TikTok không cho xem video khi chưa đăng nhập);
+  hồ sơ riêng nằm ở `trinh-duyet-tiktok` trong thư mục dữ liệu, không đụng trình duyệt thường ngày của bạn.
+  DClip nói chuyện với cửa sổ này qua cổng gỡ lỗi chỉ mở trên máy (127.0.0.1).
+- Hoặc dán link video TikTok vào ô trên cùng rồi bấm **⤓ Tải**.
+
+Clip tải về nằm trong thư mục clip với tên `@tên ô mã.mp4`; DClip ghi sẵn @tên và link gốc. Tải xong bấm
+**⤓ Nhận clip** như thường. Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó. Trình tải là yt-dlp; TikTok đổi
+cách chặn thì cập nhật: `.venv\Scripts\python -m pip install -U yt-dlp`.
+
 ## Kiểm thử
 
 ```

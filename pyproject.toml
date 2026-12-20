@@ -16,6 +16,9 @@ dependencies = [
     "faster-whisper>=1.2",
     "av>=12",
     "python-multipart>=0.0.9",
+    "yt-dlp>=2026.12.12",
+    "curl_cffi>=0.10",
+    "websockets>=13",
     "msvc-runtime>=14.40; sys_platform == 'win32'",
 ]
 

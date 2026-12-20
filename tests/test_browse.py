@@ -1,0 +1,225 @@
+"""Cửa sổ TikTok có nút ⤓ Tải vào DClip: mở trình duyệt hồ sơ riêng, gắn nút qua cổng gỡ lỗi chỉ trên máy."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dclip import browse
+
+
+class FakeConn:
+    def __init__(self, incoming=()):
+        self.sent: list[dict] = []
+        self.incoming = list(incoming)
+
+    def send(self, raw):
+        self.sent.append(json.loads(raw))
+
+    def __iter__(self):
+        return iter(self.incoming)
+
+    def close(self):
+        pass
+
+
+def _by(conn, method):
+    return [m for m in conn.sent if m["method"] == method]
+
+
+def test_launch_args_use_own_profile_and_local_debug_port(tmp_path):
+    args = browse.launch_args("C:/Edge/msedge.exe", tmp_path / "hs", "https://www.tiktok.com/search/video?q=a")
+    assert args[0] == "C:/Edge/msedge.exe"
+    assert f"--user-data-dir={tmp_path / 'hs'}" in args
+    assert "--remote-debugging-port=0" in args and "--remote-debugging-address=127.0.0.1" not in args
+    assert args[-1] == "https://www.tiktok.com/search/video?q=a"
+
+
+def test_read_port_file(tmp_path):
+    assert browse.read_port(tmp_path) is None
+    (tmp_path / "DevToolsActivePort").write_text("51234\n/devtools/browser/abc-123\n")
+    assert browse.read_port(tmp_path) == "ws://127.0.0.1:51234/devtools/browser/abc-123"
+
+
+def test_find_browser_prefers_edge_then_chrome(tmp_path):
+    chrome = tmp_path / "chrome.exe"
+    chrome.write_text("")
+    assert browse.find_browser([tmp_path / "msedge.exe", chrome]) == chrome
+    assert browse.find_browser([tmp_path / "none.exe"]) is None
+
+
+def test_session_injects_button_into_each_page_and_forwards_picks():
+    picked = []
+    conn = FakeConn()
+    cdp = browse.Cdp(conn, lambda url, slot: picked.append((url, slot)) or "⏳ Đang tải vào DClip", slot="s2")
+    cdp.start()
+    assert _by(conn, "Target.setDiscoverTargets")
+    get = _by(conn, "Target.getTargets")[0]
+    cdp.handle(json.dumps({"id": get["id"], "result": {"targetInfos": [
+        {"targetId": "T1", "type": "page", "url": "https://www.tiktok.com/"},
+        {"targetId": "W1", "type": "service_worker", "url": "x"}]}}))
+    attach = _by(conn, "Target.attachToTarget")
+    assert [a["params"]["targetId"] for a in attach] == ["T1"] and attach[0]["params"]["flatten"] is True
+    cdp.handle(json.dumps({"id": attach[0]["id"], "result": {"sessionId": "S1"}}))
+    on_page = [m for m in conn.sent if m.get("sessionId") == "S1"]
+    assert {m["method"] for m in on_page} >= {"Page.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate"}
+    assert _by(conn, "Runtime.addBinding")[0]["params"]["name"] == browse.BINDING
+    assert "Tải vào DClip" in _by(conn, "Page.addScriptToEvaluateOnNewDocument")[0]["params"]["source"]
+
+    url = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
+    cdp.handle(json.dumps({"method": "Runtime.bindingCalled", "sessionId": "S1",
+                           "params": {"name": browse.BINDING, "payload": json.dumps({"url": url + "?lang=en"})}}))
+    assert picked == [(url, "s2")]
+    mark = _by(conn, "Runtime.evaluate")[-1]
+    assert mark["sessionId"] == "S1" and "__dclipMark" in mark["params"]["expression"] and url in mark["params"]["expression"]
+
+    cdp.handle(json.dumps({"method": "Runtime.bindingCalled", "sessionId": "S1",
+                           "params": {"name": browse.BINDING, "payload": json.dumps({"url": "https://evil.example/x"})}}))
+    cdp.handle(json.dumps({"method": "Runtime.bindingCalled", "sessionId": "S1",
+                           "params": {"name": browse.BINDING, "payload": "not json"}}))
+    assert len(picked) == 1
+
+
+def test_new_tab_attaches_and_keeps_the_slot_it_was_opened_for():
+    picked = []
+    conn = FakeConn()
+    cdp = browse.Cdp(conn, lambda url, slot: picked.append(slot) or "ok", slot="s1")
+    cdp.open_tab("https://www.tiktok.com/search/video?q=b", slot="s3")
+    create = _by(conn, "Target.createTarget")[0]
+    cdp.handle(json.dumps({"id": create["id"], "result": {"targetId": "T9"}}))
+    cdp.handle(json.dumps({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "T9", "type": "page", "url": ""}}}))
+    cdp.handle(json.dumps({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "T9", "type": "page", "url": ""}}}))
+    attach = _by(conn, "Target.attachToTarget")
+    assert len(attach) == 1
+    cdp.handle(json.dumps({"id": attach[0]["id"], "result": {"sessionId": "S9"}}))
+    cdp.handle(json.dumps({"method": "Runtime.bindingCalled", "sessionId": "S9", "params": {
+        "name": browse.BINDING, "payload": json.dumps({"url": "https://www.tiktok.com/@a/video/123456789"})}}))
+    assert picked == ["s3"]
+
+
+def test_open_window_launches_once_then_reuses(tmp_path, monkeypatch):
+    launched, conns = [], []
+
+    class Proc:
+        def __init__(self, args, **kw):
+            launched.append(args)
+            prof = Path(next(a for a in args if a.startswith("--user-data-dir=")).split("=", 1)[1])
+            prof.mkdir(parents=True, exist_ok=True)
+            (prof / "DevToolsActivePort").write_text("5555\n/devtools/browser/x\n")
+
+        def poll(self):
+            return None
+
+    def connect(url, **kw):
+        assert url == "ws://127.0.0.1:5555/devtools/browser/x"
+        conns.append(FakeConn())
+        return conns[-1]
+
+    browse.close_all()
+    w = browse.open_window("https://www.tiktok.com/search/video?q=a", profile=tmp_path / "hs", slot="s1",
+                           on_pick=lambda u, s: "ok", exe="C:/Edge/msedge.exe", popen=Proc, connect=connect, listen=False)
+    again = browse.open_window("https://www.tiktok.com/search/video?q=b", profile=tmp_path / "hs", slot="s2",
+                               on_pick=lambda u, s: "ok", exe="C:/Edge/msedge.exe", popen=Proc, connect=connect, listen=False)
+    assert again is w and len(launched) == 1 and len(conns) == 1
+    assert _by(conns[0], "Target.createTarget")[0]["params"]["url"].endswith("q=b")
+    browse.close_all()
+
+
+def test_open_window_without_browser_says_what_to_install(tmp_path):
+    browse.close_all()
+    with pytest.raises(browse.UserError, match="Edge|Chrome"):
+        browse.open_window("https://www.tiktok.com/", profile=tmp_path / "hs", slot="", on_pick=lambda u, s: "",
+                           exe=None, candidates=[tmp_path / "none.exe"])
+
+
+def test_open_window_reconnects_to_a_window_left_open(tmp_path):
+    prof = tmp_path / "hs"
+    prof.mkdir()
+    (prof / "DevToolsActivePort").write_text("6000\n/devtools/browser/old\n")
+    conns = []
+
+    def connect(url, **kw):
+        conns.append(FakeConn())
+        return conns[-1]
+
+    def no_launch(*a, **kw):
+        raise AssertionError("không được mở trình duyệt mới")
+
+    browse.close_all()
+    browse.open_window("https://www.tiktok.com/search/video?q=c", profile=prof, slot="s4", on_pick=lambda u, s: "ok",
+                       exe="C:/Edge/msedge.exe", popen=no_launch, connect=connect, listen=False)
+    assert _by(conns[0], "Target.createTarget")[0]["params"]["url"].endswith("q=c")
+    browse.close_all()
+
+
+def test_window_counts_as_closed_when_connection_ends():
+    cdp = browse.Cdp(FakeConn(), lambda u, s: "", slot="")
+    assert not cdp.closed
+    cdp.run()
+    assert cdp.closed
+
+
+class ScriptedConn(FakeConn):
+    """Trình duyệt giả: trả lời ngay mỗi lệnh theo `answers` (method → result hoặc hàm(params) → result)."""
+
+    def __init__(self, answers):
+        super().__init__()
+        self.answers = answers
+        self.cdp = None
+
+    def send(self, raw):
+        super().send(raw)
+        msg = json.loads(raw)
+        ans = self.answers.get(msg["method"], {})
+        result = ans(msg["params"]) if callable(ans) else ans
+        self.cdp.handle(json.dumps({"id": msg["id"], "result": result}))
+
+
+def test_collect_reads_search_results_in_a_background_tab_then_closes_it():
+    pages = iter([[], [{"url": "https://www.tiktok.com/@a/video/1", "text": "@a hi", "thumb": ""}],
+                  [{"url": "https://www.tiktok.com/@a/video/1", "text": "@a hi", "thumb": ""},
+                   {"url": "https://www.tiktok.com/@b/video/2", "text": "@b letter", "thumb": "x"}]] + [None] * 20)
+    last = []
+
+    def evaluate(params):
+        if "scrollBy" in params["expression"]:
+            return {"result": {"type": "undefined"}}
+        value = next(pages)
+        last[:] = value if value is not None else last
+        return {"result": {"type": "object", "value": list(last)}}
+
+    conn = ScriptedConn({"Target.createTarget": {"targetId": "BG"}, "Target.attachToTarget": {"sessionId": "SB"},
+                         "Runtime.evaluate": evaluate})
+    cdp = browse.Cdp(conn, lambda u, s: "", slot="")
+    conn.cdp = cdp
+    items = cdp.collect("https://www.tiktok.com/search/video?q=letter", sleep=lambda s: None)
+    assert [i["url"] for i in items] == ["https://www.tiktok.com/@a/video/1", "https://www.tiktok.com/@b/video/2"]
+    create = _by(conn, "Target.createTarget")[0]["params"]
+    assert create == {"url": "https://www.tiktok.com/search/video?q=letter", "background": True}
+    assert _by(conn, "Target.closeTarget")[0]["params"] == {"targetId": "BG"}
+    assert any("scrollBy" in m["params"]["expression"] for m in _by(conn, "Runtime.evaluate"))
+
+
+def test_call_gives_up_when_browser_never_answers():
+    cdp = browse.Cdp(FakeConn(), lambda u, s: "", slot="")
+    with pytest.raises(browse.UserError, match="TikTok"):
+        cdp.call("Target.getTargets", timeout=0.05)
+
+
+def test_collect_tiktok_uses_the_open_window_without_a_new_visible_tab(tmp_path, monkeypatch):
+    seen = {}
+
+    class W:
+        class cdp:
+            @staticmethod
+            def collect(url, **kw):
+                seen["url"] = url
+                return [{"url": "https://www.tiktok.com/@a/video/1", "text": "t", "thumb": ""}]
+
+    monkeypatch.setattr(browse, "_window", lambda profile, **kw: (seen.update(kw) or W, False))
+    out = browse.collect_tiktok("non renewal letter", profile=tmp_path, on_pick=lambda u, s: "")
+    assert seen["url"] == "https://www.tiktok.com/search/video?q=non+renewal+letter"
+    assert seen["launch_url"] == "https://www.tiktok.com/"
+    assert out[0]["url"].endswith("/video/1")

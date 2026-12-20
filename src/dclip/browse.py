@@ -1,0 +1,386 @@
+"""Cửa sổ TikTok có nút ⤓ Tải vào DClip.
+
+DClip mở Edge (hoặc Chrome) với một hồ sơ riêng trong thư mục dữ liệu DClip, không đụng trình duyệt và tài khoản
+thường ngày của bạn. Cổng gỡ lỗi chỉ nghe trên máy này (127.0.0.1, số cổng ngẫu nhiên). Qua cổng đó DClip gắn
+nút "⤓ Tải vào DClip" lên mỗi video TikTok; bấm nút thì link video được gửi về DClip để tải.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlencode
+
+from dclip.errors import UserError
+from dclip.log import get_logger
+
+logger = get_logger("browse")
+
+__all__ = ["BINDING", "Cdp", "UserError", "close_all", "collect_tiktok", "find_browser", "launch_args", "open_window",
+           "read_port"]
+
+BINDING = "dclipTai"
+_TIKTOK = re.compile(r"^https://(?:www\.|m\.)?tiktok\.com/@([\w.\-]+)/video/(\d+)")
+
+CANDIDATES = [
+    Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe",
+    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe",
+    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
+]
+
+# Chạy trong trang TikTok. Gắn nút lên mỗi ô video và một nút nổi khi đang xem một video.
+INJECT = r"""
+(() => {
+  if (window.__dclipOn) return;
+  window.__dclipOn = true;
+  const RX = /^https:\/\/(?:www\.|m\.)?tiktok\.com\/@([\w.\-]+)\/video\/(\d+)/;
+  const canon = (href) => { const m = RX.exec(href || ""); return m ? `https://www.tiktok.com/@${m[1]}/video/${m[2]}` : null; };
+  window.__dclipMark = (url, text) => document.querySelectorAll("button.dclip-btn").forEach((b) => {
+    if (b.dataset.dclipUrl === url) { b.textContent = text; b.classList.add("dclip-done"); }
+  });
+  const mk = (url, cls) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "dclip-btn " + cls; b.dataset.dclipUrl = url; b.textContent = "⤓ Tải vào DClip";
+    const go = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      if (b.classList.contains("dclip-done")) return;
+      b.textContent = "Đang gửi…"; window.dclipTai(JSON.stringify({ url })); };
+    b.addEventListener("click", go, true);
+    ["mousedown", "pointerdown", "touchstart"].forEach((t) => b.addEventListener(t, (e) => e.stopPropagation(), true));
+    return b;
+  };
+  const style = () => {
+    if (document.getElementById("dclip-style")) return;
+    const s = document.createElement("style"); s.id = "dclip-style";
+    s.textContent = `
+      .dclip-btn{position:absolute;z-index:2147483000;font:700 13px/1 system-ui,sans-serif;color:#fff;background:#e8344e;
+        border:0;border-radius:999px;padding:8px 12px;cursor:pointer;box-shadow:0 2px 10px #0006}
+      .dclip-btn:hover{background:#c41d38}
+      .dclip-btn.tile{top:8px;left:8px}
+      .dclip-btn.here{position:fixed;top:76px;right:24px;font-size:15px;padding:11px 16px}
+      .dclip-btn.dclip-done{background:#2e7d32;cursor:default}`;
+    (document.head || document.documentElement).appendChild(s);
+  };
+  const scan = () => {
+    if (!document.body) return;
+    style();
+    document.querySelectorAll('a[href*="/video/"]').forEach((a) => {
+      if (a.dataset.dclip) return;
+      const url = canon(a.href); if (!url) return;
+      a.dataset.dclip = "1";
+      const host = a.parentElement || a;
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      host.appendChild(mk(url, "tile"));
+    });
+    const here = canon(location.href);
+    let fixed = document.getElementById("dclip-here");
+    if (here && (!fixed || fixed.dataset.dclipUrl !== here)) {
+      if (fixed) fixed.remove();
+      fixed = mk(here, "here"); fixed.id = "dclip-here"; document.body.appendChild(fixed);
+    } else if (!here && fixed) fixed.remove();
+  };
+  let t = 0;
+  const soon = () => { clearTimeout(t); t = setTimeout(scan, 300); };
+  const start = () => { scan(); new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+    setInterval(scan, 1500); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+})();
+"""
+
+
+# Đọc các video đang hiện trên trang tìm TikTok: link, chữ trên thẻ (người đăng, chú thích, hashtag), ảnh.
+COLLECT = r"""
+(() => {
+  const RX = /^https:\/\/(?:www\.|m\.)?tiktok\.com\/@([\w.\-]+)\/video\/(\d+)/;
+  const out = [], seen = new Set();
+  document.querySelectorAll('a[href*="/video/"]').forEach((a) => {
+    const m = RX.exec(a.href || ""); if (!m) return;
+    const url = `https://www.tiktok.com/@${m[1]}/video/${m[2]}`;
+    if (seen.has(url)) return; seen.add(url);
+    let box = a;
+    for (let i = 0; i < 4 && box.parentElement; i++) { box = box.parentElement; if ((box.innerText || "").length > 40) break; }
+    const img = a.querySelector("img") || box.querySelector("img");
+    const text = ["@" + m[1], (img && img.alt) || "", box.innerText || ""].join(" ")
+      .replace(/⤓ Tải vào DClip|Đang gửi…|✓ Đã[^\n]*/g, "").replace(/\s+/g, " ").trim().slice(0, 500);
+    out.push({ url, text, thumb: (img && img.src) || "" });
+  });
+  return out;
+})()
+"""
+
+
+def find_browser(candidates: list[Path] | None = None) -> Path | None:
+    for p in candidates if candidates is not None else CANDIDATES:
+        if Path(p).is_file():
+            return Path(p)
+    return None
+
+
+def launch_args(exe: str | Path, profile: Path, url: str) -> list[str]:
+    return [str(exe), f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
+            "--no-default-browser-check", "--disable-sync", "--new-window", "--window-size=1300,950", url]
+
+
+def read_port(profile: Path) -> str | None:
+    """Địa chỉ websocket của trình duyệt từ file DevToolsActivePort (trình duyệt ghi khi đã sẵn sàng)."""
+    try:
+        port, path = (profile / "DevToolsActivePort").read_text(encoding="utf-8").split()[:2]
+    except (OSError, ValueError):
+        return None
+    return f"ws://127.0.0.1:{int(port)}{path}" if port.isdigit() else None
+
+
+def canonical(url: str) -> str | None:
+    m = _TIKTOK.match((url or "").strip())
+    return f"https://www.tiktok.com/@{m.group(1)}/video/{m.group(2)}" if m else None
+
+
+class Cdp:
+    """Nói chuyện với trình duyệt qua Chrome DevTools Protocol: gắn nút vào từng trang, nhận link khi bấm."""
+
+    def __init__(self, conn, on_pick: Callable[[str, str], str], *, slot: str = ""):
+        self.conn = conn
+        self.on_pick = on_pick
+        self.slot = slot
+        self.n = 0
+        self.lock = threading.RLock()
+        self.pending: dict[int, Callable[[dict], None]] = {}
+        self.attached: set[str] = set()
+        self.slot_of_target: dict[str, str] = {}
+        self.target_of_session: dict[str, str] = {}
+        self.closed = False
+
+    def send(self, method: str, params: dict | None = None, *, session: str | None = None,
+             then: Callable[[dict], None] | None = None) -> None:
+        with self.lock:
+            self.n += 1
+            msg: dict = {"id": self.n, "method": method, "params": params or {}}
+            if session:
+                msg["sessionId"] = session
+            if then:
+                self.pending[self.n] = then
+            self.conn.send(json.dumps(msg))
+
+    def call(self, method: str, params: dict | None = None, *, session: str | None = None, timeout: float = 20) -> dict:
+        """Gửi lệnh và chờ trả lời (cần luồng đọc đang chạy, hoặc kết nối trả lời ngay)."""
+        done = threading.Event()
+        box: dict = {}
+
+        def got(r: dict) -> None:
+            box.update(r)
+            done.set()
+        self.send(method, params, session=session, then=got)
+        if not done.wait(timeout):
+            raise UserError("Cửa sổ TikTok của DClip không trả lời. Đóng cửa sổ đó rồi bấm lại.")
+        return box
+
+    def collect(self, url: str, *, max_items: int = 40, rounds: int = 14, pause: float = 1.5,
+                sleep: Callable[[float], None] = time.sleep) -> list[dict]:
+        """Mở `url` ở tab nền, cuộn để TikTok tải thêm, đọc các video, rồi đóng tab."""
+        tid = self.call("Target.createTarget", {"url": url, "background": True}).get("targetId")
+        if not tid:
+            raise UserError("Cửa sổ TikTok của DClip không mở được tab tìm. Đóng cửa sổ đó rồi bấm lại.")
+        items: list[dict] = []
+        try:
+            sid = self.call("Target.attachToTarget", {"targetId": tid, "flatten": True}).get("sessionId")
+            last, stable = -1, 0
+            for _ in range(rounds):
+                sleep(pause)
+                r = self.call("Runtime.evaluate", {"expression": COLLECT, "returnByValue": True}, session=sid)
+                items = (r.get("result") or {}).get("value") or []
+                if len(items) >= max_items:
+                    break
+                stable = stable + 1 if items and len(items) == last else 0
+                if stable >= 2:
+                    break
+                last = len(items)
+                self.call("Runtime.evaluate", {"expression": "window.scrollBy(0, 2500)"}, session=sid)
+        finally:
+            self.send("Target.closeTarget", {"targetId": tid})
+        return items[:max_items]
+
+    def start(self) -> None:
+        self.send("Target.setDiscoverTargets", {"discover": True})
+        self.send("Target.getTargets", then=lambda r: [self.attach(t) for t in r.get("targetInfos", [])])
+
+    def open_tab(self, url: str, *, slot: str) -> None:
+        self.slot = slot
+
+        def remember(r: dict) -> None:
+            if r.get("targetId"):
+                self.slot_of_target[r["targetId"]] = slot
+        self.send("Target.createTarget", {"url": url}, then=remember)
+
+    def attach(self, info: dict) -> None:
+        tid = info.get("targetId")
+        if info.get("type") != "page" or not tid or tid in self.attached:
+            return
+        self.attached.add(tid)
+        opener = info.get("openerId")
+        self.slot_of_target.setdefault(tid, self.slot_of_target.get(opener, self.slot) if opener else self.slot)
+
+        def ready(r: dict) -> None:
+            sid = r.get("sessionId")
+            if not sid:
+                return
+            self.target_of_session[sid] = tid
+            self.send("Runtime.enable", session=sid)
+            self.send("Page.enable", session=sid)
+            self.send("Runtime.addBinding", {"name": BINDING}, session=sid)
+            self.send("Page.addScriptToEvaluateOnNewDocument", {"source": INJECT}, session=sid)
+            self.send("Runtime.evaluate", {"expression": INJECT}, session=sid)
+        self.send("Target.attachToTarget", {"targetId": tid, "flatten": True}, then=ready)
+
+    def handle(self, raw: str | bytes) -> None:
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            return
+        if "id" in msg:
+            with self.lock:
+                cb = self.pending.pop(msg["id"], None)
+            if cb and isinstance(msg.get("result"), dict):
+                cb(msg["result"])
+            return
+        method, params = msg.get("method"), msg.get("params") or {}
+        if method == "Target.targetCreated":
+            self.attach(params.get("targetInfo") or {})
+        elif method == "Runtime.bindingCalled" and params.get("name") == BINDING:
+            self.picked(msg.get("sessionId"), str(params.get("payload") or ""))
+
+    def picked(self, sid: str | None, payload: str) -> None:
+        try:
+            url = canonical(str(json.loads(payload).get("url") or ""))
+        except (ValueError, AttributeError):
+            return
+        if not url:
+            return
+        slot = self.slot_of_target.get(self.target_of_session.get(sid or "", ""), self.slot)
+        try:
+            text = self.on_pick(url, slot) or "✓ Đã gửi về DClip"
+        except Exception as exc:  # noqa: BLE001 - báo lên nút, không làm sập cửa sổ
+            logger.info("Gửi %s về DClip lỗi: %s", url, exc)
+            text = "✗ Lỗi — xem DClip"
+        expr = f"window.__dclipMark && window.__dclipMark({json.dumps(url)}, {json.dumps(text)})"
+        self.send("Runtime.evaluate", {"expression": expr}, session=sid)
+
+    def run(self) -> None:
+        self.start()
+        try:
+            for raw in self.conn:
+                self.handle(raw)
+        except Exception as exc:  # noqa: BLE001 - trình duyệt đóng thì kết nối đứt
+            logger.info("Cửa sổ TikTok đã đóng: %s", exc)
+        finally:
+            self.closed = True
+
+
+class Window:
+    def __init__(self, proc, cdp: Cdp, profile: Path):
+        self.proc, self.cdp, self.profile = proc, cdp, profile
+
+    def alive(self) -> bool:
+        return not self.cdp.closed and (self.proc is None or self.proc.poll() is None)
+
+
+_windows: dict[str, Window] = {}
+_lock = threading.Lock()
+
+
+def close_all() -> None:
+    """Quên các cửa sổ đã mở (không tắt trình duyệt)."""
+    with _lock:
+        for w in _windows.values():
+            try:
+                w.cdp.conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+        _windows.clear()
+
+
+def _connect(url: str, **kw):
+    from websockets.sync.client import connect
+
+    return connect(url, max_size=None, open_timeout=10, **kw)
+
+
+def _window(profile: Path, *, slot: str, on_pick: Callable[[str, str], str], launch_url: str,
+            exe: str | Path | None = None, candidates: list[Path] | None = None, popen=subprocess.Popen,
+            connect=_connect, listen: bool = True, timeout: float = 20) -> tuple[Window, bool]:
+    """Cửa sổ TikTok của DClip: dùng lại, nối lại (DClip vừa khởi động lại) hoặc mở mới ở `launch_url`.
+    Trả (cửa sổ, mới_mở)."""
+    key = str(profile)
+    with _lock:
+        w = _windows.get(key)
+        if w and w.alive():
+            w.cdp.on_pick = on_pick
+            return w, False
+        _windows.pop(key, None)
+        old = read_port(profile)  # cửa sổ còn mở từ lần chạy DClip trước: nối lại, không mở trình duyệt mới
+        conn = None
+        if old:
+            try:
+                conn = connect(old)
+            except Exception:  # noqa: BLE001 - cửa sổ cũ đã đóng
+                conn = None
+        w = None
+        if conn is not None:
+            w = Window(None, Cdp(conn, on_pick, slot=slot), profile)
+            _windows[key] = w
+    fresh = w is None
+    if fresh:
+        w = _launch(launch_url, key=key, profile=profile, slot=slot, on_pick=on_pick, exe=exe, candidates=candidates,
+                    popen=popen, connect=connect, timeout=timeout)
+    cdp = w.cdp
+    if listen:
+        def loop() -> None:
+            cdp.run()
+            with _lock:
+                if _windows.get(key) is w:
+                    _windows.pop(key, None)
+        threading.Thread(target=loop, name="cua-so-tiktok", daemon=True).start()
+    else:
+        cdp.start()
+    return w, fresh
+
+
+def open_window(url: str, *, profile: Path, slot: str, on_pick: Callable[[str, str], str], **kw) -> Window:
+    """Mở `url` trong cửa sổ TikTok của DClip (tab mới nếu cửa sổ đã mở); bấm nút trên video → on_pick(link, ô)."""
+    w, fresh = _window(profile, slot=slot, on_pick=on_pick, launch_url=url, **kw)
+    if not fresh:
+        w.cdp.open_tab(url, slot=slot)
+    return w
+
+
+def collect_tiktok(query: str, *, profile: Path, on_pick: Callable[[str, str], str], **kw) -> list[dict]:
+    """Tìm `query` trên TikTok trong tab nền của cửa sổ TikTok của DClip; trả [{url, text, thumb}]."""
+    w, _ = _window(profile, slot="", on_pick=on_pick, launch_url="https://www.tiktok.com/", **kw)
+    return w.cdp.collect("https://www.tiktok.com/search/video?" + urlencode({"q": query}))
+
+
+def _launch(url: str, *, key: str, profile: Path, slot: str, on_pick, exe, candidates, popen, connect,
+            timeout: float) -> Window:
+    with _lock:
+        exe = exe or find_browser(candidates)
+        if not exe:
+            raise UserError("Không thấy Microsoft Edge hay Google Chrome trên máy. Cài một trong hai rồi bấm lại.")
+        profile.mkdir(parents=True, exist_ok=True)
+        (profile / "DevToolsActivePort").unlink(missing_ok=True)
+        proc = popen(launch_args(exe, profile, url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        end = time.monotonic() + timeout
+        ws = read_port(profile)
+        while ws is None:
+            if time.monotonic() > end or proc.poll() is not None:
+                raise UserError("Trình duyệt không mở được cửa sổ TikTok. Đóng các cửa sổ TikTok cũ của DClip rồi bấm lại.")
+            time.sleep(0.2)
+            ws = read_port(profile)
+        w = Window(proc, Cdp(connect(ws), on_pick, slot=slot), profile)
+        _windows[key] = w
+        return w

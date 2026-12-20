@@ -1,0 +1,342 @@
+"""Tìm và tải clip theo link bạn chọn.
+
+DClip tìm trên TikTok thật (cửa sổ TikTok của DClip, xem browse.py), AI đọc chú thích các video tìm được và chỉ
+chọn video đúng chủ đề, đúng ô; link được chọn kiểm lại bằng oEmbed của TikTok. Tải bằng yt-dlp vào thư mục tạm của video, đặt tên "@tên ô mã.mp4" rồi chuyển vào clips/, ghi
+link gốc và @tên vào clips-nguon.json để Nhận clip điền sẵn.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+
+from dclip import media, prompts
+from dclip.ai import AskFn, ask_step
+from dclip.config import Config
+from dclip.errors import UserError
+from dclip.log import get_logger
+from dclip.store import read_json, write_json_atomic
+from dclip.videos import Video
+
+logger = get_logger("fetch")
+
+__all__ = ["Fetcher", "UserError", "download", "embed_url", "file_name", "find_tiktok", "handle_of", "kind_of",
+           "peek"]
+
+SOURCES = "clips-nguon.json"   # file clip → link gốc, @tên, ô (ở thư mục video)
+SEARCHES = "tim-clip.json"     # kết quả tìm theo ô, để mở lại app vẫn còn
+TEMP = "tai-tam"               # yt-dlp tải vào đây trước, xong mới chuyển vào clips/
+PEEK = "xem-truoc"             # bản nhẹ để bấm ▶ xem trong app (TikTok chặn trình phát nhúng trên 127.0.0.1)
+PEEK_DAYS = 3
+
+_TIKTOK = re.compile(r"https?://(?:www\.|m\.)?tiktok\.com/@([\w.\-]+)/video/(\d+)")
+_YOUTUBE = re.compile(r"https?://(?:(?:www\.|m\.)?youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/)|youtu\.be/)([\w-]{11})")
+_HANDLE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.]{0,29}$")
+# h264 + m4a để CapCut và ffmpeg đọc được; tối đa 1080p theo cạnh ngắn (clip dọc 1080×1920 vẫn lấy đủ).
+FORMAT_SORT = ["res:1920", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"]
+
+PICK_SCHEMA = {
+    "type": "object",
+    "properties": {"picks": {"type": "array", "items": {
+        "type": "object", "properties": {"n": {"type": "integer"}, "why": {"type": "string"}},
+        "required": ["n", "why"]}}},
+    "required": ["picks"],
+}
+MAX_CANDIDATES = 40
+
+
+def kind_of(url: str) -> tuple[str, str]:
+    """("tiktok"|"youtube", mã video) hoặc ("", "")."""
+    url = (url or "").strip()
+    if m := _TIKTOK.search(url):
+        return "tiktok", m.group(2)
+    if m := _YOUTUBE.search(url):
+        return "youtube", m.group(1)
+    return "", ""
+
+
+def embed_url(url: str) -> str:
+    """Địa chỉ trình phát nhúng được trong app."""
+    kind, vid = kind_of(url)
+    if kind == "tiktok":
+        return f"https://www.tiktok.com/embed/v2/{vid}"
+    if kind == "youtube":
+        return f"https://www.youtube-nocookie.com/embed/{vid}"
+    return ""
+
+
+def handle_of(info: dict, url: str) -> str:
+    """@tên chính chủ từ link (TikTok) hoặc từ thông tin yt-dlp trả về; "" nếu không chắc."""
+    for u in (info.get("webpage_url") or "", url or ""):
+        if m := _TIKTOK.search(u):
+            return "@" + m.group(1)
+    uid = str(info.get("uploader_id") or "")
+    if uid.startswith("@") and _HANDLE.match(uid[1:]):
+        return uid
+    if str(info.get("extractor_key") or "").lower().startswith("tiktok"):
+        name = str(info.get("uploader") or "")
+        if _HANDLE.match(name):
+            return "@" + name
+    return ""
+
+
+def file_name(handle: str, slot: str, vid: str) -> str:
+    """"@tên ô mã.mp4", bỏ ký tự Windows không cho phép."""
+    raw = " ".join(x for x in (handle, slot, vid) if x)
+    clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", raw)
+    return (re.sub(r"\s+", " ", clean).strip(" .") or "clip") + ".mp4"
+
+
+def _ydl_cls():
+    import yt_dlp
+
+    return yt_dlp.YoutubeDL
+
+
+def _result(platform: str, url: str, vid: str, *, title: str = "", author: str = "", handle: str = "",
+            duration: Any = None, thumb: str = "", why: str = "") -> dict:
+    return {"platform": platform, "url": url, "id": vid, "title": title, "author": author, "handle": handle,
+            "duration": duration, "thumb": thumb, "embed": embed_url(url), "why": why}
+
+
+Collect = Callable[[str], list[dict]]  # từ khoá → [{url, text, thumb}] lấy từ trang tìm TikTok thật
+
+
+def find_tiktok(query: str, cfg: Config, *, describe: str = "", topic: str = "", log: Callable[[str], None],
+                ask: AskFn | None = None, http: httpx.Client, collect: Collect) -> list[dict]:
+    """Tìm trên TikTok thật (cửa sổ TikTok của DClip), rồi AI đọc chú thích và chỉ chọn video đúng chủ đề, đúng ô."""
+    found, seen = [], set()
+    for c in collect(query) or []:
+        kind, vid = kind_of(str(c.get("url") or ""))
+        if kind == "tiktok" and vid not in seen:
+            seen.add(vid)
+            found.append({**c, "id": vid, "url": str(c["url"]).split("?")[0]})
+    found = found[:MAX_CANDIDATES]
+    if not found:
+        log("TikTok không trả video nào cho từ khoá này. Cửa sổ TikTok của DClip đã đăng nhập chưa? Đăng nhập trong "
+            "cửa sổ đó rồi bấm tìm lại, hoặc đổi từ khoá.")
+        return []
+    listing = "\n".join(f"{i}. {' '.join(str(c.get('text') or '').split())[:400]}" for i, c in enumerate(found, 1))
+    system, task = prompts.load("pick-tiktok")
+    raw = ask_step(cfg, "outline", log=log, ask=ask, system=system, schema=PICK_SCHEMA,
+                   prompt=prompts.fill(task, topic=topic or "-", describe=describe or "-", query=query, videos=listing))
+    out, refused, used = [], 0, set()
+    for p in raw.get("picks") or []:
+        try:
+            n = int(p.get("n"))
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= n <= len(found) or n in used:
+            continue
+        used.add(n)
+        c = found[n - 1]
+        try:
+            r = http.get("https://www.tiktok.com/oembed", params={"url": c["url"]}, timeout=15)
+            r.raise_for_status()
+            data = r.json() or {}
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("TikTok không xác nhận %s: %s", c["url"], exc)
+            refused += 1
+            continue
+        uid = str(data.get("author_unique_id") or "")
+        out.append(_result("TikTok", c["url"], c["id"], title=str(data.get("title") or ""),
+                           author=str(data.get("author_name") or ""), handle=f"@{uid}" if uid else "",
+                           thumb=str(data.get("thumbnail_url") or c.get("thumb") or ""), why=str(p.get("why") or "")))
+    if not out and not refused:
+        log(f"TikTok trả {len(found)} video, AI thấy không video nào đúng ô này.")
+    else:
+        log(f"TikTok trả {len(found)} video, AI chọn {len(out)} video đúng ô"
+            + (f" (bỏ {refused} video TikTok không cho xem)" if refused else "") + ".")
+    return out
+
+
+def _sources(v: Video) -> dict:
+    return read_json(v.folder / SOURCES) or {}
+
+
+def source_for(v: Video, rel: str) -> dict:
+    """Link gốc, @tên, ô của một file trong clips/ (nếu tải bằng DClip)."""
+    return _sources(v).get(rel) or {}
+
+
+_write_lock = threading.Lock()
+
+
+def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[[str], None]) -> dict:
+    """Tải một link vào clips/. Link đã tải rồi thì trả file cũ."""
+    url = (url or "").strip()
+    if not re.match(r"^https?://", url):
+        raise UserError("Chỉ tải được link web (https://…). Dán link video TikTok/YouTube.")
+    kind, vid = kind_of(url)
+    with _write_lock:
+        for rel, s in _sources(v).items():
+            if (s.get("url") == url or (vid and s.get("id") == vid)) and (v.folder / rel).is_file():
+                return {"file": rel, "handle": s.get("handle", ""), "title": s.get("title", ""), "already": True}
+    tmp = v.folder / TEMP / uuid.uuid4().hex[:8]
+    tmp.mkdir(parents=True, exist_ok=True)
+    opts = {"outtmpl": str(tmp / "%(id)s.%(ext)s"), "format": "bv*+ba/b", "format_sort": FORMAT_SORT,
+            "merge_output_format": "mp4", "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True,
+            "restrictfilenames": True}
+    try:
+        log(f"Đang tải {url}…")
+        with (ydl_cls or _ydl_cls())(opts) as y:
+            info = y.extract_info(url, download=True) or {}
+        files = sorted((p for p in tmp.iterdir() if p.suffix.lower() in media.VIDEO_EXTS),
+                       key=lambda p: p.stat().st_size, reverse=True)
+        if not files:
+            raise UserError("Không tải được video từ link này (có thể video riêng tư, đã xoá hoặc bị chặn vùng).")
+        handle = handle_of(info, url)
+        vid = str(info.get("id") or vid)
+        page = str(info.get("webpage_url") or url).split("?")[0] if kind == "tiktok" else str(info.get("webpage_url") or url)
+        with _write_lock:
+            target = v.clips_dir / file_name(handle, slot, vid)
+            n = 1
+            while target.exists():
+                n += 1
+                target = v.clips_dir / file_name(handle, slot, f"{vid} ({n})")
+            shutil.move(str(files[0]), target)
+            rel = f"clips/{target.name}"
+            data = _sources(v)
+            data[rel] = {"url": page, "id": vid, "handle": handle, "slot": slot, "title": str(info.get("title") or ""),
+                         "at": time.strftime("%Y-%m-%d %H:%M")}
+            write_json_atomic(v.folder / SOURCES, data)
+        log(f"Đã tải {target.name}.")
+        return {"file": rel, "handle": handle, "title": str(info.get("title") or ""), "already": False}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def peek(url: str, v: Video, *, ydl_cls=None) -> Path:
+    """Bản nhẹ h264 của một video TikTok để xem trong app; tải một lần, giữ vài ngày."""
+    kind, vid = kind_of(url)
+    if kind != "tiktok":
+        raise UserError("Chỉ xem trước được link video TikTok (https://www.tiktok.com/@…/video/…).")
+    folder = v.folder / PEEK
+    out = folder / f"{vid}.mp4"
+    if out.is_file():
+        return out
+    folder.mkdir(parents=True, exist_ok=True)
+    old = time.time() - PEEK_DAYS * 86400
+    for p in folder.glob("*"):
+        if p.is_file() and p.stat().st_mtime < old:
+            p.unlink(missing_ok=True)
+    tmp = folder / f"dang-tai-{uuid.uuid4().hex[:6]}"
+    tmp.mkdir()
+    opts = {"outtmpl": str(tmp / "%(id)s.%(ext)s"), "format": "b/bv*+ba", "format_sort": ["vcodec:h264", "res:1024"],
+            "merge_output_format": "mp4", "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True}
+    try:
+        with (ydl_cls or _ydl_cls())(opts) as y:
+            y.extract_info(url.split("?")[0], download=True)
+        files = sorted((p for p in tmp.iterdir() if p.suffix.lower() in media.VIDEO_EXTS),
+                       key=lambda p: p.stat().st_size, reverse=True)
+        if not files:
+            raise UserError("Không lấy được video này để xem (có thể đã xoá hoặc riêng tư).")
+        shutil.move(str(files[0]), out)
+        return out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _error_text(exc: Exception) -> str:
+    if isinstance(exc, UserError):
+        return str(exc)
+    text = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).replace("ERROR: ", "").strip()
+    return f"Không tải được: {text[:300]}" if text else "Không tải được video từ link này."
+
+
+class Fetcher:
+    """Hàng việc tìm/tải chạy nền, theo từng video. `inline=True` chạy ngay (dùng trong test)."""
+
+    def __init__(self, *, inline: bool = False, workers: int = 3):
+        self.inline = inline
+        self.pool = None if inline else ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tai-clip")
+        self.lock = threading.Lock()
+        self.items: dict[str, list[dict]] = {}
+        self.searching: dict[str, dict] = {}
+
+    def _run(self, fn: Callable[[], None]) -> None:
+        if self.pool is None:
+            fn()
+        else:
+            self.pool.submit(fn)
+
+    @staticmethod
+    def _key(v: Video) -> str:
+        return str(v.folder)
+
+    def state(self, v: Video) -> dict:
+        saved = read_json(v.folder / SEARCHES) or {}
+        with self.lock:
+            live = {k[1]: dict(s) for k, s in self.searching.items() if k[0] == self._key(v)}
+            downloads = [dict(i) for i in self.items.get(self._key(v), [])]
+        return {"searches": {**saved, **live}, "downloads": downloads}
+
+    def download(self, v: Video, url: str, *, slot: str = "", ydl_cls=None) -> dict:
+        item = {"id": uuid.uuid4().hex[:8], "url": url.strip(), "slot": slot, "status": "dang-tai", "file": "",
+                "handle": "", "title": "", "error": ""}
+        with self.lock:
+            self.items.setdefault(self._key(v), []).insert(0, item)
+
+        def work() -> None:
+            try:
+                out = download(url, v, slot=slot, ydl_cls=ydl_cls, log=lambda m: logger.info(m))
+                update = {"status": "xong", "file": out["file"], "handle": out["handle"], "title": out["title"],
+                          "already": out["already"]}
+            except Exception as exc:  # noqa: BLE001 - lỗi nào cũng báo lên giao diện
+                logger.info("Tải %s lỗi: %s", url, exc)
+                update = {"status": "loi", "error": _error_text(exc)}
+            with self.lock:
+                item.update(update)
+
+        self._run(work)
+        with self.lock:
+            return dict(item)
+
+    def search(self, v: Video, *, cfg: Config, slot: str, query: str, collect: Collect, describe: str = "",
+               ask: AskFn | None = None, http: httpx.Client | None = None) -> dict:
+        key = (self._key(v), slot)
+        entry = {"status": "dang-tim", "query": query, "platform": "tiktok", "results": [], "error": ""}
+        with self.lock:
+            if self.searching.get(key, {}).get("status") == "dang-tim":
+                return dict(self.searching[key])
+            self.searching[key] = entry
+
+        notes: list[str] = []
+
+        def work() -> None:
+            try:
+                own = http is None
+                client = http or httpx.Client()
+                try:
+                    results = find_tiktok(query, cfg, describe=describe, topic=v.topic, log=notes.append,
+                                          ask=ask, http=client, collect=collect)
+                finally:
+                    if own:
+                        client.close()
+                done = {**entry, "status": "xong", "results": results, "note": " ".join(notes),
+                        "at": time.strftime("%Y-%m-%d %H:%M")}
+                with _write_lock:
+                    saved = read_json(v.folder / SEARCHES) or {}
+                    saved[slot] = done
+                    write_json_atomic(v.folder / SEARCHES, saved)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Tìm %r lỗi: %s", query, exc)
+                done = {**entry, "status": "loi", "error": _error_text(exc).replace("Không tải được", "Không tìm được")}
+            with self.lock:
+                if done["status"] == "xong":
+                    self.searching.pop(key, None)
+                else:
+                    self.searching[key] = done
+
+        self._run(work)
+        with self.lock:
+            return dict(self.searching.get(key) or (read_json(v.folder / SEARCHES) or {}).get(slot) or entry)

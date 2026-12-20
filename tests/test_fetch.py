@@ -1,0 +1,215 @@
+"""Tìm clip (YouTube qua yt-dlp, TikTok do AI tìm rồi kiểm oEmbed) và tải về đúng thư mục clip."""
+
+from __future__ import annotations
+
+import shutil
+from datetime import date
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from dclip import fetch
+from dclip.channels import create_channel
+from dclip.clips import read_index, scan_clips
+from dclip.videos import create_video
+
+
+class FakeYDL:
+    """Đứng thay yt_dlp.YoutubeDL: trả `info` cho sẵn, tải = chép file mẫu vào outtmpl."""
+
+    info: dict = {}
+    source: Path | None = None
+    calls: list = []
+
+    def __init__(self, opts: dict):
+        self.opts = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download=True):
+        FakeYDL.calls.append((url, download, self.opts))
+        info = dict(FakeYDL.info)
+        if download and FakeYDL.source:
+            out = Path(self.opts["outtmpl"].replace("%(id)s", info["id"]).replace("%(ext)s", "mp4"))
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(FakeYDL.source, out)
+        return info
+
+
+@pytest.fixture
+def ydl():
+    FakeYDL.info, FakeYDL.source, FakeYDL.calls = {}, None, []
+    return FakeYDL
+
+
+@pytest.fixture
+def video(cfg):
+    ch = create_channel(cfg, "Kênh thử")
+    return create_video(ch, "Topic", [], "", today=date(2026, 12, 20))
+
+
+@pytest.mark.parametrize("url, kind, vid", [
+    ("https://www.tiktok.com/@maria.k/video/7412345678901234567?lang=en", "tiktok", "7412345678901234567"),
+    ("https://youtube.com/shorts/abcdefghijk", "youtube", "abcdefghijk"),
+    ("https://www.youtube.com/watch?v=q6B2ngysQTU&t=3", "youtube", "q6B2ngysQTU"),
+    ("https://youtu.be/q6B2ngysQTU", "youtube", "q6B2ngysQTU"),
+    ("https://example.com/x.mp4", "", ""),
+])
+def test_kind_and_id(url, kind, vid):
+    assert fetch.kind_of(url) == (kind, vid)
+
+
+def test_embed_urls():
+    assert fetch.embed_url("https://www.tiktok.com/@a/video/123456789") == "https://www.tiktok.com/embed/v2/123456789"
+    assert fetch.embed_url("https://youtu.be/q6B2ngysQTU") == "https://www.youtube-nocookie.com/embed/q6B2ngysQTU"
+    assert fetch.embed_url("https://example.com") == ""
+
+
+@pytest.mark.parametrize("info, url, handle", [
+    ({"extractor_key": "TikTok", "uploader": "maria.k", "uploader_id": "6801"}, "https://www.tiktok.com/@maria.k/video/1", "@maria.k"),
+    ({"extractor_key": "TikTok", "uploader": "maria.k", "uploader_id": "6801"}, "https://vm.tiktok.com/ZMabc/", "@maria.k"),
+    ({"extractor_key": "Youtube", "uploader_id": "@RiskAndReward", "uploader": "Risk & Reward"}, "https://youtu.be/x", "@RiskAndReward"),
+    ({"extractor_key": "Youtube", "uploader_id": "UCabc", "uploader": "Risk & Reward"}, "https://youtu.be/x", ""),
+])
+def test_handle_of(info, url, handle):
+    assert fetch.handle_of(info, url) == handle
+
+
+def test_file_name_is_safe_and_carries_handle_and_slot():
+    assert fetch.file_name("@maria.k", "s2", "7412") == "@maria.k s2 7412.mp4"
+    assert fetch.file_name("", "", 'a/b:c*?"<>|') == "abc.mp4"
+
+
+GOOD = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
+GONE = "https://www.tiktok.com/@ghost/video/7000000000000000000"
+CANDIDATES = [
+    {"url": "https://www.tiktok.com/@teach.mo/video/7111111111111111111", "text": "@teach.mo my contract got non-renewed #teacher", "thumb": "t1"},
+    {"url": GOOD + "?is_from_webapp=1", "text": "@maria.k State Farm sent me THIS letter. never filed a claim #california", "thumb": "t2"},
+    {"url": GONE, "text": "@ghost insurance dropped me", "thumb": "t3"},
+    {"url": GOOD, "text": "duplicate of maria", "thumb": "t2"},
+]
+
+
+@respx.mock
+def test_find_tiktok_lets_ai_pick_matching_videos_from_real_tiktok_results(cfg):
+    respx.get("https://www.tiktok.com/oembed", params={"url": GOOD}).mock(return_value=httpx.Response(200, json={
+        "title": "State Farm sent me THIS letter", "author_unique_id": "maria.k", "author_name": "Maria",
+        "thumbnail_url": "https://p.tiktokcdn.com/t.jpg"}))
+    respx.get("https://www.tiktok.com/oembed", params={"url": GONE}).mock(return_value=httpx.Response(404))
+    seen, asked = {}, []
+
+    def ask(prompt, **kw):
+        seen.update(kw, prompt=prompt)
+        return {"picks": [{"n": 2, "why": "she reads the letter"}, {"n": 3, "why": "x"}, {"n": 99, "why": "bad"}]}
+
+    with httpx.Client() as http:
+        out = fetch.find_tiktok("non renewal letter", cfg, describe="A homeowner reads the letter",
+                                topic="Home insurance non-renewals", log=lambda m: None, ask=ask, http=http,
+                                collect=lambda q: asked.append(q) or CANDIDATES)
+    assert asked == ["non renewal letter"]
+    assert not seen.get("tools")  # AI chỉ đọc chú thích, không lên web
+    p = seen["prompt"]
+    assert "Home insurance non-renewals" in p and "A homeowner reads the letter" in p
+    assert "1. @teach.mo my contract" in p and "2. @maria.k State Farm" in p and "duplicate of maria" not in p
+    assert out == [{"platform": "TikTok", "url": GOOD, "id": "7412345678901234567", "title": "State Farm sent me THIS letter",
+                    "author": "Maria", "handle": "@maria.k", "duration": None, "thumb": "https://p.tiktokcdn.com/t.jpg",
+                    "embed": "https://www.tiktok.com/embed/v2/7412345678901234567", "why": "she reads the letter"}]
+
+
+def test_download_puts_clip_in_folder_with_handle_and_source(video, cfg, sample_clips, ydl):
+    url = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
+    ydl.info = {"id": "7412345678901234567", "extractor_key": "TikTok", "uploader": "maria.k", "title": "letter",
+                "webpage_url": url}
+    ydl.source = sample_clips["doc"]
+    out = fetch.download(url + "?is_from_webapp=1", video, slot="s2", ydl_cls=ydl, log=lambda m: None)
+    assert out["file"] == "clips/@maria.k s2 7412345678901234567.mp4"
+    assert (video.folder / out["file"]).is_file()
+    assert not (video.folder / fetch.TEMP).exists() or not any((video.folder / fetch.TEMP).iterdir())
+    opts = ydl.calls[0][2]
+    assert opts["noplaylist"] is True and opts["merge_output_format"] == "mp4"
+
+    again = fetch.download(url, video, slot="s2", ydl_cls=ydl, log=lambda m: None)
+    assert again["file"] == out["file"] and again["already"] is True and len(ydl.calls) == 1
+
+    scan_clips(video, cfg, log=lambda _: None, transcribe=lambda p, c: [], sheet=lambda *a, **k: None)
+    c = read_index(video)["clips"][0]
+    assert (c["handle"], c["handle_from"], c["source_url"]) == ("@maria.k", "link", url)
+
+
+def test_download_refuses_non_web_links(video, ydl):
+    with pytest.raises(fetch.UserError):
+        fetch.download("file:///C:/Windows/win.ini", video, slot="", ydl_cls=ydl, log=lambda m: None)
+    assert ydl.calls == []
+
+
+def test_queue_runs_downloads_and_reports_state(video, sample_clips, ydl):
+    url = "https://youtu.be/q6B2ngysQTU"
+    ydl.info = {"id": "q6B2ngysQTU", "extractor_key": "Youtube", "uploader_id": "@RiskAndReward", "webpage_url": url}
+    ydl.source = sample_clips["doc"]
+    q = fetch.Fetcher(inline=True)
+    item = q.download(video, url, slot="s1", ydl_cls=ydl)
+    assert item["status"] == "xong" and item["file"] == "clips/@RiskAndReward s1 q6B2ngysQTU.mp4"
+    assert q.state(video)["downloads"][0]["status"] == "xong"
+
+    ydl.source = None
+    ydl.info = {"id": "zzz", "extractor_key": "Youtube", "webpage_url": "https://youtu.be/zzzzzzzzzzz"}
+    bad = q.download(video, "https://youtu.be/zzzzzzzzzzz", slot="", ydl_cls=ydl)
+    assert bad["status"] == "loi" and bad["error"]
+
+
+def _tiktok_http():
+    def reply(request):
+        return httpx.Response(200, json={"title": "cap", "author_unique_id": "maria.k", "author_name": "Maria"})
+    return httpx.Client(transport=httpx.MockTransport(reply))
+
+
+def _ask_one(prompt, **kw):
+    return {"picks": [{"n": 1, "why": "reads it"}]}
+
+
+def _collect_one(query):
+    return [{"url": GOOD, "text": "@maria.k letter", "thumb": ""}]
+
+
+def test_queue_saves_search_results_per_slot(video, cfg):
+    q = fetch.Fetcher(inline=True)
+    with _tiktok_http() as http:
+        q.search(video, cfg=cfg, slot="s1", query="letter", ask=_ask_one, http=http, collect=_collect_one)
+    again = fetch.Fetcher(inline=True).state(video)  # đọc lại từ đĩa sau khi mở lại app
+    assert again["searches"]["s1"]["status"] == "xong"
+    assert again["searches"]["s1"]["results"][0]["id"] == "7412345678901234567"
+    assert "TikTok trả 1 video, AI chọn 1" in again["searches"]["s1"]["note"]
+
+
+def test_search_explains_why_nothing_was_kept(video, cfg):
+    q = fetch.Fetcher(inline=True)
+    with _tiktok_http() as http:
+        out = q.search(video, cfg=cfg, slot="s1", query="letter", ask=_ask_one, http=http, collect=lambda q: [])
+        assert out["results"] == [] and "đăng nhập" in out["note"]
+        out = q.search(video, cfg=cfg, slot="s2", query="letter", ask=lambda p, **k: {"picks": []}, http=http,
+                       collect=_collect_one)
+        assert "AI thấy không video nào đúng ô" in out["note"]
+
+
+def test_peek_fetches_a_light_copy_once_and_keeps_it_out_of_clips(video, sample_clips, ydl):
+    url = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
+    ydl.info = {"id": "7412345678901234567", "extractor_key": "TikTok", "uploader": "maria.k", "webpage_url": url}
+    ydl.source = sample_clips["doc"]
+    p = fetch.peek(url + "?lang=en", video, ydl_cls=ydl)
+    assert p == video.folder / fetch.PEEK / "7412345678901234567.mp4" and p.is_file()
+    assert not any(video.clips_dir.iterdir())
+    opts = ydl.calls[0][2]
+    assert opts["format_sort"][0] == "vcodec:h264" and opts["noplaylist"] is True  # trình duyệt nào cũng phát được
+    assert fetch.peek(url, video, ydl_cls=ydl) == p and len(ydl.calls) == 1
+
+
+def test_peek_only_takes_tiktok_video_links(video, ydl):
+    with pytest.raises(fetch.UserError):
+        fetch.peek("https://example.com/a.mp4", video, ydl_cls=ydl)
+    assert ydl.calls == []

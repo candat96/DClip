@@ -9,14 +9,14 @@ import time
 from datetime import date
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from dclip import graphics, sources
+from dclip import browse, fetch, graphics, sources
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
 from dclip.clips import read_index, save_index, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
@@ -61,6 +61,7 @@ class State:
         self.jobs = jobs
         self.fakes = fakes
         self.lock = threading.Lock()
+        self.fetcher = fetch.Fetcher(inline=bool(fakes.get("inline_fetch")))
 
     def reload(self) -> None:
         self.cfg = load_config(self.cfg.root)
@@ -381,7 +382,69 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                    for s in all_slots(outline) if s["id"] not in used]
         waiting = sorted(p.name for p in v.clips_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS
                          and f"clips/{p.name}" not in {c["file"] for c in index["clips"]})
-        return {"clips": index["clips"], "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir)}
+        slots = [{"id": s["id"], "describe": s.get("describe", ""), "queries": list(s.get("queries", [])),
+                  "has_clip": s["id"] in used} for s in all_slots(outline)]
+        return {"clips": index["clips"], "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
+                "slots": slots}
+
+    # ---------- tìm & tải clip ----------
+
+    def pick_for(v: Video):
+        """Bấm ⤓ Tải vào DClip trong cửa sổ TikTok → đưa link vào hàng tải của video này."""
+        def pick(link: str, slot: str) -> str:
+            item = st.fetcher.download(v, link, slot=slot, ydl_cls=st.fakes.get("ydl"))
+            if item["status"] == "loi":
+                return "✗ " + item["error"][:60]
+            return "✓ Đã tải vào DClip" if item["status"] == "xong" else "⏳ Đang tải vào DClip…"
+        return pick
+
+    @app.get("/api/channels/{cid}/videos/{vid}/fetch")
+    def get_fetch(cid: str, vid: str) -> dict:
+        return st.fetcher.state(video(cid, vid))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/find")
+    def post_find(cid: str, vid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        query = str(body.get("query") or "").strip()
+        if not query:
+            raise UserError("Gõ từ khoá để tìm clip.")
+        slot = str(body.get("slot") or "tu-do")
+        outline = read_json(v.path("outline.json")) or {}
+        describe = next((s.get("describe", "") for s in all_slots(outline) if s["id"] == slot), "")
+        collect = st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
+            q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok", on_pick=pick_for(v)))
+        return st.fetcher.search(v, cfg=st.cfg, slot=slot, query=query, describe=describe, collect=collect,
+                                 ask=st.fakes.get("ask"), http=st.fakes.get("http"))
+
+    @app.get("/api/channels/{cid}/videos/{vid}/peek")
+    def get_peek(cid: str, vid: str, url: str) -> FileResponse:
+        v = video(cid, vid)
+        try:
+            path = fetch.peek(url, v, ydl_cls=st.fakes.get("ydl"))
+        except UserError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - yt-dlp lỗi → báo dễ hiểu
+            raise UserError(fetch._error_text(exc).replace("Không tải được", "Không xem được")) from exc
+        return FileResponse(path, media_type="video/mp4")
+
+    @app.post("/api/channels/{cid}/videos/{vid}/download")
+    def post_download(cid: str, vid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        url = str(body.get("url") or "").strip()
+        if not url.startswith(("https://", "http://")):
+            raise UserError("Dán link video (https://…).")
+        return st.fetcher.download(v, url, slot=str(body.get("slot") or ""), ydl_cls=st.fakes.get("ydl"))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/tiktok-window")
+    def post_tiktok_window(cid: str, vid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        query = str(body.get("query") or "").strip()
+        url = f"https://www.tiktok.com/search/video?{urlencode({'q': query})}" if query else "https://www.tiktok.com/"
+
+        opener = st.fakes.get("open_window") or browse.open_window
+        opener(url, profile=st.cfg.data_dir() / "trinh-duyet-tiktok", slot=str(body.get("slot") or ""),
+               on_pick=pick_for(v))
+        return {"ok": True, "url": url}
 
     @app.put("/api/channels/{cid}/videos/{vid}/clips/{kid}")
     def put_clip(cid: str, vid: str, kid: str, body: dict) -> dict:

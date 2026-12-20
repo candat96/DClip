@@ -342,3 +342,75 @@ def test_typing_a_handle_does_not_rebuild_the_board(cfg, client, video_url, samp
     client.put(f"{video_url}/clips/k01", json={"skip": True})
     steps = client.get(video_url).json()["state"]["steps"]
     assert steps["edit"]["status"] == "can-chay-lai"
+
+
+def test_find_and_download_clip_from_the_app(cfg, sample_clips):
+    from tests.test_fetch import FakeYDL
+
+    from tests.test_fetch import _ask_one, _collect_one, _tiktok_http
+
+    FakeYDL.calls, FakeYDL.source = [], None
+    http = _tiktok_http()
+    app = create_app(cfg, fakes={"ydl": FakeYDL, "inline_fetch": True, "ask": _ask_one, "http": http,
+                                 "collect": _collect_one})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        out = c.post(f"{base}/find", json={"slot": "s1", "query": "letter"}).json()
+        assert out["status"] == "xong" and out["results"][0]["embed"].endswith("/embed/v2/7412345678901234567")
+
+        FakeYDL.info = {"id": "q6B2ngysQTU", "extractor_key": "Youtube", "uploader_id": "@RiskAndReward",
+                        "webpage_url": "https://www.youtube.com/watch?v=q6B2ngysQTU"}
+        FakeYDL.source = sample_clips["doc"]
+        item = c.post(f"{base}/download", json={"url": "https://youtu.be/q6B2ngysQTU", "slot": "s1"}).json()
+        assert item["status"] == "xong" and item["handle"] == "@RiskAndReward"
+        state = c.get(f"{base}/fetch").json()
+        assert state["searches"]["s1"]["results"][0]["handle"] == "@maria.k"
+        assert state["downloads"][0]["file"] == "clips/@RiskAndReward s1 q6B2ngysQTU.mp4"
+        assert c.get(f"{base}/clips").json()["new_files"] == ["@RiskAndReward s1 q6B2ngysQTU.mp4"]
+        bad = c.post(f"{base}/find", json={"slot": "s1", "query": " "})
+        assert bad.status_code == 400
+    http.close()
+
+
+def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips):
+    from tests.test_fetch import FakeYDL
+
+    opened = {}
+
+    def fake_open(url, *, profile, slot, on_pick, **kw):
+        opened.update(url=url, profile=profile, slot=slot, on_pick=on_pick)
+
+    FakeYDL.calls = []
+    FakeYDL.info = {"id": "7412345678901234567", "extractor_key": "TikTok", "uploader": "maria.k",
+                    "webpage_url": "https://www.tiktok.com/@maria.k/video/7412345678901234567"}
+    FakeYDL.source = sample_clips["doc"]
+    app = create_app(cfg, fakes={"ydl": FakeYDL, "inline_fetch": True, "open_window": fake_open})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": "non renewal letter"}).status_code == 200
+        assert opened["url"] == "https://www.tiktok.com/search/video?q=non+renewal+letter"
+        assert opened["slot"] == "s2" and opened["profile"] == cfg.data_dir() / "trinh-duyet-tiktok"
+        text = opened["on_pick"]("https://www.tiktok.com/@maria.k/video/7412345678901234567", "s2")
+        assert "DClip" in text
+        assert c.get(f"{base}/fetch").json()["downloads"][0]["file"] == "clips/@maria.k s2 7412345678901234567.mp4"
+
+
+def test_peek_route_serves_the_light_copy(cfg, sample_clips):
+    from tests.test_fetch import FakeYDL
+
+    FakeYDL.calls = []
+    FakeYDL.info = {"id": "7412345678901234567", "extractor_key": "TikTok", "uploader": "maria.k"}
+    FakeYDL.source = sample_clips["doc"]
+    app = create_app(cfg, fakes={"ydl": FakeYDL})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        r = c.get(f"{base}/peek", params={"url": "https://www.tiktok.com/@maria.k/video/7412345678901234567"})
+        assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
+        assert r.content == sample_clips["doc"].read_bytes()
+        assert c.get(f"{base}/peek", params={"url": "https://example.com/x"}).status_code == 400

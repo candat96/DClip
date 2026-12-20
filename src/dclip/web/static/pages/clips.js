@@ -1,5 +1,6 @@
 // Thẻ Clip: kéo thả, Nhận clip, bảng clip, ô clip còn thiếu.
 import { act, add, api, fmtNum, h, toast } from "../app.js";
+import { findSection } from "./find.js";
 
 const CLIP_STATUS = { "moi": "Mới", "da-chep-loi": "Đã chép lời", "da-xem": "AI đã xem", "loi": "Lỗi" };
 const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"];
@@ -41,6 +42,7 @@ export async function render(el, ctx) {
       data.new_files.length ? h("span", { class: "badge cho-ban" }, `${data.new_files.length} file mới chưa nhận: ${data.new_files.join(", ")}`) : null,
       h("span", { class: "grow" }),
       h("button", { class: "ghost", onclick: () => act(() => api("POST", `${ctx.base}/open-folder/clips`)) }, "📂 Mở thư mục clip")));
+  add(el, findSection(data, ctx));
 
   const noName = data.clips.filter((c) => !c.skip && c.fits_topic !== false && c.status === "da-xem" && !c.handle);
   if (noName.length) add(el, h("div", { class: "why" }, h("b", {}, `${noName.length} clip chưa có @tên chính chủ: `),
@@ -48,13 +50,6 @@ export async function render(el, ctx) {
   if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
   else add(el, clipTable(data.clips, ctx));
 
-  if (data.missing_slots.length) {
-    add(el, h("h3", { style: { marginTop: "1rem" } }, "Ô còn thiếu clip"),
-      data.missing_slots.map((s) => h("div", { class: "slot" },
-        h("b", {}, `${s.id}: `), s.describe,
-        s.search.map((q) => h("div", {}, h("span", { class: "query" }, q.query),
-          h("div", { class: "links" }, q.links.map((l) => h("a", { href: l.url, target: "_blank", rel: "noopener" }, l.platform))))))));
-  }
 }
 
 function clipTable(list, ctx) {

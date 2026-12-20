@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from dclip import media, prompts, sources, whisper
+from dclip import fetch, media, prompts, sources, whisper
 from dclip.ai import AskFn, ask_step
 from dclip.config import Config
 from dclip.errors import QuotaHit, UserError
@@ -83,8 +83,13 @@ def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe
         named = handle_from_filename(rel)
         if named:
             entry["handle"], entry["handle_from"] = named, "ten-file"
+        got = fetch.source_for(v, rel)  # tải bằng DClip: có sẵn link gốc và @tên
+        if got.get("url"):
+            entry["source_url"] = got["url"]
+        if got.get("handle"):
+            entry["handle"], entry["handle_from"] = got["handle"], "link"
         vid = sources.id_from_filename(p.name)
-        if vid:
+        if vid and not entry["source_url"]:
             entry["source_url"] = f"https://www.tiktok.com/@/video/{vid}"
         clips.append(entry)
         known_sha[digest] = entry
