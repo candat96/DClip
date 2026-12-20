@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -34,6 +35,15 @@ def save_index(v: Video, index: dict) -> None:
 def read_words(v: Video, clip_id: str) -> list[whisper.Word]:
     data = read_json(work_dir(v, clip_id) / "words.json") or {"words": []}
     return [whisper.Word.from_dict(w) for w in data.get("words", [])]
+
+
+_FILE_HANDLE = re.compile(r"(?<![A-Za-z0-9.])@([A-Za-z0-9_][A-Za-z0-9_.]{0,29})")
+
+
+def handle_from_filename(name: str) -> str:
+    """@tên chính chủ chủ kênh ghi trong tên file khi tải về, ví dụ "@maria nha chay.mp4" → "@maria"."""
+    m = _FILE_HANDLE.search(Path(name).stem)
+    return "@" + m.group(1).rstrip(".") if m else ""
 
 
 def _new_entry(cid: str, file: str, sha1: str) -> dict:
@@ -70,6 +80,9 @@ def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe
             log(f"Bỏ qua “{p.name}”: trùng nội dung với clip {known_sha[digest]['id']}.")
             continue
         entry = _new_entry(_next_id(clips), rel, digest)
+        named = handle_from_filename(rel)
+        if named:
+            entry["handle"], entry["handle_from"] = named, "ten-file"
         vid = sources.id_from_filename(p.name)
         if vid:
             entry["source_url"] = f"https://www.tiktok.com/@/video/{vid}"
@@ -184,7 +197,7 @@ def _merge(c: dict, ans: dict) -> None:
             lines.append({"start": round(s, 2), "end": round(e, 2), "text": str(b.get("text", ""))})
     c["best_lines"] = lines
     handle = str(ans.get("handle") or "").strip()
-    if handle.startswith("@") and len(handle) > 1 and c.get("handle_from") not in ("tay", "link"):
+    if handle.startswith("@") and len(handle) > 1 and c.get("handle_from") not in ("tay", "link", "ten-file"):
         c["handle"], c["handle_from"] = handle, "ai"
     c["status"] = "da-xem"
 

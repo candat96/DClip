@@ -3,6 +3,7 @@ import { act, add, api, fmtNum, h, toast } from "../app.js";
 
 const CLIP_STATUS = { "moi": "Mới", "da-chep-loi": "Đã chép lời", "da-xem": "AI đã xem", "loi": "Lỗi" };
 const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"];
+const HANDLE_FROM = { "tay": "bạn gõ", "link": "từ link gốc", "ten-file": "từ tên file", "ai": "AI đoán — kiểm lại" };
 
 export async function render(el, ctx) {
   const data = await act(() => api("GET", `${ctx.base}/clips`));
@@ -12,7 +13,9 @@ export async function render(el, ctx) {
     h("p", {}, h("b", {}, "Kéo thả file clip vào đây"), " hoặc "),
     h("label", { class: "btn", style: { display: "inline-flex" } }, "Chọn file…",
       h("input", { type: "file", multiple: true, accept: VIDEO_EXT.join(","), hidden: true, onchange: (e) => upload(e.target.files) })),
-    h("p", { class: "small" }, `Hoặc bỏ file thẳng vào thư mục: ${data.folder}`));
+    h("p", { class: "small" }, `Hoặc bỏ file thẳng vào thư mục: ${data.folder}`),
+    h("p", { class: "small muted" }, "Mẹo: đặt tên file có @tên chính chủ khi tải về, ví dụ ", h("code", {}, "@maria nha chay.mp4"),
+      ", DClip tự điền @tên cho clip."));
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); });
@@ -39,6 +42,9 @@ export async function render(el, ctx) {
       h("span", { class: "grow" }),
       h("button", { class: "ghost", onclick: () => act(() => api("POST", `${ctx.base}/open-folder/clips`)) }, "📂 Mở thư mục clip")));
 
+  const noName = data.clips.filter((c) => !c.skip && c.fits_topic !== false && c.status === "da-xem" && !c.handle);
+  if (noName.length) add(el, h("div", { class: "why" }, h("b", {}, `${noName.length} clip chưa có @tên chính chủ: `),
+    noName.map((c) => c.id).join(", "), ". Gõ vào ô @tên dưới mã clip; @tên hiện ở góc trên bên trái khi clip phát."));
   if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
   else add(el, clipTable(data.clips, ctx));
 
@@ -56,8 +62,12 @@ function clipTable(list, ctx) {
   const rows = list.map((c) => {
     const sheet = h("img", { class: "sheet", src: `${ctx.base}/sheet/${c.id}`, alt: `Khung hình clip ${c.id}`, loading: "lazy",
       onclick: (e) => e.target.classList.toggle("big"), onerror: (e) => e.target.replaceWith(h("span", { class: "muted small" }, "chưa có ảnh")) });
-    const handle = h("input", { type: "text", value: c.handle || "", placeholder: "@tên", "aria-label": `@tên clip ${c.id}`,
-      onchange: async (e) => { const out = await put(c, { handle: e.target.value }); if (out) e.target.value = out.handle; } });
+    const handle = h("input", { type: "text", class: `handle-in${c.handle ? "" : " missing"}`, value: c.handle || "",
+      placeholder: "@tên chính chủ", "aria-label": `@tên clip ${c.id}`,
+      onchange: async (e) => {
+        const out = await put(c, { handle: e.target.value });
+        if (out) { e.target.value = out.handle; e.target.classList.toggle("missing", !out.handle); toast(out.handle ? `Đã lưu ${out.handle} cho ${c.id}.` : `Đã xoá @tên của ${c.id}.`, "ok"); }
+      } });
     const url = h("input", { type: "text", value: c.source_url || "", placeholder: "https://www.tiktok.com/@…/video/…", "aria-label": `Link gốc clip ${c.id}` });
     const getHandle = h("button", { class: "small", onclick: async () => {
       const out = await act(() => api("POST", `${ctx.base}/clips/${c.id}/source`, { url: url.value }));
@@ -76,6 +86,8 @@ function clipTable(list, ctx) {
     return h("tr", { style: c.skip ? { opacity: ".5" } : {} },
       h("td", {}, sheet, watch),
       h("td", {}, h("b", {}, c.id), h("div", { class: "small muted" }, c.file.replace(/^clips\//, "")),
+        h("div", { class: "handle-box" }, handle,
+          h("div", { class: "small muted" }, c.handle_from ? `@tên ${HANDLE_FROM[c.handle_from] || c.handle_from}` : "")),
         h("div", { class: "small" }, `${fmtNum(c.duration)} giây · ${c.width}×${c.height}${c.has_audio ? "" : " · không tiếng"}`),
         h("span", { class: `badge ${c.status === "da-xem" ? "xong" : c.status === "loi" ? "loi" : ""}` }, CLIP_STATUS[c.status] || c.status)),
       h("td", { style: { maxWidth: "22rem" } }, c.error ? h("p", { class: "small", style: { color: "var(--err)" } }, c.error) : null,
@@ -85,10 +97,9 @@ function clipTable(list, ctx) {
         c.fits_topic === false ? h("div", { class: "small check-bad" }, "⚠ Lạc đề: AI gần như không dùng clip này. Thay bằng clip đúng chủ đề.") : null,
         c.slot_guess && c.fits_topic !== false ? h("div", { class: "small muted" }, `Hợp ô ${c.slot_guess}`) : null,
         (c.privacy || []).length ? h("div", { class: "small", style: { color: "var(--warn)" } }, "Riêng tư: ", c.privacy.join(", ")) : null),
-      h("td", {}, handle, h("div", { class: "small muted" }, c.handle_from ? `nguồn: ${c.handle_from}` : "")),
       h("td", {}, url, h("div", { style: { marginTop: ".3rem" } }, getHandle)),
       h("td", {}, h("label", { class: "inline" }, skip, "Bỏ")));
   });
-  return h("table", {}, h("thead", {}, h("tr", {}, ["Khung hình", "Clip", "AI thấy gì", "@tên", "Link gốc", ""].map((t) => h("th", {}, t)))),
+  return h("table", {}, h("thead", {}, h("tr", {}, ["Khung hình", "Clip · @tên", "AI thấy gì", "Link gốc (lấy @tên tự động)", ""].map((t) => h("th", {}, t)))),
     h("tbody", {}, rows));
 }

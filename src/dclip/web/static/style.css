@@ -148,3 +148,6 @@ tr.bad td { background: var(--soft-err); }
 .review-note { font-size: .8rem; color: var(--muted); margin-top: .25rem; }
 
 .preview-video { width: 100%; max-height: 72vh; background: #000; border-radius: 8px; margin-top: .6rem; }
+.handle-box { margin-top: .4rem; }
+td .handle-in { font-weight: 700; width: 13rem; min-width: 0; }
+.handle-in.missing { border-color: var(--warn); background: #fff8ec; }

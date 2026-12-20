@@ -28,6 +28,9 @@ CAPTION_STYLE = {"fontSize": 0.046, "color": "#ffffff", "fontWeight": 700, "alig
 CAPTION_OFFSET_Y = 0.38
 HANDLE_STYLE = {"fontSize": 0.03, "color": "#ffffff", "fontWeight": 600, "align": "left", "maxWidth": 0.5,
                 "background": "#00000080", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
+HANDLE_SIDE_STYLE = {"fontSize": 0.046, "color": "#ffffff", "fontWeight": 700, "align": "left", "maxWidth": 0.26,
+                     "background": "#000000a6", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
+HANDLE_SIDE = (0.06, 0.09)  # clip dọc: @tên chính chủ ở vùng nền mờ bên trái, phía trên (trái, trên)
 LABEL_STYLE = {"fontSize": 0.032, "color": "#ffffff", "fontWeight": 700, "align": "left", "maxWidth": 0.5,
                "background": "#000000a6", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
 KINETIC_LINES = 3  # câu mỗi trang
@@ -239,11 +242,15 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
                                  keys=_zoom(), volume=gain(c.get("lufs")), offset_x=shift, name=gid))
             shown_w = (c["width"] / c["height"]) * (FRAME[1] / FRAME[0]) if portrait else 1.0
             left = 0.5 + shift - shown_w / 2 + 0.008 if portrait else 0.03
-            if c.get("handle"):
+            if c.get("handle") and portrait:
+                tl.clips.append(_left_text(f"{gid}-ten", t, dur, c["handle"], HANDLE_SIDE_STYLE, left=HANDLE_SIDE[0],
+                                           top=HANDLE_SIDE[1], name=gid))
+            elif c.get("handle"):
                 tl.clips.append(_left_text(f"{gid}-ten", t, dur, c["handle"], HANDLE_STYLE, left=left, top=0.05,
                                            name=gid))
             if seg.get("label"):
-                tl.clips.append(_left_text(f"{gid}-nhan", t, dur, seg["label"], LABEL_STYLE, left=left, top=0.11,
+                top = 0.05 if portrait or not c.get("handle") else 0.11
+                tl.clips.append(_left_text(f"{gid}-nhan", t, dur, seg["label"], LABEL_STYLE, left=left, top=top,
                                            name=gid))
             words = [Word.from_dict(w) for w in (read_json(folder / "clips" / ".work" / c["id"] / "words.json")
                                                  or {"words": []})["words"]]
