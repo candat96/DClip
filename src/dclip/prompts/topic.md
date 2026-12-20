@@ -13,7 +13,7 @@ Owner's direction (may be empty): {{hint}}
 Topics the channel already made (do not repeat them or make a near copy):
 {{done}}
 
-Search the web for what is happening now in the channel's niche. A good topic:
+Search the web for what Americans are talking about and filming on TikTok right now (this week or this month), within the channel's niche. When the owner gave a direction, follow it. A good topic:
 
 - is a concrete story ordinary Americans are filming themselves about on TikTok, Reels or Shorts right now, so the owner can find 15+ real clips;
 - has at least one recent, dated, checkable source (news report, regulator, court filing, company statement) from the last few months;
