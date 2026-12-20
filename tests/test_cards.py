@@ -106,8 +106,10 @@ def test_build_timeline_pull_quote(video):
     clip = next(c for c in tl.clips if c.track == "hinh" and c.name == "g02")
     assert clip.offset_x == pytest.approx(0.2)
     handle = next(c for c in tl.clips if c.id == "g02-ten")
+    label = next(c for c in tl.clips if c.id == "g02-nhan")
     left_edge = 0.7 - (720 / 1280) * (1080 / 1920) / 2
-    assert handle.offset_x + 0.5 > left_edge  # @tên nằm trên clip đã dời phải
+    assert handle.offset_x + 0.5 < 0.3 and handle.offset_y + 0.5 < 0.2  # @tên ở vùng mờ trái, trên thẻ trích lời
+    assert label.offset_x + 0.5 > left_edge  # nhãn nằm trên clip đã dời phải
     cards = sorted((c for c in tl.clips if c.track == "the" and c.name == "g02"), key=lambda c: c.start)
     assert len(cards) == 3
     assert [c.start for c in cards] == pytest.approx([0.6 - 0.5 + 2.5, 1.0 - 0.5 + 2.5, 1.4 - 0.5 + 2.5])
