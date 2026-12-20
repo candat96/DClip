@@ -410,10 +410,12 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             raise UserError("Gõ từ khoá để tìm clip.")
         slot = str(body.get("slot") or "tu-do")
         outline = read_json(v.path("outline.json")) or {}
-        describe = next((s.get("describe", "") for s in all_slots(outline) if s["id"] == slot), "")
+        found = next((s for s in all_slots(outline) if s["id"] == slot), {})
+        describe = found.get("describe", "")
+        more = [] if body.get("only") else list(found.get("queries", []))  # tìm cả các từ khoá khác của ô
         collect = st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
             q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", on_pick=pick_for(v)))
-        return st.fetcher.search(v, cfg=st.cfg, slot=slot, query=query, describe=describe, collect=collect,
+        return st.fetcher.search(v, cfg=st.cfg, slot=slot, query=query, describe=describe, collect=collect, more=more,
                                  ask=st.fakes.get("ask"), http=st.fakes.get("http"))
 
     @app.get("/api/channels/{cid}/videos/{vid}/peek")

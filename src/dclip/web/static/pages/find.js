@@ -41,13 +41,13 @@ export function findSection(data, ctx) {
     const win = h("button", { class: "ghost", title: "Mở cửa sổ TikTok thật, mỗi video có nút ⤓ Tải vào DClip",
       onclick: () => act(() => api("POST", `${ctx.base}/tiktok-window`, { slot: s.id, query: q.value }),
         "Đang mở cửa sổ TikTok… bấm ⤓ Tải vào DClip trên video bạn chọn.") }, "🪟 Mở TikTok có nút Tải");
-    return h("details", { class: "slot find-slot", open: s.id === firstMissing },
+    return h("details", { class: "slot find-slot", open: s.id === firstMissing, "data-slot": s.id },
       h("summary", {}, h("b", {}, s.id), " ", s.has_clip ? h("span", { class: "badge xong" }, "đã có clip") : h("span", { class: "badge cho-ban" }, "thiếu clip"),
         " ", h("span", { class: "muted" }, s.describe)),
       s.queries.length > 1 ? h("div", { class: "links" }, h("span", { class: "small muted" }, "Từ khoá khác:"),
         s.queries.map((t) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); q.value = t; } }, t))) : null,
       h("div", { class: "row" }, q,
-        h("button", { class: "primary", onclick: go, title: "DClip tìm trên TikTok, AI đọc chú thích và chỉ giữ video đúng chủ đề, đúng ô (khoảng 1 phút)" }, "🔎 AI tìm trên TikTok"),
+        h("button", { class: "primary find-go", onclick: go, title: "DClip tìm mọi từ khoá của ô trên TikTok, AI đọc chú thích và chỉ giữ video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm trên TikTok"),
         win),
       grid);
   };
@@ -59,7 +59,7 @@ export function findSection(data, ctx) {
     if (shown[slot] === key) return;
     shown[slot] = key;
     grid.replaceChildren();
-    if (s.status === "dang-tim") { grid.append(h("p", { class: "muted" }, `Đang tìm “${s.query}” trên TikTok, AI đang chọn video đúng ô (khoảng 1 phút)…`)); return; }
+    if (s.status === "dang-tim") { grid.append(h("p", { class: "muted" }, `Đang tìm “${s.query}” và các từ khoá khác của ô trên TikTok, AI đang chọn video đúng ô (1–2 phút)…`)); return; }
     if (s.status === "loi") { grid.append(h("p", { class: "small", style: { color: "var(--err)" } }, s.error)); return; }
     if (!s.results.length) { grid.append(h("p", { class: "muted" }, s.note ? `${s.note} ` : "", "Thử từ khoá khác, hoặc bấm 🪟 Mở TikTok có nút Tải để tự tìm.")); return; }
     grid.append(h("p", { class: "small muted", style: { gridColumn: "1 / -1" } },

@@ -51,7 +51,8 @@ PICK_SCHEMA = {
         "required": ["n", "why"]}}},
     "required": ["picks"],
 }
-MAX_CANDIDATES = 40
+MAX_CANDIDATES = 80  # video đưa AI chọn (gộp mọi từ khoá)
+MAX_QUERIES = 4      # số từ khoá tìm mỗi lần bấm
 
 
 def kind_of(url: str) -> tuple[str, str]:
@@ -111,15 +112,22 @@ def _result(platform: str, url: str, vid: str, *, title: str = "", author: str =
 Collect = Callable[[str], list[dict]]  # từ khoá → [{url, text, thumb}] lấy từ trang tìm TikTok thật
 
 
-def find_tiktok(query: str, cfg: Config, *, describe: str = "", topic: str = "", log: Callable[[str], None],
+def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topic: str = "", log: Callable[[str], None],
                 ask: AskFn | None = None, http: httpx.Client, collect: Collect) -> list[dict]:
     """Tìm trên TikTok thật (cửa sổ TikTok của DClip), rồi AI đọc chú thích và chỉ chọn video đúng chủ đề, đúng ô."""
+    queries = []
+    for q in [query] if isinstance(query, str) else query:
+        q = " ".join(str(q).split())
+        if q and q not in queries:
+            queries.append(q)
+    queries = queries[:MAX_QUERIES]
     found, seen = [], set()
-    for c in collect(query) or []:
-        kind, vid = kind_of(str(c.get("url") or ""))
-        if kind == "tiktok" and vid not in seen:
-            seen.add(vid)
-            found.append({**c, "id": vid, "url": str(c["url"]).split("?")[0]})
+    for q in queries:  # mỗi từ khoá một lượt tìm trên TikTok, gộp lại, bỏ trùng
+        for c in collect(q) or []:
+            kind, vid = kind_of(str(c.get("url") or ""))
+            if kind == "tiktok" and vid not in seen:
+                seen.add(vid)
+                found.append({**c, "id": vid, "url": str(c["url"]).split("?")[0]})
     found = found[:MAX_CANDIDATES]
     if not found:
         log("TikTok không trả video nào cho từ khoá này. Cửa sổ TikTok của DClip đã đăng nhập chưa? Đăng nhập trong "
@@ -128,7 +136,8 @@ def find_tiktok(query: str, cfg: Config, *, describe: str = "", topic: str = "",
     listing = "\n".join(f"{i}. {' '.join(str(c.get('text') or '').split())[:400]}" for i, c in enumerate(found, 1))
     system, task = prompts.load("pick-tiktok")
     raw = ask_step(cfg, "outline", log=log, ask=ask, system=system, schema=PICK_SCHEMA,
-                   prompt=prompts.fill(task, topic=topic or "-", describe=describe or "-", query=query, videos=listing))
+                   prompt=prompts.fill(task, topic=topic or "-", describe=describe or "-", query=" · ".join(queries),
+                                       videos=listing))
     out, refused, used = [], 0, set()
     for p in raw.get("picks") or []:
         try:
@@ -302,6 +311,7 @@ class Fetcher:
             return dict(item)
 
     def search(self, v: Video, *, cfg: Config, slot: str, query: str, collect: Collect, describe: str = "",
+               more: list[str] | None = None,
                ask: AskFn | None = None, http: httpx.Client | None = None) -> dict:
         key = (self._key(v), slot)
         entry = {"status": "dang-tim", "query": query, "platform": "tiktok", "results": [], "error": ""}
@@ -317,7 +327,7 @@ class Fetcher:
                 own = http is None
                 client = http or httpx.Client()
                 try:
-                    results = find_tiktok(query, cfg, describe=describe, topic=v.topic, log=notes.append,
+                    results = find_tiktok([query, *(more or [])], cfg, describe=describe, topic=v.topic, log=notes.append,
                                           ask=ask, http=client, collect=collect)
                 finally:
                     if own:

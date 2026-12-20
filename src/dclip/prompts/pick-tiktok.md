@@ -12,7 +12,7 @@ Video topic: {{topic}}
 
 Slot: {{describe}}
 
-TikTok search: {{query}}
+TikTok searches: {{query}}
 
 Results:
 {{videos}}

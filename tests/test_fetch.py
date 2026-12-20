@@ -213,3 +213,24 @@ def test_peek_only_takes_tiktok_video_links(video, ydl):
     with pytest.raises(fetch.UserError):
         fetch.peek("https://example.com/a.mp4", video, ydl_cls=ydl)
     assert ydl.calls == []
+
+
+def test_find_tiktok_searches_every_keyword_of_the_slot_and_merges(cfg):
+    asked, seen = [], {}
+    pages = {
+        "letter": [{"url": GOOD, "text": "@maria.k letter", "thumb": ""}],
+        "dropped": [{"url": GOOD, "text": "@maria.k again", "thumb": ""},
+                    {"url": "https://www.tiktok.com/@joe/video/7222222222222222222", "text": "@joe dropped", "thumb": ""}],
+        "fair plan": [],
+    }
+
+    def ask(prompt, **kw):
+        seen["prompt"] = prompt
+        return {"picks": []}
+
+    with _tiktok_http() as http:
+        fetch.find_tiktok(["letter", "dropped", "letter", " ", "fair plan"], cfg, log=lambda m: None, ask=ask, http=http,
+                          collect=lambda q: asked.append(q) or pages[q])
+    assert asked == ["letter", "dropped", "fair plan"]
+    assert "1. @maria.k letter" in seen["prompt"] and "2. @joe dropped" in seen["prompt"] and "again" not in seen["prompt"]
+    assert "letter · dropped · fair plan" in seen["prompt"]

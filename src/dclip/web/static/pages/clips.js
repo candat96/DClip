@@ -52,6 +52,17 @@ export async function render(el, ctx) {
 
 }
 
+// Clip lạc đề → mở ô cần clip trong mục Tìm & tải và bấm tìm luôn.
+function replaceClip(c, ctx) {
+  const cards = [...document.querySelectorAll(".find-slot")];
+  const card = cards.find((d) => d.dataset.slot === c.slot_guess) || cards.find((d) => d.querySelector(".badge.cho-ban")) || cards[0];
+  if (!card) { toast("Chưa có dàn ý nên chưa có ô clip để tìm. Dán link TikTok ở mục Tìm & tải.", "err"); return; }
+  card.open = true;
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+  card.querySelector(".find-go")?.click();
+  toast(`Đang tìm clip thay cho ô ${card.dataset.slot}.`, "ok");
+}
+
 function clipTable(list, ctx) {
   const put = (c, body) => act(() => api("PUT", `${ctx.base}/clips/${c.id}`, body));
   const rows = list.map((c) => {
@@ -89,7 +100,8 @@ function clipTable(list, ctx) {
         h("div", {}, c.summary || h("span", { class: "muted" }, "—")),
         c.place ? h("div", { class: "small muted" }, c.place) : null,
         c.has_captions ? h("div", { class: "small muted" }, "Có chữ in sẵn: bảng dựng không thêm phụ đề") : null,
-        c.fits_topic === false ? h("div", { class: "small check-bad" }, "⚠ Lạc đề: AI gần như không dùng clip này. Thay bằng clip đúng chủ đề.") : null,
+        c.fits_topic === false ? h("div", { class: "small check-bad" }, "⚠ Lạc đề: clip này không nói về chủ đề video nên AI gần như không dùng. Tích Bỏ rồi tìm clip thay. ",
+          h("button", { class: "small", onclick: () => replaceClip(c, ctx) }, "🔎 Tìm clip thay")) : null,
         c.slot_guess && c.fits_topic !== false ? h("div", { class: "small muted" }, `Hợp ô ${c.slot_guess}`) : null,
         (c.privacy || []).length ? h("div", { class: "small", style: { color: "var(--warn)" } }, "Riêng tư: ", c.privacy.join(", ")) : null),
       h("td", {}, url, h("div", { style: { marginTop: ".3rem" } }, getHandle)),
