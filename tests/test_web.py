@@ -467,3 +467,24 @@ def test_clip_review_needs_clips_ai_has_seen(cfg):
         v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
         r = c.post(f"/api/channels/{ch['id']}/videos/{v['id']}/clips/review")
         assert r.status_code == 400 and "Nhận clip" in r.json()["error"]
+
+
+def test_vietnamese_version_of_topic_and_slots(cfg):
+    from tests.test_vi import _ask as vi_ask, OUTLINE as VI_OUTLINE
+    from dclip.store import write_json_atomic
+    from pathlib import Path
+
+    app = create_app(cfg, fakes={"ask": vi_ask})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos",
+                   json={"topic": "Olive Garden pasta deal", "links": "", "notes": "Why now: Darden results.\nMore."}).json()
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        write_json_atomic(Path(c.get(base).json()["folder"]) / "outline.json", VI_OUTLINE)
+        assert c.get(base).json()["vi"] is None
+        out = c.post(f"{base}/vi").json()
+        assert out["topic"] == "Mì Olive Garden" and out["stale"] is False
+        assert c.get(base).json()["vi"]["topic"] == "Mì Olive Garden"
+        assert c.get(f"{base}/vi").json()["angle"] == "Khách thử giới hạn."
+        slots = {s["id"]: s for s in c.get(f"{base}/clips").json()["slots"]}
+        assert slots["s2"]["describe_vi"] == "Mì trong túi."

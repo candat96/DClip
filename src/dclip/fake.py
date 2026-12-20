@@ -19,6 +19,7 @@ from dclip.config import Config
 from dclip.edit import EDIT_SCHEMA, REVIEW_SCHEMA, REWRITE_SCHEMA
 from dclip.media import probe, run_tool
 from dclip.outline import OUTLINE_SCHEMA, TOPIC_SCHEMA
+from dclip.vi import SCHEMA as VI_SCHEMA
 from dclip.publish import PUBLISH_SCHEMA
 from dclip.whisper import Word
 
@@ -114,6 +115,17 @@ def _rewrite(prompt: str, note: str = "") -> dict:
     return {"segment": seg}
 
 
+def _vi(prompt: str) -> dict:
+    import json
+
+    src = json.loads(prompt.split("<english>")[1].split("</english>")[0])
+    tag = lambda t: f"[VI] {t}" if t else ""  # noqa: E731
+    return {"topic": tag(src["topic"]), "why": tag(src["why"]), "angle": tag(src["angle"]),
+            "thesis": [tag(t) for t in src["thesis"]],
+            "chapters": [{"id": c["id"], "title": tag(c["title"])} for c in src["chapters"]],
+            "slots": [{"id": s["id"], "describe": tag(s["describe"])} for s in src["slots"]]}
+
+
 def fake_ask(prompt: str, *, schema=None, **_kw) -> dict:
     if schema is OUTLINE_SCHEMA:
         return _outline(prompt)
@@ -123,6 +135,8 @@ def fake_ask(prompt: str, *, schema=None, **_kw) -> dict:
         return _edit(prompt)
     if schema is REWRITE_SCHEMA:
         return _rewrite(prompt)
+    if schema is VI_SCHEMA:
+        return _vi(prompt)
     if schema is TOPIC_SCHEMA:
         return _topic(prompt)
     if schema is REVIEW_SCHEMA:

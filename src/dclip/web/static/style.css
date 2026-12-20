@@ -198,3 +198,9 @@ button.pick.done { background: var(--ok); border-color: var(--ok); }
 .slot-chip.searching::after { content: ""; display: inline-block; width: 9px; height: 9px; margin-left: .3rem; border: 2px solid #c9d5f3; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
 .vi-why { font-weight: 600; margin: .3rem 0 .2rem; }
 .verdict-sum .badge { font-size: .85rem; }
+.vi-box { margin: -.2rem 0 .6rem; }
+.vi-topic { font-size: 1.35rem; font-weight: 700; color: #1d4ed8; line-height: 1.35; }
+h1.en-title { font-size: .95rem; font-weight: 500; color: var(--muted); margin: .2rem 0; }
+.vi-flag { font-size: .72rem; font-weight: 700; color: #fff; background: #c62828; border-radius: 4px; padding: .1rem .35rem; vertical-align: 3px; }
+.vi-why-now { margin-top: .25rem; }
+.vi-line { color: #1d4ed8; font-weight: 500; margin: .25rem 0; }

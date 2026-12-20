@@ -29,6 +29,7 @@ export async function render(root, vid, tab) {
   const tabState = { dirty: false };
 
   const title = h("h1", {}, topicText(data.video));
+  const viBox = h("div", { class: "vi-box" });
   const azBox = h("div");
   const strip = h("div", { class: "steps" });
   const why = h("div");
@@ -44,7 +45,7 @@ export async function render(root, vid, tab) {
 
   add(root, 
     h("p", {}, h("a", { href: "#/videos" }, "← Video")),
-    h("div", { class: "row between" }, h("div", { class: "grow" }, title,
+    h("div", { class: "row between" }, h("div", { class: "grow" }, viBox, title,
       h("p", { class: "muted small" }, `${data.video.id} · thư mục: ${data.folder}`)),
       data.video.auto ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
       h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề")),
@@ -82,6 +83,7 @@ export async function render(root, vid, tab) {
       h("span", { class: "badge" }, "tiêu đề · mô tả")));
     title.textContent = topicText(data.video);
     drawAz();
+    drawVi();
     const running = data.job && ["cho", "chay"].includes(data.job.status);
     runBtn.disabled = running || !data.next;
     stopBtn.disabled = !running;
@@ -94,6 +96,28 @@ export async function render(root, vid, tab) {
       if (st && st.status === "loi" && st.error) msgs.push(h("div", { class: "why loi" }, h("b", {}, `${STEP_NAMES[s]} lỗi: `), st.error));
     }
     why.replaceChildren(...msgs);
+  }
+
+  // Bản tiếng Việt của chủ đề (AI dịch sau khi lập dàn ý; video cũ thì bấm nút dịch).
+  let viSig = null;
+  function drawVi() {
+    const vi = data.vi;
+    const sig = JSON.stringify([vi && vi.topic, vi && vi.why, vi && vi.stale, !!data.video.topic]);
+    if (sig === viSig) return;
+    viSig = sig;
+    if (!data.video.topic) { viBox.replaceChildren(); return; }
+    const go = h("button", { class: "small", title: "AI dịch chủ đề, hướng kể, tên chương và mô tả từng ô clip sang tiếng Việt (một lượt AI ngắn, không tìm web)",
+      onclick: async () => {
+        go.disabled = true; go.textContent = "Đang dịch…";
+        const out = await act(() => api("POST", `${base}/vi`), "Đã dịch sang tiếng Việt.");
+        if (out) { data.vi = out; viSig = null; drawVi(); } else { go.disabled = false; go.textContent = "🇻🇳 Dịch sang tiếng Việt"; }
+      } }, vi ? "🇻🇳 Dịch lại" : "🇻🇳 Dịch sang tiếng Việt");
+    title.classList.toggle("en-title", !!(vi && vi.topic));
+    viBox.replaceChildren(...[
+      vi && vi.topic ? h("div", { class: "vi-topic" }, h("span", { class: "vi-flag" }, "Tiếng Việt"), " ", vi.topic) : null,
+      vi && vi.why ? h("div", { class: "small vi-why-now" }, h("b", {}, "Vì sao chọn lúc này: "), vi.why) : null,
+      !vi || vi.stale ? h("div", { class: "small muted row" }, vi ? "Chủ đề hoặc dàn ý đã đổi sau lần dịch." : "Chưa có bản tiếng Việt.", go) : null,
+    ].filter(Boolean));
   }
 
   function drawAz() {
@@ -226,7 +250,7 @@ export async function render(root, vid, tab) {
     ]);
     if (!out) return;
     const v = await act(() => api("PUT", base, out), "Đã lưu. Chạy lại Dàn ý nếu muốn AI dùng chủ đề mới.");
-    if (v) title.textContent = topicText(v);
+    if (v) { title.textContent = topicText(v); data.video = v; viSig = null; drawVi(); }
     poll();
   }
 

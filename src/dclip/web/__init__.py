@@ -16,7 +16,7 @@ from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from dclip import browse, fetch, graphics, sources
+from dclip import browse, fetch, graphics, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
 from dclip.clips import read_index, save_index, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
@@ -278,7 +278,18 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         job = st.jobs.get(job_key(v))
         return {"video": v.to_json(), "state": read_state(v), "job": job.to_json() if job else None,
                 "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
-                "next": next_step(v)}
+                "next": next_step(v), "vi": vi.read(v)}
+
+    @app.get("/api/channels/{cid}/videos/{vid}/vi")
+    def get_vi(cid: str, vid: str) -> Any:
+        return vi.read(video(cid, vid))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/vi")
+    def post_vi(cid: str, vid: str) -> dict:
+        """AI dịch chủ đề, hướng kể, tên chương và mô tả ô clip sang tiếng Việt (không tìm web, rẻ)."""
+        v = video(cid, vid)
+        vi.translate(v, st.cfg, log=lambda m: None, ask=st.fakes.get("ask"))
+        return vi.read(v)
 
     @app.put("/api/channels/{cid}/videos/{vid}")
     def put_video(cid: str, vid: str, body: dict) -> dict:
@@ -382,8 +393,9 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                    for s in all_slots(outline) if s["id"] not in used]
         waiting = sorted(p.name for p in v.clips_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS
                          and f"clips/{p.name}" not in {c["file"] for c in index["clips"]})
-        slots = [{"id": s["id"], "describe": s.get("describe", ""), "queries": list(s.get("queries", [])),
-                  "has_clip": s["id"] in used} for s in all_slots(outline)]
+        vi_slots = (vi.read(v) or {}).get("slots") or {}
+        slots = [{"id": s["id"], "describe": s.get("describe", ""), "describe_vi": vi_slots.get(s["id"], ""),
+                  "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]
         return {"clips": index["clips"], "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
                 "slots": slots}
 

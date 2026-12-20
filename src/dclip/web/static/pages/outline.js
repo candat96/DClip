@@ -16,6 +16,10 @@ export async function render(el, ctx) {
     return;
   }
   let outline = data;
+  const vi = (await api("GET", `${ctx.base}/vi`).catch(() => null)) || {};
+  const viSlots = vi.slots || {};
+  const viChapters = vi.chapters || {};
+  const viLine = (text) => (text ? h("div", { class: "vi-line" }, text) : null);
 
   const save = async () => {
     const out = await act(() => api("PUT", `${ctx.base}/outline`, outline), "Đã lưu dàn ý.");
@@ -31,6 +35,7 @@ export async function render(el, ctx) {
         h("b", {}, `Ô ${s.id}`),
         h("span", { class: "muted small" }, `${s.want_seconds?.[0] ?? "?"}–${s.want_seconds?.[1] ?? "?"} giây · ${stanceName(s.stance)}`)),
       h("label", {}, h("span", {}, "Cảnh cần tìm"), describe),
+      viLine(viSlots[s.id]),
       (s.search || []).map((q) => h("div", {},
         h("span", { class: "query" }, q.query),
         h("div", { class: "links" }, q.links.map((l) => h("a", { href: l.url, target: "_blank", rel: "noopener" }, l.platform))))),
@@ -83,11 +88,15 @@ export async function render(el, ctx) {
         h("li", {}, "Chép link gốc của clip vào ô Link gốc ở thẻ Clip nếu DClip chưa nhận ra @tên."),
         h("li", {}, "Bạn tự chịu trách nhiệm về quyền dùng clip. Luôn ghi nguồn @tên trên video."))),
     h("div", { class: "card" },
-      h("h3", {}, "Góc nhìn"), h("p", {}, outline.angle),
-      h("ul", {}, (outline.thesis || []).map((t) => h("li", {}, t)))),
+      h("h3", {}, "Góc nhìn"),
+      vi.angle ? h("p", { class: "vi-line" }, vi.angle) : null,
+      h("p", { class: vi.angle ? "small muted" : "" }, outline.angle),
+      vi.thesis && vi.thesis.length ? h("ul", { class: "vi-line" }, vi.thesis.map((t) => h("li", {}, t))) : null,
+      h("ul", { class: vi.thesis && vi.thesis.length ? "small muted" : "" }, (outline.thesis || []).map((t) => h("li", {}, t)))),
     (outline.hook_slots || []).length ? h("div", { class: "card" }, h("h3", {}, "Mở đầu"), outline.hook_slots.map(slotBox)) : null,
     (outline.chapters || []).map((c, i) => h("div", { class: "card" },
-      h("h3", {}, `Chương ${i + 1}: ${c.title}`),
+      h("h3", {}, `Chương ${i + 1}: ${viChapters[c.id] || c.title}`),
+      viChapters[c.id] ? h("div", { class: "small muted" }, c.title) : null,
       h("p", { class: "muted" }, c.point),
       (c.slots || []).map(slotBox),
       (c.facts || []).length ? h("h3", { style: { marginTop: ".8rem" } }, "Số liệu") : null,

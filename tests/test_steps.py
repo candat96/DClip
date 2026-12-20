@@ -136,7 +136,9 @@ def test_continue_from_step_reruns_it_then_goes_on(cfg, video):
     calls = []
 
     def ask(prompt, **kw):
-        calls.append(1)
+        from dclip import vi
+        if kw.get("schema") is not vi.SCHEMA:  # chỉ đếm lượt lập dàn ý, không đếm lượt dịch tiếng Việt
+            calls.append(1)
         return OUTLINE
 
     video.channel.stop_after = []

@@ -165,4 +165,10 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
             http.close()
     write_json_atomic(v.path("outline.json"), outline)
     set_step(v, "outline", "xong")
+    try:  # bản tiếng Việt cho chủ kênh; dịch hỏng không làm hỏng dàn ý
+        from dclip import vi
+
+        vi.translate(v, cfg, log=log, ask=ask)
+    except Exception as exc:  # noqa: BLE001
+        log(f"Chưa dịch được sang tiếng Việt ({exc}). Bấm Dịch sang tiếng Việt ở đầu trang video.")
     return outline

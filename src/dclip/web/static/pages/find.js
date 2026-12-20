@@ -59,7 +59,8 @@ export function findSection(data, ctx) {
       onclick: () => act(() => api("POST", `${ctx.base}/tiktok-window`, { slot: s.id, query: q.value }),
         "Đang mở cửa sổ TikTok… bấm ⤓ DClip trên video bạn chọn.") }, "🪟 Mở TikTok");
     return h("div", { class: "find-one", "data-slot": s.id },
-      h("div", { class: "small" }, h("b", {}, s.id), " — ", s.describe),
+      s.describe_vi ? h("div", { class: "vi-line" }, h("b", {}, s.id), " — ", s.describe_vi) : null,
+      h("div", { class: s.describe_vi ? "small muted" : "small" }, s.describe_vi ? "" : h("b", {}, s.id), s.describe_vi ? "" : " — ", s.describe),
       h("div", { class: "row" }, q,
         h("button", { class: "primary find-go", onclick: go, title: "DClip tìm tối đa 3 từ khoá của ô trên TikTok, AI giữ tối đa 3 video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm"),
         win),
@@ -69,7 +70,7 @@ export function findSection(data, ctx) {
   };
   for (const s of data.slots) {
     panels[s.id] = slotPanel(s);
-    chips[s.id] = h("button", { class: `slot-chip${s.has_clip ? " has" : ""}`, title: s.describe, onclick: () => select(s.id) },
+    chips[s.id] = h("button", { class: `slot-chip${s.has_clip ? " has" : ""}`, title: s.describe_vi || s.describe, onclick: () => select(s.id) },
       s.id, h("span", { class: "tick" }, s.has_clip ? " ✓" : ""));
   }
   // Clip lạc đề → chọn ô rồi tìm luôn (gọi từ bảng clip).
