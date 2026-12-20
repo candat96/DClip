@@ -58,7 +58,7 @@ def test_chrome_comes_before_edge():
 def test_session_injects_button_into_each_page_and_forwards_picks():
     picked = []
     conn = FakeConn()
-    cdp = browse.Cdp(conn, lambda url, slot: picked.append((url, slot)) or "⏳ Đang tải vào DClip", slot="s2")
+    cdp = browse.Cdp(conn, lambda url, slot, *_: picked.append((url, slot)) or "⏳ Đang tải vào DClip", slot="s2")
     cdp.start()
     assert _by(conn, "Target.setDiscoverTargets")
     get = _by(conn, "Target.getTargets")[0]
@@ -71,7 +71,7 @@ def test_session_injects_button_into_each_page_and_forwards_picks():
     on_page = [m for m in conn.sent if m.get("sessionId") == "S1"]
     assert {m["method"] for m in on_page} >= {"Page.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate"}
     assert _by(conn, "Runtime.addBinding")[0]["params"]["name"] == browse.BINDING
-    assert "Tải vào DClip" in _by(conn, "Page.addScriptToEvaluateOnNewDocument")[0]["params"]["source"]
+    assert "vào DClip" in _by(conn, "Page.addScriptToEvaluateOnNewDocument")[0]["params"]["source"]
 
     url = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
     cdp.handle(json.dumps({"method": "Runtime.bindingCalled", "sessionId": "S1",
@@ -90,7 +90,7 @@ def test_session_injects_button_into_each_page_and_forwards_picks():
 def test_new_tab_attaches_and_keeps_the_slot_it_was_opened_for():
     picked = []
     conn = FakeConn()
-    cdp = browse.Cdp(conn, lambda url, slot: picked.append(slot) or "ok", slot="s1")
+    cdp = browse.Cdp(conn, lambda url, slot, *_: picked.append(slot) or "ok", slot="s1")
     cdp.open_tab("https://www.tiktok.com/search/video?q=b", slot="s3")
     create = _by(conn, "Target.createTarget")[0]
     cdp.handle(json.dumps({"id": create["id"], "result": {"targetId": "T9"}}))
@@ -124,9 +124,9 @@ def test_open_window_launches_once_then_reuses(tmp_path, monkeypatch):
 
     browse.close_all()
     w = browse.open_window("https://www.tiktok.com/search/video?q=a", profile=tmp_path / "hs", slot="s1",
-                           on_pick=lambda u, s: "ok", exe="C:/Edge/msedge.exe", popen=Proc, connect=connect, listen=False)
+                           on_pick=lambda u, s, *_: "ok", exe="C:/Edge/msedge.exe", popen=Proc, connect=connect, listen=False)
     again = browse.open_window("https://www.tiktok.com/search/video?q=b", profile=tmp_path / "hs", slot="s2",
-                               on_pick=lambda u, s: "ok", exe="C:/Edge/msedge.exe", popen=Proc, connect=connect, listen=False)
+                               on_pick=lambda u, s, *_: "ok", exe="C:/Edge/msedge.exe", popen=Proc, connect=connect, listen=False)
     assert again is w and len(launched) == 1 and len(conns) == 1
     assert _by(conns[0], "Target.createTarget")[0]["params"]["url"].endswith("q=b")
     browse.close_all()
@@ -135,7 +135,7 @@ def test_open_window_launches_once_then_reuses(tmp_path, monkeypatch):
 def test_open_window_without_browser_says_what_to_install(tmp_path):
     browse.close_all()
     with pytest.raises(browse.UserError, match="Edge|Chrome"):
-        browse.open_window("https://www.tiktok.com/", profile=tmp_path / "hs", slot="", on_pick=lambda u, s: "",
+        browse.open_window("https://www.tiktok.com/", profile=tmp_path / "hs", slot="", on_pick=lambda u, s, *_: "",
                            exe=None, candidates=[tmp_path / "none.exe"])
 
 
@@ -153,14 +153,14 @@ def test_open_window_reconnects_to_a_window_left_open(tmp_path):
         raise AssertionError("không được mở trình duyệt mới")
 
     browse.close_all()
-    browse.open_window("https://www.tiktok.com/search/video?q=c", profile=prof, slot="s4", on_pick=lambda u, s: "ok",
+    browse.open_window("https://www.tiktok.com/search/video?q=c", profile=prof, slot="s4", on_pick=lambda u, s, *_: "ok",
                        exe="C:/Edge/msedge.exe", popen=no_launch, connect=connect, listen=False)
     assert _by(conns[0], "Target.createTarget")[0]["params"]["url"].endswith("q=c")
     browse.close_all()
 
 
 def test_window_counts_as_closed_when_connection_ends():
-    cdp = browse.Cdp(FakeConn(), lambda u, s: "", slot="")
+    cdp = browse.Cdp(FakeConn(), lambda u, s, *_: "", slot="")
     assert not cdp.closed
     cdp.run()
     assert cdp.closed
@@ -197,7 +197,7 @@ def test_collect_reads_search_results_in_a_background_tab_then_closes_it():
 
     conn = ScriptedConn({"Target.createTarget": {"targetId": "BG"}, "Target.attachToTarget": {"sessionId": "SB"},
                          "Runtime.evaluate": evaluate})
-    cdp = browse.Cdp(conn, lambda u, s: "", slot="")
+    cdp = browse.Cdp(conn, lambda u, s, *_: "", slot="")
     conn.cdp = cdp
     items = cdp.collect("https://www.tiktok.com/search/video?q=letter", sleep=lambda s: None)
     assert [i["url"] for i in items] == ["https://www.tiktok.com/@a/video/1", "https://www.tiktok.com/@b/video/2"]
@@ -208,7 +208,7 @@ def test_collect_reads_search_results_in_a_background_tab_then_closes_it():
 
 
 def test_call_gives_up_when_browser_never_answers():
-    cdp = browse.Cdp(FakeConn(), lambda u, s: "", slot="")
+    cdp = browse.Cdp(FakeConn(), lambda u, s, *_: "", slot="")
     with pytest.raises(browse.UserError, match="TikTok"):
         cdp.call("Target.getTargets", timeout=0.05)
 
@@ -224,7 +224,29 @@ def test_collect_tiktok_uses_the_open_window_without_a_new_visible_tab(tmp_path,
                 return [{"url": "https://www.tiktok.com/@a/video/1", "text": "t", "thumb": ""}]
 
     monkeypatch.setattr(browse, "_window", lambda profile, **kw: (seen.update(kw) or W, False))
-    out = browse.collect_tiktok("non renewal letter", profile=tmp_path, on_pick=lambda u, s: "")
+    out = browse.collect_tiktok("non renewal letter", profile=tmp_path, on_pick=lambda u, s, *_: "")
     assert seen["url"] == "https://www.tiktok.com/search/video?q=non+renewal+letter"
     assert seen["launch_url"] == "https://www.tiktok.com/"
     assert out[0]["url"].endswith("/video/1")
+
+
+def test_inject_shows_one_big_button_while_watching_and_small_ones_on_cards():
+    js = browse.INJECT
+    assert "Tải video này vào DClip" in js           # nút lớn khi đang xem một video
+    assert "dclip-viewing" in js                     # lúc đó ẩn nút nhỏ của lưới phía sau
+    assert 'querySelector("img, video")' in js       # chỉ gắn nút lên thẻ có ảnh/video, không gắn vào link bình luận
+
+
+def test_pick_can_update_the_button_later_on_every_tab():
+    marks = []
+    conn = FakeConn()
+    cdp = browse.Cdp(conn, lambda url, slot, mark: marks.append(mark) or "⏳ Đang tải vào DClip", slot="s1")
+    cdp.target_of_session.update({"S1": "T1", "S2": "T2"})
+    url = "https://www.tiktok.com/@a/video/123456789"
+    cdp.handle(json.dumps({"method": "Runtime.bindingCalled", "sessionId": "S1",
+                           "params": {"name": browse.BINDING, "payload": json.dumps({"url": url})}}))
+    first = _by(conn, "Runtime.evaluate")[-1]["params"]["expression"]
+    assert '"busy"' in first
+    marks[0]("✓ Đã tải vào DClip", "done")
+    later = [m for m in _by(conn, "Runtime.evaluate") if '"done"' in m["params"]["expression"]]
+    assert {m["sessionId"] for m in later} == {"S1", "S2"} and url in later[0]["params"]["expression"]

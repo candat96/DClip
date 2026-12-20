@@ -391,11 +391,17 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
 
     def pick_for(v: Video):
         """Bấm ⤓ Tải vào DClip trong cửa sổ TikTok → đưa link vào hàng tải của video này."""
-        def pick(link: str, slot: str) -> str:
-            item = st.fetcher.download(v, link, slot=slot, ydl_cls=st.fakes.get("ydl"))
-            if item["status"] == "loi":
-                return "✗ " + item["error"][:60]
-            return "✓ Đã tải vào DClip" if item["status"] == "xong" else "⏳ Đang tải vào DClip…"
+        def label(it: dict) -> str:
+            if it["status"] == "loi":
+                return "✗ " + it["error"][:60]
+            if it["status"] == "xong":
+                return "✓ Đã có sẵn trong DClip" if it.get("already") else "✓ Đã tải vào DClip"
+            return f"⏳ Đang tải {it.get('percent', 0)}%"
+
+        def pick(link: str, slot: str, mark=None) -> str:
+            item = st.fetcher.download(v, link, slot=slot, ydl_cls=st.fakes.get("ydl"),
+                                       on_change=(lambda it: mark(label(it))) if mark else None)
+            return label(item)
         return pick
 
     @app.get("/api/channels/{cid}/videos/{vid}/fetch")

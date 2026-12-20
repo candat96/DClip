@@ -43,15 +43,26 @@ INJECT = r"""
   window.__dclipOn = true;
   const RX = /^https:\/\/(?:www\.|m\.)?tiktok\.com\/@([\w.\-]+)\/video\/(\d+)/;
   const canon = (href) => { const m = RX.exec(href || ""); return m ? `https://www.tiktok.com/@${m[1]}/video/${m[2]}` : null; };
-  window.__dclipMark = (url, text) => document.querySelectorAll("button.dclip-btn").forEach((b) => {
-    if (b.dataset.dclipUrl === url) { b.textContent = text; b.classList.add("dclip-done"); }
-  });
-  const mk = (url, cls) => {
+  const MARK = {};  // url → {text, state}: busy (đang tải), done (xong), err (lỗi, bấm lại được)
+  const paint = (b, m) => {
+    b.textContent = m.text;
+    b.classList.toggle("dclip-busy", m.state === "busy");
+    b.classList.toggle("dclip-done", m.state === "done");
+    b.classList.toggle("dclip-err", m.state === "err");
+  };
+  window.__dclipMark = (url, text, state) => {
+    if (MARK[url] && MARK[url].state === "done" && state !== "done") return;  // xong rồi thì giữ dấu xong
+    MARK[url] = { text, state };
+    document.querySelectorAll("button.dclip-btn").forEach((b) => { if (b.dataset.dclipUrl === url) paint(b, MARK[url]); });
+  };
+  const mk = (url, cls, label) => {
     const b = document.createElement("button");
-    b.type = "button"; b.className = "dclip-btn " + cls; b.dataset.dclipUrl = url; b.textContent = "⤓ Tải vào DClip";
+    b.type = "button"; b.className = "dclip-btn " + cls; b.dataset.dclipUrl = url;
+    b.textContent = label;
+    if (MARK[url]) paint(b, MARK[url]);
     const go = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if (b.classList.contains("dclip-done")) return;
-      b.textContent = "Đang gửi…"; window.dclipTai(JSON.stringify({ url })); };
+      if (b.classList.contains("dclip-done") || b.classList.contains("dclip-busy")) return;
+      window.__dclipMark(url, "⏳ Đang gửi…", "busy"); window.dclipTai(JSON.stringify({ url })); };
     b.addEventListener("click", go, true);
     ["mousedown", "pointerdown", "touchstart"].forEach((t) => b.addEventListener(t, (e) => e.stopPropagation(), true));
     return b;
@@ -60,30 +71,37 @@ INJECT = r"""
     if (document.getElementById("dclip-style")) return;
     const s = document.createElement("style"); s.id = "dclip-style";
     s.textContent = `
-      .dclip-btn{position:absolute;z-index:2147483000;font:700 13px/1 system-ui,sans-serif;color:#fff;background:#e8344e;
-        border:0;border-radius:999px;padding:8px 12px;cursor:pointer;box-shadow:0 2px 10px #0006}
+      .dclip-btn{z-index:2147483000;font:700 12px/1 system-ui,sans-serif;color:#fff;background:#e8344e;border:0;
+        border-radius:999px;padding:6px 9px;cursor:pointer;box-shadow:0 2px 8px #0006}
       .dclip-btn:hover{background:#c41d38}
-      .dclip-btn.tile{top:8px;left:8px}
-      .dclip-btn.here{position:fixed;top:76px;right:24px;font-size:15px;padding:11px 16px}
-      .dclip-btn.dclip-done{background:#2e7d32;cursor:default}`;
+      .dclip-btn.tile{position:absolute;top:6px;right:6px}
+      .dclip-btn.here{position:fixed;left:24px;bottom:24px;font-size:16px;padding:13px 20px}
+      .dclip-btn.dclip-busy{background:#e08a00;cursor:progress}
+      .dclip-btn.dclip-done{background:#2e7d32;cursor:default}
+      .dclip-btn.dclip-err{background:#7a1020}
+      html.dclip-viewing .dclip-btn.tile{display:none}`;
     (document.head || document.documentElement).appendChild(s);
   };
   const scan = () => {
     if (!document.body) return;
     style();
+    const here = canon(location.href);
+    document.documentElement.classList.toggle("dclip-viewing", !!here);
     document.querySelectorAll('a[href*="/video/"]').forEach((a) => {
       if (a.dataset.dclip) return;
       const url = canon(a.href); if (!url) return;
+      if (!a.querySelector("img, video") || a.offsetWidth < 100) return;  // chỉ thẻ video có ảnh, không phải link chữ
       a.dataset.dclip = "1";
       const host = a.parentElement || a;
+      if (host.querySelector(`:scope > .dclip-btn[data-dclip-url="${url}"]`)) return;
       if (getComputedStyle(host).position === "static") host.style.position = "relative";
-      host.appendChild(mk(url, "tile"));
+      host.appendChild(mk(url, "tile", "⤓ DClip"));
     });
-    const here = canon(location.href);
     let fixed = document.getElementById("dclip-here");
     if (here && (!fixed || fixed.dataset.dclipUrl !== here)) {
       if (fixed) fixed.remove();
-      fixed = mk(here, "here"); fixed.id = "dclip-here"; document.body.appendChild(fixed);
+      const who = "@" + RX.exec(here)[1];
+      fixed = mk(here, "here", `⤓ Tải video này vào DClip (${who})`); fixed.id = "dclip-here"; document.body.appendChild(fixed);
     } else if (!here && fixed) fixed.remove();
   };
   let t = 0;
@@ -263,13 +281,25 @@ class Cdp:
         if not url:
             return
         slot = self.slot_of_target.get(self.target_of_session.get(sid or "", ""), self.slot)
+        self.mark(url, "⏳ Đang gửi về DClip…", "busy", also=sid)
+
+        def mark(text: str, state: str = "") -> None:
+            self.mark(url, text, state, also=sid)
         try:
-            text = self.on_pick(url, slot) or "✓ Đã gửi về DClip"
+            text = self.on_pick(url, slot, mark)
         except Exception as exc:  # noqa: BLE001 - báo lên nút, không làm sập cửa sổ
             logger.info("Gửi %s về DClip lỗi: %s", url, exc)
             text = "✗ Lỗi — xem DClip"
-        expr = f"window.__dclipMark && window.__dclipMark({json.dumps(url)}, {json.dumps(text)})"
-        self.send("Runtime.evaluate", {"expression": expr}, session=sid)
+        if text:
+            self.mark(url, text, also=sid)
+
+    def mark(self, url: str, text: str, state: str = "", *, also: str | None = None) -> None:
+        """Đổi chữ/màu nút của video `url` trên mọi tab: busy (đang tải), done (xong), err (lỗi, bấm lại được)."""
+        state = state or ("done" if text.startswith("✓") else "err" if text.startswith("✗") else "busy")
+        expr = (f"window.__dclipMark && window.__dclipMark({json.dumps(url)}, {json.dumps(text)}, "
+                f"{json.dumps(state)})")
+        for sid in {*self.target_of_session, *([also] if also else [])}:
+            self.send("Runtime.evaluate", {"expression": expr}, session=sid)
 
     def run(self) -> None:
         self.start()

@@ -157,9 +157,13 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
             refused += 1
             continue
         uid = str(data.get("author_unique_id") or "")
-        out.append(_result("TikTok", c["url"], c["id"], title=str(data.get("title") or ""),
-                           author=str(data.get("author_name") or ""), handle=f"@{uid}" if uid else "",
-                           thumb=str(data.get("thumbnail_url") or c.get("thumb") or ""), why=str(p.get("why") or "")))
+        caption = " ".join(str(c.get("text") or "").split())[:200]
+        thumb = str(data.get("thumbnail_url") or c.get("thumb") or "")
+        out.append(_result("TikTok", c["url"], c["id"], title=str(data.get("title") or caption),
+                           author=str(data.get("author_name") or ""),
+                           handle=f"@{uid}" if uid else handle_of({}, c["url"]),
+                           thumb="" if thumb.startswith("data:") else thumb,  # ảnh giữ chỗ của TikTok, không phải ảnh thật
+                           why=str(p.get("why") or "")))
     if not out and not refused:
         log(f"TikTok trả {len(found)} video, AI thấy không video nào đúng ô này.")
     else:
@@ -180,7 +184,8 @@ def source_for(v: Video, rel: str) -> dict:
 _write_lock = threading.Lock()
 
 
-def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[[str], None]) -> dict:
+def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[[str], None],
+             progress: Callable[[float], None] | None = None) -> dict:
     """Tải một link vào clips/. Link đã tải rồi thì trả file cũ."""
     url = (url or "").strip()
     if not re.match(r"^https?://", url):
@@ -195,6 +200,12 @@ def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[
     opts = {"outtmpl": str(tmp / "%(id)s.%(ext)s"), "format": "bv*+ba/b", "format_sort": FORMAT_SORT,
             "merge_output_format": "mp4", "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True,
             "restrictfilenames": True}
+    if progress:
+        def hook(d: dict) -> None:
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if d.get("status") == "downloading" and total:
+                progress(min(1.0, float(d.get("downloaded_bytes") or 0) / float(total)))
+        opts["progress_hooks"] = [hook]
     try:
         log(f"Đang tải {url}…")
         with (ydl_cls or _ydl_cls())(opts) as y:
@@ -289,22 +300,42 @@ class Fetcher:
             downloads = [dict(i) for i in self.items.get(self._key(v), [])]
         return {"searches": {**saved, **live}, "downloads": downloads}
 
-    def download(self, v: Video, url: str, *, slot: str = "", ydl_cls=None) -> dict:
+    def download(self, v: Video, url: str, *, slot: str = "", ydl_cls=None,
+                 on_change: Callable[[dict], None] | None = None) -> dict:
+        """Thêm một link vào hàng tải. `on_change(item)` được gọi khi tiến độ nhích ≥5% và khi xong/lỗi."""
         item = {"id": uuid.uuid4().hex[:8], "url": url.strip(), "slot": slot, "status": "dang-tai", "file": "",
-                "handle": "", "title": "", "error": ""}
+                "handle": "", "title": "", "error": "", "percent": 0}
+
+        def tell() -> None:
+            if on_change:
+                try:
+                    with self.lock:
+                        snap = dict(item)
+                    on_change(snap)
+                except Exception as exc:  # noqa: BLE001 - người nghe lỗi không làm hỏng việc tải
+                    logger.info("Báo tiến độ lỗi: %s", exc)
+
+        def progress(frac: float) -> None:
+            pct = int(frac * 100)
+            with self.lock:
+                if pct - item["percent"] < 5:
+                    return
+                item["percent"] = pct
+            tell()
         with self.lock:
             self.items.setdefault(self._key(v), []).insert(0, item)
 
         def work() -> None:
             try:
-                out = download(url, v, slot=slot, ydl_cls=ydl_cls, log=lambda m: logger.info(m))
+                out = download(url, v, slot=slot, ydl_cls=ydl_cls, log=lambda m: logger.info(m), progress=progress)
                 update = {"status": "xong", "file": out["file"], "handle": out["handle"], "title": out["title"],
-                          "already": out["already"]}
+                          "already": out["already"], "percent": 100}
             except Exception as exc:  # noqa: BLE001 - lỗi nào cũng báo lên giao diện
                 logger.info("Tải %s lỗi: %s", url, exc)
                 update = {"status": "loi", "error": _error_text(exc)}
             with self.lock:
                 item.update(update)
+            tell()
 
         self._run(work)
         with self.lock:

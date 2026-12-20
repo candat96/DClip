@@ -36,6 +36,11 @@ class FakeYDL:
         FakeYDL.calls.append((url, download, self.opts))
         info = dict(FakeYDL.info)
         if download and FakeYDL.source:
+            for hook in self.opts.get("progress_hooks", []):
+                hook({"status": "downloading", "downloaded_bytes": 30, "total_bytes": 100})
+                hook({"status": "downloading", "downloaded_bytes": 31, "total_bytes": 100})
+                hook({"status": "downloading", "downloaded_bytes": 80, "total_bytes_estimate": 100})
+                hook({"status": "finished"})
             out = Path(self.opts["outtmpl"].replace("%(id)s", info["id"]).replace("%(ext)s", "mp4"))
             out.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(FakeYDL.source, out)
@@ -234,3 +239,32 @@ def test_find_tiktok_searches_every_keyword_of_the_slot_and_merges(cfg):
     assert asked == ["letter", "dropped", "fair plan"]
     assert "1. @maria.k letter" in seen["prompt"] and "2. @joe dropped" in seen["prompt"] and "again" not in seen["prompt"]
     assert "letter · dropped · fair plan" in seen["prompt"]
+
+
+def test_queue_reports_progress_then_done(video, sample_clips, ydl):
+    url = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
+    ydl.info = {"id": "7412345678901234567", "extractor_key": "TikTok", "uploader": "maria.k", "webpage_url": url}
+    ydl.source = sample_clips["doc"]
+    seen = []
+    item = fetch.Fetcher(inline=True).download(video, url, slot="s1", ydl_cls=ydl,
+                                               on_change=lambda it: seen.append((it["status"], it["percent"])))
+    assert item["status"] == "xong" and item["percent"] == 100
+    assert seen == [("dang-tai", 30), ("dang-tai", 80), ("xong", 100)]  # 31% gần 30% nên không báo lại
+
+
+def test_queue_reports_failure_to_listener(video, ydl):
+    ydl.info = {"id": "zzz", "extractor_key": "TikTok"}
+    seen = []
+    item = fetch.Fetcher(inline=True).download(video, "https://www.tiktok.com/@a/video/123456789", ydl_cls=ydl,
+                                               on_change=lambda it: seen.append(it["status"]))
+    assert item["status"] == "loi" and seen == ["loi"]
+
+
+def test_pick_falls_back_to_link_and_caption_when_oembed_is_empty(cfg):
+    lazy = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP"
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
+    out = fetch.find_tiktok("letter", cfg, log=lambda m: None, ask=_ask_one, http=http,
+                            collect=lambda q: [{"url": GOOD, "text": "  @maria.k  my insurer dropped me  ", "thumb": lazy}])
+    assert out[0]["handle"] == "@maria.k"
+    assert out[0]["title"] == "@maria.k my insurer dropped me"
+    assert out[0]["thumb"] == ""

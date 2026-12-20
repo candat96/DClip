@@ -10,13 +10,11 @@ export async function render(el, ctx) {
   const data = await act(() => api("GET", `${ctx.base}/clips`));
   if (!data) return;
 
-  const drop = h("div", { class: "drop" },
+  const drop = h("div", { class: "drop compact", title: `Hoặc bỏ file thẳng vào thư mục: ${data.folder}` },
     h("p", {}, h("b", {}, "Kéo thả file clip vào đây"), " hoặc "),
     h("label", { class: "btn", style: { display: "inline-flex" } }, "Chọn file…",
       h("input", { type: "file", multiple: true, accept: VIDEO_EXT.join(","), hidden: true, onchange: (e) => upload(e.target.files) })),
-    h("p", { class: "small" }, `Hoặc bỏ file thẳng vào thư mục: ${data.folder}`),
-    h("p", { class: "small muted" }, "Mẹo: đặt tên file có @tên chính chủ khi tải về, ví dụ ", h("code", {}, "@maria nha chay.mp4"),
-      ", DClip tự điền @tên cho clip."));
+    h("p", { class: "small muted" }, "Tên file có @tên (vd ", h("code", {}, "@maria nha chay.mp4"), ") thì DClip tự điền @tên."));
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files); });
@@ -39,7 +37,7 @@ export async function render(el, ctx) {
   add(el, 
     drop,
     h("div", { class: "row", style: { margin: ".8rem 0" } }, receive,
-      data.new_files.length ? h("span", { class: "badge cho-ban" }, `${data.new_files.length} file mới chưa nhận: ${data.new_files.join(", ")}`) : null,
+      data.new_files.length ? h("span", { class: "badge cho-ban", title: data.new_files.join("\n") }, `${data.new_files.length} file mới chưa nhận`) : null,
       h("span", { class: "grow" }),
       h("button", { class: "ghost", onclick: () => act(() => api("POST", `${ctx.base}/open-folder/clips`)) }, "📂 Mở thư mục clip")));
   add(el, findSection(data, ctx));
@@ -52,15 +50,12 @@ export async function render(el, ctx) {
 
 }
 
-// Clip lạc đề → mở ô cần clip trong mục Tìm & tải và bấm tìm luôn.
+// Clip lạc đề → chọn ô cần clip trong mục Tìm & tải và bấm tìm luôn.
 function replaceClip(c, ctx) {
-  const cards = [...document.querySelectorAll(".find-slot")];
-  const card = cards.find((d) => d.dataset.slot === c.slot_guess) || cards.find((d) => d.querySelector(".badge.cho-ban")) || cards[0];
-  if (!card) { toast("Chưa có dàn ý nên chưa có ô clip để tìm. Dán link TikTok ở mục Tìm & tải.", "err"); return; }
-  card.open = true;
-  card.scrollIntoView({ behavior: "smooth", block: "start" });
-  card.querySelector(".find-go")?.click();
-  toast(`Đang tìm clip thay cho ô ${card.dataset.slot}.`, "ok");
+  const box = document.querySelector(".find");
+  const slot = box && box.findFor ? box.findFor(c.slot_guess) : null;
+  if (!slot) { toast("Chưa có dàn ý nên chưa có ô clip để tìm. Dán link TikTok ở mục Tìm & tải.", "err"); return; }
+  toast(`Đang tìm clip thay cho ô ${slot}.`, "ok");
 }
 
 function clipTable(list, ctx) {

@@ -6,29 +6,45 @@ export function findSection(data, ctx) {
   const box = h("section", { class: "find" });
   const grids = {};       // ô → khung kết quả
   const shown = {};       // ô → chuỗi JSON đã vẽ (vẽ lại khi đổi)
+  const queries = {};     // ô → ô nhập từ khoá
+  const chips = {};       // ô → chip chọn ô
+  const pickBtns = [];    // nút ✓ Chọn & tải trên thẻ kết quả, đổi theo tiến độ tải
   const downloads = h("div", { class: "dl-list" });
+  let dlState = [];
   let timer = null;
   let lastDone = null;
 
   const download = async (url, slot) => {
     const out = await act(() => api("POST", `${ctx.base}/download`, { url, slot }));
-    if (out) { toast(out.status === "loi" ? out.error : "Đang tải… xem dòng trạng thái bên dưới.", out.status === "loi" ? "err" : "ok"); poll(); }
+    if (out) { if (out.status === "loi") toast(out.error, "err"); poll(); }
   };
 
   // Dán link tay
   const slotPick = h("select", { "aria-label": "Tải vào ô" }, h("option", { value: "" }, "(không ghi ô)"),
     data.slots.map((s) => h("option", { value: s.id }, `${s.id}${s.has_clip ? " ✓" : ""}`)));
-  const paste = h("input", { type: "text", placeholder: "Dán link video TikTok rồi bấm Tải", "aria-label": "Link video để tải", class: "grow" });
-  const pasteGo = h("button", { class: "primary", onclick: () => {
+  const paste = h("input", { type: "text", placeholder: "…hoặc dán link video TikTok", "aria-label": "Link video để tải", class: "grow" });
+  const pasteGo = h("button", { onclick: () => {
     const urls = paste.value.split(/\s+/).filter((u) => /^https?:\/\//.test(u));
     if (!urls.length) { toast("Dán link video (https://…).", "err"); return; }
     urls.forEach((u) => download(u, slotPick.value));
     paste.value = "";
-  } }, "⤓ Tải");
+  } }, "⤓ Tải link");
 
-  const firstMissing = (data.slots.find((s) => !s.has_clip) || {}).id;
-  const slotCard = (s) => {
+  // Một ô đang chọn: chỉ vẽ ô đó, đổi ô bằng hàng chip.
+  const panel = h("div", { class: "find-panel" });
+  const panels = {};
+  let current = null;
+  const select = (id) => {
+    if (!panels[id]) return;
+    current = id;
+    for (const [k, c] of Object.entries(chips)) c.classList.toggle("on", k === id);
+    panel.replaceChildren(panels[id]);
+    slotPick.value = id;
+  };
+
+  const slotPanel = (s) => {
     const q = h("input", { type: "text", value: s.queries[0] || "", "aria-label": `Từ khoá tìm cho ô ${s.id}`, class: "grow" });
+    queries[s.id] = q;
     const grid = h("div", { class: "find-grid" });
     grids[s.id] = grid;
     const go = () => act(async () => {
@@ -38,18 +54,31 @@ export function findSection(data, ctx) {
       poll();
       return out;
     });
-    const win = h("button", { class: "ghost", title: "Mở cửa sổ TikTok thật, mỗi video có nút ⤓ Tải vào DClip",
+    const win = h("button", { class: "ghost", title: "Mở cửa sổ TikTok thật (Chrome), mỗi video có nút ⤓ DClip",
       onclick: () => act(() => api("POST", `${ctx.base}/tiktok-window`, { slot: s.id, query: q.value }),
-        "Đang mở cửa sổ TikTok… bấm ⤓ Tải vào DClip trên video bạn chọn.") }, "🪟 Mở TikTok có nút Tải");
-    return h("details", { class: "slot find-slot", open: s.id === firstMissing, "data-slot": s.id },
-      h("summary", {}, h("b", {}, s.id), " ", s.has_clip ? h("span", { class: "badge xong" }, "đã có clip") : h("span", { class: "badge cho-ban" }, "thiếu clip"),
-        " ", h("span", { class: "muted" }, s.describe)),
-      s.queries.length > 1 ? h("div", { class: "links" }, h("span", { class: "small muted" }, "Từ khoá khác:"),
-        s.queries.map((t) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); q.value = t; } }, t))) : null,
+        "Đang mở cửa sổ TikTok… bấm ⤓ DClip trên video bạn chọn.") }, "🪟 Mở TikTok");
+    return h("div", { class: "find-one", "data-slot": s.id },
+      h("div", { class: "small" }, h("b", {}, s.id), " — ", s.describe),
       h("div", { class: "row" }, q,
-        h("button", { class: "primary find-go", onclick: go, title: "DClip tìm mọi từ khoá của ô trên TikTok, AI đọc chú thích và chỉ giữ video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm trên TikTok"),
+        h("button", { class: "primary find-go", onclick: go, title: "DClip tìm mọi từ khoá của ô trên TikTok, AI chỉ giữ video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm"),
         win),
+      s.queries.length > 1 ? h("div", { class: "links" }, h("span", { class: "small muted" }, "Từ khoá:"),
+        s.queries.map((t) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); q.value = t; } }, t))) : null,
       grid);
+  };
+  for (const s of data.slots) {
+    panels[s.id] = slotPanel(s);
+    chips[s.id] = h("button", { class: `slot-chip${s.has_clip ? " has" : ""}`, title: s.describe, onclick: () => select(s.id) },
+      s.id, h("span", { class: "tick" }, s.has_clip ? " ✓" : ""));
+  }
+  // Clip lạc đề → chọn ô rồi tìm luôn (gọi từ bảng clip).
+  box.findFor = (id) => {
+    const target = panels[id] ? id : (data.slots.find((s) => !s.has_clip) || data.slots[0] || {}).id;
+    if (!target) return null;
+    select(target);
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+    panels[target].querySelector(".find-go").click();
+    return target;
   };
 
   function drawGrid(slot, s) {
@@ -62,13 +91,17 @@ export function findSection(data, ctx) {
     if (s.status === "dang-tim") { grid.append(h("p", { class: "muted" }, `Đang tìm “${s.query}” và các từ khoá khác của ô trên TikTok, AI đang chọn video đúng ô (1–2 phút)…`)); return; }
     if (s.status === "loi") { grid.append(h("p", { class: "small", style: { color: "var(--err)" } }, s.error)); return; }
     if (!s.results.length) { grid.append(h("p", { class: "muted" }, s.note ? `${s.note} ` : "", "Thử từ khoá khác, hoặc bấm 🪟 Mở TikTok có nút Tải để tự tìm.")); return; }
-    grid.append(h("p", { class: "small muted", style: { gridColumn: "1 / -1" } },
-      `${s.results.length} video TikTok cho “${s.query}”. Bấm ảnh để xem ngay ở đây; ưng thì bấm ✓ Chọn & tải. ${s.note || ""}`));
-    for (const r of s.results) grid.append(card(r, slot));
+    grid.append(h("p", { class: "small muted find-note" },
+      `${s.results.length} video đúng ô. Bấm ảnh để xem; ưng thì ✓ Chọn & tải. ${s.note || ""}`));
+    const strip = h("div", { class: "find-strip" });
+    for (const r of s.results) strip.append(card(r, slot));
+    grid.append(strip);
   }
 
   function card(r, slot) {
     const tall = true;
+    const m = /tiktok\.com\/(@[\w.\-]+)\//.exec(r.url || "");
+    r = { ...r, handle: r.handle || (m ? m[1] : ""), thumb: /^data:/.test(r.thumb || "") ? "" : r.thumb };
     const media = h("div", { class: `find-media${tall ? " tall" : ""}`, title: "Bấm để xem" },
       r.thumb ? h("img", { src: r.thumb, alt: r.title || r.id, loading: "lazy", referrerpolicy: "no-referrer" }) : h("span", { class: "muted" }, "▶"),
       h("span", { class: "find-play" }, "▶"));
@@ -88,26 +121,55 @@ export function findSection(data, ctx) {
     }, { once: true });
     return h("div", { class: "find-card" }, media,
       h("div", { class: "find-meta" },
-        h("div", { class: "find-title" }, r.title || "(không tên)"),
+        h("div", { class: "find-title" }, r.title || r.handle || r.author || "(không tên)"),
         h("div", { class: "small" }, h("b", {}, r.handle || r.author || ""), r.duration ? ` · ${fmtNum(r.duration)} giây` : "",
           r.duration > 180 ? h("span", { style: { color: "var(--warn)" } }, " · dài") : ""),
         r.why ? h("div", { class: "small muted" }, r.why) : null,
         h("div", { class: "row", style: { marginTop: ".35rem" } },
-          h("button", { class: "primary small", onclick: () => download(r.url, slot) }, "✓ Chọn & tải"),
+          pickButton(r.url, slot),
           h("a", { class: "small", href: r.url, target: "_blank", rel: "noopener" }, "mở gốc ↗"))));
   }
 
+  function pickButton(url, slot) {
+    const b = h("button", { class: "primary small pick", onclick: () => { if (!b.disabled) download(url, slot); } }, "✓ Chọn & tải");
+    b.dataset.url = url;
+    pickBtns.push(b);
+    paintPick(b);
+    return b;
+  }
+
+  function paintPick(b) {
+    const d = dlState.find((x) => x.url === b.dataset.url);
+    if (!d) return;
+    b.disabled = d.status !== "loi";
+    b.classList.toggle("done", d.status === "xong");
+    b.style.setProperty("--pct", `${d.status === "xong" ? 100 : d.percent || 0}%`);
+    b.textContent = d.status === "xong" ? (d.already ? "✓ Đã có sẵn" : "✓ Đã tải") : d.status === "loi" ? "✗ Lỗi · tải lại" : `⏳ ${d.percent || 0}%`;
+  }
+
   function drawDownloads(list) {
+    dlState = list;
+    pickBtns.forEach(paintPick);
+    for (const [id, c] of Object.entries(chips)) {  // ô đã tải xong clip → ✓ ngay, không chờ Nhận clip
+      const got = c.classList.contains("has") || list.some((d) => d.slot === id && d.status === "xong");
+      const busy = list.some((d) => d.slot === id && d.status === "dang-tai");
+      c.classList.toggle("got", got && !c.classList.contains("has"));
+      c.querySelector(".tick").textContent = got ? " ✓" : busy ? " ⏳" : "";
+    }
     downloads.replaceChildren();
     if (!list.length) return;
     const done = list.filter((d) => d.status === "xong").length;
-    downloads.append(h("div", { class: "small muted" }, `Đã tải ${done}/${list.length} clip.`,
-      done ? " Bấm ⤓ Nhận clip để DClip đọc clip mới." : ""));
-    for (const d of list.slice(0, 12)) {
-      const label = d.status === "dang-tai" ? "⏳ đang tải" : d.status === "xong" ? (d.already ? "✓ đã có sẵn" : "✓ xong") : "✗ lỗi";
-      downloads.append(h("div", { class: `dl-item ${d.status}` }, h("b", {}, label), " ",
-        d.slot ? `[${d.slot}] ` : "", d.file ? d.file.replace(/^clips\//, "") : d.url,
-        d.error ? h("div", { class: "small", style: { color: "var(--err)" } }, d.error) : null));
+    const running = list.filter((d) => d.status === "dang-tai").length;
+    downloads.append(h("div", { class: "small" }, h("b", {}, running ? `Đang tải ${running} · ` : "", `Xong ${done}/${list.length}`),
+      done ? h("span", { class: "muted" }, " — bấm ⤓ Nhận clip ở trên để DClip đọc clip mới.") : ""));
+    for (const d of list.slice(0, 8)) {
+      const pct = d.status === "xong" ? 100 : d.percent || 0;
+      const label = d.status === "dang-tai" ? `⏳ ${pct}%` : d.status === "xong" ? (d.already ? "✓ có sẵn" : "✓ xong") : "✗ lỗi";
+      downloads.append(h("div", { class: `dl-item ${d.status}`, title: d.error || d.url },
+        h("b", { class: "dl-state" }, label),
+        h("span", { class: "dl-name" }, d.slot ? `[${d.slot}] ` : "", d.file ? d.file.replace(/^clips\//, "") : d.url),
+        h("span", { class: "dl-bar" }, h("i", { style: { width: `${pct}%` } })),
+        d.error ? h("div", { class: "small dl-err" }, d.error) : null));
     }
   }
 
@@ -125,14 +187,19 @@ export function findSection(data, ctx) {
     timer = setTimeout(poll, busy ? 2000 : 6000);
   }
 
+  const help = h("details", { class: "find-help" }, h("summary", {}, "Cách dùng"),
+    h("p", { class: "small muted" }, "Chọn ô (chip), bấm 🔎 AI tìm: DClip tìm mọi từ khoá của ô trên TikTok, AI chỉ giữ video đúng chủ đề và đúng ô. ",
+      "Hoặc 🪟 Mở TikTok để tự lướt, bấm ⤓ DClip trên video ưng ý. Xem ngay trong app, ✓ Chọn & tải: DClip tải về thư mục clip, tự điền @tên và link gốc. ",
+      "Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó."),
+    h("p", { class: "small muted" }, "Cả hai cách dùng cửa sổ TikTok riêng của DClip (Chrome, hồ sơ riêng). Lần đầu đăng nhập TikTok trong cửa sổ đó (TikTok không cho tìm khi chưa đăng nhập); cửa sổ nhớ cho lần sau."));
   add(box,
-    h("h3", {}, "🔎 Tìm & tải clip"),
-    h("p", { class: "small muted" }, "Mỗi ô: bấm 🔎 AI tìm trên TikTok (DClip tìm trên TikTok, AI chỉ giữ video đúng chủ đề và đúng ô) hoặc 🪟 Mở TikTok có nút Tải để tự lướt. ",
-      "Xem ngay trong app, ưng thì ✓ Chọn & tải: DClip tải về thư mục clip, tự điền @tên và link gốc. Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó."),
-    h("p", { class: "small muted" }, "Cả hai cách đều dùng cửa sổ TikTok riêng của DClip (Chrome, hồ sơ riêng). Lần đầu: đăng nhập TikTok trong cửa sổ đó, vì TikTok không cho tìm khi chưa đăng nhập. Cửa sổ nhớ đăng nhập cho lần sau; để nó mở trong lúc tìm."),
-    h("div", { class: "row" }, paste, slotPick, pasteGo),
-    downloads,
-    data.slots.length ? data.slots.map(slotCard) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."));
+    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help),
+    data.slots.length ? h("div", { class: "slot-chips" }, h("span", { class: "small muted" }, "Ô:"), Object.values(chips)) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."),
+    panel,
+    h("div", { class: "row find-paste" }, paste, slotPick, pasteGo),
+    downloads);
+  const first = (data.slots.find((s) => !s.has_clip) || data.slots[0] || {}).id;
+  if (first) select(first);
   timer = setTimeout(poll, 50);
   return box;
 }
