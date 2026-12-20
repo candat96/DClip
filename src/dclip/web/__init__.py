@@ -426,6 +426,17 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
             q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", on_pick=pick_for(v)))
 
+    @app.post("/api/channels/{cid}/videos/{vid}/clips/review")
+    def post_clips_review(cid: str, vid: str) -> dict:
+        """AI xem lại mọi clip chưa bị Bỏ và nhận xét bằng tiếng Việt (dùng được / tạm / không nên dùng)."""
+        from dclip.clips import review_again
+
+        v = video(cid, vid)
+        n = review_again(v)
+        if not n:
+            raise UserError("Chưa có clip nào AI đã xem. Bỏ clip vào thư mục rồi bấm Nhận clip & AI xem.")
+        return {"count": n, "job": run_step(v, st.cfg, "clips", jobs=st.jobs, fakes=st.fakes).to_json()}
+
     @app.post("/api/channels/{cid}/videos/{vid}/find-stop")
     def post_find_stop(cid: str, vid: str) -> dict:
         n = st.fetcher.stop(video(cid, vid))

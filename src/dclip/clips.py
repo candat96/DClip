@@ -148,6 +148,9 @@ INSPECT_SCHEMA = {
                     "fits_topic": {"type": "boolean"},
                     "slot_guess": {"type": "string"},
                     "has_captions": {"type": "boolean"},
+                    "vi_summary": {"type": "string"},
+                    "verdict": {"type": "string", "enum": ["dung", "tam", "bo"]},
+                    "vi_why": {"type": "string"},
                 },
                 "required": ["id", "summary", "best_lines", "handle", "fits_topic", "slot_guess"],
             },
@@ -186,12 +189,34 @@ def _slots_text(v: Video) -> str:
     return "\n".join(f"- {s['id']}: {s.get('describe', '')}" for s in slots) or "(no outline)"
 
 
+VERDICTS = ("dung", "tam", "bo")
+
+
+def review_again(v: Video) -> int:
+    """Cho AI xem lại mọi clip đã xem mà chưa bị Bỏ (ví dụ sau khi đổi dàn ý). Trả số clip sẽ xem lại."""
+    index = read_index(v)
+    n = 0
+    for c in index["clips"]:
+        if c["status"] == "da-xem" and not c.get("skip"):
+            c["status"] = "da-chep-loi"
+            n += 1
+    save_index(v, index)
+    return n
+
+
 def _merge(c: dict, ans: dict) -> None:
     for key in ("summary", "speaker", "place", "emotion", "slot_guess"):
         c[key] = str(ans.get(key) or "")
     c["fits_topic"] = bool(ans.get("fits_topic", True))
     c["has_captions"] = bool(ans.get("has_captions", False))
     c["privacy"] = [str(x) for x in ans.get("privacy") or []]
+    # Nhận xét tiếng Việt cho chủ kênh: dùng được / tạm / không nên dùng.
+    c["vi_summary"] = str(ans.get("vi_summary") or "")
+    c["vi_why"] = str(ans.get("vi_why") or "")
+    verdict = str(ans.get("verdict") or "")
+    if verdict not in VERDICTS:
+        verdict = "dung" if c["fits_topic"] else "bo"
+    c["verdict"] = "bo" if not c["fits_topic"] else verdict
     lines = []
     for b in ans.get("best_lines") or []:
         try:

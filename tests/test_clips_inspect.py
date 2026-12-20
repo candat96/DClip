@@ -169,3 +169,31 @@ def test_clips_summary_names_off_topic():
     line = clips_summary(clips)
     assert line.startswith("Xong: 4 clip xem được, 2 clip hợp chủ đề.") and "Lạc đề: k01, k03." in line
     assert clips_summary([{"id": "k01", "fits_topic": True}]) == "Xong: 1 clip xem được, 1 clip hợp chủ đề."
+
+
+def test_inspect_keeps_vietnamese_verdict_for_owner(cfg, video):
+    _ready_clips(video, 2)
+
+    def fn(prompt, kw):
+        assert "vi_summary" in prompt and "verdict" in prompt
+        return {"clips": [
+            {**_answer(["k01"])["clips"][0], "vi_summary": "Một phụ nữ ở Texas than giá sai.", "verdict": "dung",
+             "vi_why": "Hợp ô s2: nói đúng chuyện giá."},
+            {**_answer(["k02"])["clips"][0], "fits_topic": False, "slot_guess": "", "verdict": "rac"}]}
+    inspect_clips(video, cfg, log=lambda m: None, ask=Ask(fn))
+    a, b = read_index(video)["clips"]
+    assert (a["verdict"], a["vi_summary"], a["vi_why"]) == ("dung", "Một phụ nữ ở Texas than giá sai.", "Hợp ô s2: nói đúng chuyện giá.")
+    assert b["verdict"] == "bo"                       # lạc đề, câu trả lời lạ → không nên dùng
+
+
+def test_review_again_makes_ai_watch_every_kept_clip(cfg, video):
+    from dclip.clips import review_again
+    _ready_clips(video, 3)
+    inspect_clips(video, cfg, log=lambda m: None, ask=Ask())
+    index = read_index(video)
+    index["clips"][2]["skip"] = True
+    save_index(video, index)
+    assert review_again(video) == 2
+    again = Ask()
+    inspect_clips(video, cfg, log=lambda m: None, ask=again)
+    assert sorted(label.split()[0] for _, kw in again.calls for label, _ in kw["images"]) == ["k01", "k02"]

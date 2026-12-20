@@ -458,3 +458,12 @@ def test_find_stop_route_answers_when_nothing_runs(cfg):
         v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
         out = c.post(f"/api/channels/{ch['id']}/videos/{v['id']}/find-stop").json()
         assert out == {"stopped": 0, "message": "Không có ô nào đang tìm."}
+
+
+def test_clip_review_needs_clips_ai_has_seen(cfg):
+    app = create_app(cfg, fakes={"inline_fetch": True})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        r = c.post(f"/api/channels/{ch['id']}/videos/{v['id']}/clips/review")
+        assert r.status_code == 400 and "Nhận clip" in r.json()["error"]

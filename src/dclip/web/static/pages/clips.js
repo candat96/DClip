@@ -4,6 +4,13 @@ import { findSection } from "./find.js";
 
 const CLIP_STATUS = { "moi": "Mới", "da-chep-loi": "Đã chép lời", "da-xem": "AI đã xem", "loi": "Lỗi" };
 const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"];
+const VERDICT = {
+  dung: ["xong", "✓ Dùng được"],
+  tam: ["can-chay-lai", "~ Tạm được"],
+  bo: ["loi", "✗ Không nên dùng"],
+};
+const PRIVACY = { child_face: "mặt trẻ em", plate: "biển số xe", address: "địa chỉ nhà", phone: "số điện thoại", name_badge: "bảng tên" };
+const verdictOf = (c) => c.verdict || (c.status !== "da-xem" ? "" : c.fits_topic === false ? "bo" : "");
 const HANDLE_FROM = { "tay": "bạn gõ", "link": "từ link gốc", "ten-file": "từ tên file", "ai": "AI đoán — kiểm lại" };
 
 export async function render(el, ctx) {
@@ -32,11 +39,17 @@ export async function render(el, ctx) {
   const receive = h("button", { class: "primary", onclick: async () => {
     await act(() => api("POST", `${ctx.base}/run/clips`), "Đang nhận clip…");
     ctx.refresh();
-  } }, "⤓ Nhận clip");
+  } }, "⤓ Nhận clip & AI xem");
+  const seen = data.clips.filter((c) => c.status === "da-xem" && !c.skip).length;
+  const review = h("button", { title: "AI xem lại mọi clip chưa Bỏ và nhận xét bằng tiếng Việt: dùng được, tạm được hay không nên dùng, hợp ô nào. Tốn token AI cho từng clip.",
+    onclick: async () => {
+      const out = await act(() => api("POST", `${ctx.base}/clips/review`), "AI đang xem lại clip… xem tiến độ ở Nhật ký phía trên.");
+      if (out) ctx.refresh();
+    } }, `🤖 AI xem lại ${seen} clip`);
 
   add(el, 
     drop,
-    h("div", { class: "row", style: { margin: ".8rem 0" } }, receive,
+    h("div", { class: "row", style: { margin: ".8rem 0" } }, receive, seen ? review : null,
       data.new_files.length ? h("span", { class: "badge cho-ban", title: data.new_files.join("\n") }, `${data.new_files.length} file mới chưa nhận`) : null,
       h("span", { class: "grow" }),
       h("button", { class: "ghost", onclick: () => act(() => api("POST", `${ctx.base}/open-folder/clips`)) }, "📂 Mở thư mục clip")));
@@ -45,6 +58,17 @@ export async function render(el, ctx) {
   const noName = data.clips.filter((c) => !c.skip && c.fits_topic !== false && c.status === "da-xem" && !c.handle);
   if (noName.length) add(el, h("div", { class: "why" }, h("b", {}, `${noName.length} clip chưa có @tên chính chủ: `),
     noName.map((c) => c.id).join(", "), ". Gõ vào ô @tên dưới mã clip; @tên hiện ở góc trên bên trái khi clip phát."));
+  const judged = data.clips.filter((c) => !c.skip && verdictOf(c));
+  if (judged.length) {
+    const n = (k) => judged.filter((c) => verdictOf(c) === k).length;
+    add(el, h("div", { class: "why verdict-sum" }, h("b", {}, `AI nhận xét ${judged.length} clip: `),
+      h("span", { class: "badge xong" }, `✓ ${n("dung")} dùng được`), " ",
+      h("span", { class: "badge can-chay-lai" }, `~ ${n("tam")} tạm được`), " ",
+      h("span", { class: "badge loi" }, `✗ ${n("bo")} không nên dùng`),
+      n("bo") ? h("div", { class: "small" }, "Clip ✗: tích Bỏ rồi tải clip khác cho ô đó.") : null));
+  }
+  if (data.clips.some((c) => c.status === "da-xem" && !c.skip && !c.verdict))
+    add(el, h("p", { class: "small muted" }, "Một số clip được xem trước khi có nhận xét tiếng Việt. Bấm 🤖 AI xem lại để có nhận xét."));
   if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
   else add(el, clipTable(data.clips, ctx));
 
@@ -91,17 +115,21 @@ function clipTable(list, ctx) {
           h("div", { class: "small muted" }, c.handle_from ? `@tên ${HANDLE_FROM[c.handle_from] || c.handle_from}` : "")),
         h("div", { class: "small" }, `${fmtNum(c.duration)} giây · ${c.width}×${c.height}${c.has_audio ? "" : " · không tiếng"}`),
         h("span", { class: `badge ${c.status === "da-xem" ? "xong" : c.status === "loi" ? "loi" : ""}` }, CLIP_STATUS[c.status] || c.status)),
-      h("td", { style: { maxWidth: "22rem" } }, c.error ? h("p", { class: "small", style: { color: "var(--err)" } }, c.error) : null,
-        h("div", {}, c.summary || h("span", { class: "muted" }, "—")),
+      h("td", { style: { minWidth: "19rem", maxWidth: "26rem" } }, c.error ? h("p", { class: "small", style: { color: "var(--err)" } }, c.error) : null,
+        verdictOf(c) ? h("span", { class: `badge ${VERDICT[verdictOf(c)][0]}` }, VERDICT[verdictOf(c)][1]) : null,
+        c.vi_why ? h("div", { class: "vi-why" }, c.vi_why) : null,
+        c.vi_summary ? h("div", { class: "small" }, c.vi_summary) : null,
+        c.summary ? (c.vi_summary ? h("details", { class: "small muted" }, h("summary", {}, "Tiếng Anh"), c.summary) : h("div", {}, c.summary))
+          : (c.vi_summary ? null : h("span", { class: "muted" }, "—")),
         c.place ? h("div", { class: "small muted" }, c.place) : null,
         c.has_captions ? h("div", { class: "small muted" }, "Có chữ in sẵn: bảng dựng không thêm phụ đề") : null,
-        c.fits_topic === false ? h("div", { class: "small check-bad" }, "⚠ Lạc đề: clip này không nói về chủ đề video nên AI gần như không dùng. Tích Bỏ rồi tìm clip thay. ",
+        c.fits_topic === false ? h("div", { class: "small check-bad" }, c.vi_why ? "" : "⚠ Lạc đề: clip này không nói về chủ đề video nên AI gần như không dùng. Tích Bỏ rồi tìm clip thay. ",
           h("button", { class: "small", onclick: () => replaceClip(c, ctx) }, "🔎 Tìm clip thay")) : null,
         c.slot_guess && c.fits_topic !== false ? h("div", { class: "small muted" }, `Hợp ô ${c.slot_guess}`) : null,
-        (c.privacy || []).length ? h("div", { class: "small", style: { color: "var(--warn)" } }, "Riêng tư: ", c.privacy.join(", ")) : null),
+        (c.privacy || []).length ? h("div", { class: "small", style: { color: "var(--warn)" } }, "Cần che: ", c.privacy.map((p) => PRIVACY[p] || p).join(", ")) : null),
       h("td", {}, url, h("div", { style: { marginTop: ".3rem" } }, getHandle)),
       h("td", {}, h("label", { class: "inline" }, skip, "Bỏ")));
   });
-  return h("table", {}, h("thead", {}, h("tr", {}, ["Khung hình", "Clip · @tên", "AI thấy gì", "Link gốc (lấy @tên tự động)", ""].map((t) => h("th", {}, t)))),
+  return h("table", {}, h("thead", {}, h("tr", {}, ["Khung hình", "Clip · @tên", "AI nhận xét", "Link gốc (lấy @tên tự động)", ""].map((t) => h("th", {}, t)))),
     h("tbody", {}, rows));
 }

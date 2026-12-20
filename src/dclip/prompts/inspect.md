@@ -27,3 +27,8 @@ For each clip return:
 - `fits_topic`: false if the clip is off topic.
 - `slot_guess`: id of the slot this clip fits best, or "".
 - `has_captions`: true if the clip already has the spoken words burned in as on-screen subtitles (TikTok-style captions that follow the speech), false otherwise. A static title or sticker is not captions.
+
+The channel owner does not read English. Also give, in plain Vietnamese:
+- `vi_summary`: 1–2 sentences in Vietnamese: who is in the clip, where, and what they say or show.
+- `verdict`: `dung` if the clip clearly fits the topic and a slot and is good enough to use; `tam` if it is related but weak (off a little, too short, hard to hear, low quality, or fits no slot well); `bo` if it is off topic or should not be used.
+- `vi_why`: one sentence in Vietnamese: which slot it fits and why, or why it is weak or should not be used.
