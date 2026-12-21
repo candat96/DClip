@@ -1,10 +1,12 @@
 // Trang Kênh: tên, giọng, màu, phông, đối thủ, độ dài, disclaimer, dừng chờ duyệt, sổ phong cách.
 import { act, add, api, guardLeave, h, loadChannels, setChannel, state, STEP_NAMES } from "../app.js";
+import { brandCard } from "./brand.js";
 
 export async function render(root) {
   const ch = await act(() => api("GET", `/api/channels/${state.channel.id}`));
   if (!ch) return;
   const styleData = await act(() => api("GET", `/api/channels/${ch.id}/style`));
+  const brandBox = await brandCard(ch);
   let dirty = false;
   guardLeave(() => dirty);
   const mark = () => { dirty = true; status.textContent = "● Chưa lưu"; };
@@ -60,6 +62,7 @@ export async function render(root) {
         field("Màu chủ", f.accent, "Màu tô trên thẻ bài báo và chữ động."),
         field("Phông chữ", f.font, "Tên phông đã cài trong Windows."),
         field("Lời bình đè lên clip", f.freeze, "Khi lời bình chạy trên khung clip đã dừng, khung đó tối đi hay chuyển đen trắng."))),
+    brandBox,
     h("div", { class: "card" }, h("h2", {}, "Giọng đọc"),
       h("div", { class: "grid2" },
         field("Nhà cung cấp", f.provider),

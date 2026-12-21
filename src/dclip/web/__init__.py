@@ -12,11 +12,11 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from fastapi import FastAPI, File, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from dclip import browse, fetch, graphics, sources, vi
+from dclip import brand, browse, fetch, graphics, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
 from dclip.clips import read_index, save_index, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
@@ -187,6 +187,50 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     @app.get("/api/channels/{cid}")
     def get_channel(cid: str) -> dict:
         return channel(cid).to_json()
+
+    # ---------- bộ nhận diện kênh (ảnh đại diện, ảnh bìa, hình mờ, chữ giới thiệu) ----------
+
+    def brand_out(ch: Channel) -> dict:
+        folder = ch.folder / brand.FOLDER
+        files = {}
+        for key, name in brand.FILES.items():
+            f = folder / name
+            if f.is_file():
+                files[key] = f"/api/channels/{ch.id}/brand/file/{name}?t={f.stat().st_mtime_ns}"
+        return {"files": files, "text": brand.read_text(ch), "folder": str(folder)}
+
+    @app.get("/api/channels/{cid}/brand")
+    def get_brand(cid: str) -> dict:
+        return brand_out(channel(cid))
+
+    @app.put("/api/channels/{cid}/brand")
+    def put_brand(cid: str, body: dict) -> dict:
+        ch = channel(cid)
+        brand.save_text(ch, body)
+        return brand_out(ch)
+
+    @app.post("/api/channels/{cid}/brand/render")
+    def render_brand(cid: str) -> dict:
+        """Vẽ lại ảnh đại diện, ảnh bìa, hình mờ theo tên kênh, màu nhấn và câu giới thiệu ngắn."""
+        ch = channel(cid)
+        brand.render(ch, brand.read_text(ch)["tagline"])
+        return brand_out(ch)
+
+    @app.get("/api/channels/{cid}/brand/file/{name}")
+    def brand_file(cid: str, name: str) -> FileResponse:
+        if name not in brand.FILES.values():
+            raise HTTPException(404)
+        path = channel(cid).folder / brand.FOLDER / name
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/channels/{cid}/brand/open-folder")
+    def open_brand_folder(cid: str) -> dict:
+        folder = channel(cid).folder / brand.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        open_path(folder)
+        return {"ok": True}
 
     @app.put("/api/channels/{cid}")
     def put_channel(cid: str, body: dict) -> dict:

@@ -204,3 +204,13 @@ h1.en-title { font-size: .95rem; font-weight: 500; color: var(--muted); margin: 
 .vi-flag { font-size: .72rem; font-weight: 700; color: #fff; background: #c62828; border-radius: 4px; padding: .1rem .35rem; vertical-align: 3px; }
 .vi-why-now { margin-top: .25rem; }
 .vi-line { color: #1d4ed8; font-weight: 500; margin: .25rem 0; }
+.brand-imgs { display: grid; grid-template-columns: 190px 190px 1fr; gap: 1rem; align-items: start; margin: .8rem 0; }
+.brand-img { margin: 0; }
+.brand-img img { display: block; width: 100%; border-radius: 8px; border: 1px solid var(--line, #ddd); }
+.brand-img.round img { border-radius: 50%; }
+.brand-img.mark img { background: #6b7280; padding: 20px; width: calc(100% - 40px); }
+.brand-img figcaption { margin-top: .35rem; }
+.brand-field { margin: .6rem 0; display: flex; flex-direction: column; gap: .25rem; }
+.brand-field textarea, .brand-field input { width: 100%; box-sizing: border-box; }
+.brand-guide { background: #f2fbf6; border-radius: 8px; padding: .5rem .8rem; margin: .5rem 0; }
+.pre { white-space: pre-wrap; }
