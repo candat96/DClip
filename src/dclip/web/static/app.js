@@ -239,11 +239,16 @@ start();
 // Máy chủ vừa bật lại với code mới (dấu code đổi): tự tải lại trang, trừ khi đang có thay đổi chưa lưu.
 let serverCode = null;
 let updateWarned = false;
+let updatePendingShown = false;
 function windowPing() {
   fetch("/app/ping", { method: "POST" })
     .then((r) => r.json())
     .then((data) => {
       if (!data || !data.code) return;
+      if (data.update_pending && !updatePendingShown) {
+        updatePendingShown = true;
+        toast("Có bản DClip mới. DClip đang tìm/tải clip hoặc chạy một bước: xong việc sẽ tự cập nhật và tải lại trang.", "info");
+      }
       if (serverCode === null) { serverCode = data.code; return; }
       if (data.code === serverCode) return;
       if (leaveGuard && leaveGuard()) {

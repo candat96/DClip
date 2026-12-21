@@ -302,6 +302,12 @@ class Fetcher:
         self.searching: dict[str, dict] = {}
         self.stops: dict[tuple, threading.Event] = {}  # ô đang tìm/chờ → cờ dừng
 
+    def busy(self) -> bool:
+        """Còn clip đang tải hoặc ô đang tìm/chờ tìm (tắt DClip lúc này sẽ làm đứt việc đó)."""
+        with self.lock:
+            return any(i.get("status") == "dang-tai" for items in self.items.values() for i in items) or any(
+                s.get("status") == "dang-tim" for s in self.searching.values())
+
     def _run(self, fn: Callable[[], None]) -> None:
         if self.pool is None:
             fn()

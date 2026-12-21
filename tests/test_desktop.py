@@ -5,7 +5,9 @@ Phỏng theo tests/test_desktop.py của DVideoPro (D:\\Tools, commit c313984).
 
 from __future__ import annotations
 
+import socket
 import threading
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -155,7 +157,7 @@ def test_closing_the_window_stops_the_server(tmp_path):
                 listening=lambda port: server.started is not None, clock=clock, sleep=sleep)
     assert code == 0
     assert server.started[1:] == ("127.0.0.1", 8790)
-    assert len(launched) == 1 and "--app=http://127.0.0.1:8790/" in launched[0]
+    assert len(launched) == 1 and any(a.startswith("--app=file:") and a.endswith("port=8790") for a in launched[0])
     assert server.stopped and clock() - 1000.0 < 60
 
 
@@ -291,18 +293,6 @@ def test_ping_reports_code_and_quit(cfg):
     assert app.state.quit is True
 
 
-def test_quit_refused_while_a_job_runs(cfg, tmp_path):
-    jobs = Jobs()
-    app = create_app(cfg, jobs=jobs)
-    gate = threading.Event()
-    job = jobs.submit("c1", "c1/v1", lambda j: gate.wait(5), log_path=tmp_path / "log.txt", title="t")
-    out = TestClient(app, base_url="http://127.0.0.1:8790").post("/app/quit")
-    assert out.status_code == 400 and "đang chạy" in out.json()["error"]
-    assert getattr(app.state, "quit", False) is False
-    gate.set()
-    job.done.wait(5)
-
-
 def test_old_code_is_replaced_on_the_same_port(tmp_path):
     server, focused, quits = FakeServer(), [], []
     old_alive = {"on": True}
@@ -360,3 +350,132 @@ def test_quiet_window_is_not_closed():
     st.last_bye = 1500.0  # đóng cửa sổ thật: tắt sau BYE_GRACE
     assert desktop._window_still_open(st, 1500.0 + 1)
     assert not desktop._window_still_open(st, 1500.0 + desktop.BYE_GRACE + 1)
+
+
+# ---------- mở lại mượt, luôn code mới ----------
+
+
+def test_closed_port_is_checked_fast():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    start = time.perf_counter()
+    assert desktop.is_listening(port) is False
+    assert time.perf_counter() - start < 0.2
+
+
+def test_window_shows_a_loading_page_before_the_server_is_up(tmp_path):
+    process, app, server, clock = FakeProcess(0), FakeApp(), FakeServer(), Clock()
+    order = []
+
+    def make_app():
+        order.append("server")
+        return app
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if app.state.last_bye < 0:
+            app.state.last_bye = clock()
+
+    _run(tmp_path, make_app=make_app, server=server, launch=lambda cmd: order.append(cmd) or process,
+         listening=lambda port: server.started is not None, clock=clock, sleep=sleep)
+    assert isinstance(order[0], list) and order[1] == "server"
+    page = [a for a in order[0] if a.startswith("--app=")][0]
+    assert page.startswith("--app=file:") and "port=8790" in page
+    html = (tmp_path / "DClip" / "dang-mo.html").read_text(encoding="utf-8")
+    assert "Đang mở DClip" in html and "<title>DClip</title>" in html
+
+
+def test_reopen_while_the_old_server_is_closing_starts_a_fresh_one(tmp_path):
+    server, quits = FakeServer(), []
+    old = {"on": True}
+
+    def listening(port):
+        return old["on"] if port == 8790 and old["on"] else server.started is not None and port == server.started[2]
+
+    def ask_quit(port):
+        quits.append(port)
+        old["on"] = False
+        return True
+
+    process, app, clock = FakeProcess(0), FakeApp(), Clock()
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        if server.started and app.state.last_bye < 0:
+            app.state.last_bye = clock()
+
+    launched = []
+    code = _run(tmp_path, make_app=lambda: app, server=server, listening=listening, probe=lambda port: True,
+                running_code=lambda port: "", ask_quit=ask_quit, clock=clock, sleep=sleep,
+                launch=lambda cmd: launched.append(cmd) or process)
+    assert code == 0 and quits == [8790] and server.started[2] == 8790 and len(launched) == 1
+
+
+def test_busy_old_server_updates_itself_once_idle_with_the_window_open(tmp_path):
+    process, app, server, clock = FakeProcess(10_000), FakeApp(), FakeServer(), Clock()
+    app.state.update_after = True
+    left = {"busy": 5}
+    relaunched = []
+
+    def busy(_app):
+        left["busy"] -= 1
+        return left["busy"] > 0
+
+    code = _run(tmp_path, make_app=lambda: app, server=server, launch=lambda cmd: process, busy=busy,
+                listening=lambda port: server.started is not None, clock=clock, sleep=clock.sleep,
+                relaunch=lambda: relaunched.append(True))
+    assert code == 0 and relaunched == [True] and server.stopped and app.state.closing is True
+
+
+def test_second_click_while_starting_waits_instead_of_starting_twice(tmp_path):
+    held = desktop.startup_lock({"LOCALAPPDATA": str(tmp_path)})
+    assert held is not None
+    assert desktop.startup_lock({"LOCALAPPDATA": str(tmp_path)}) is None
+    server, focused, waited = FakeServer(), [], []
+
+    def sleep(seconds):
+        waited.append(seconds)
+        held.release()
+
+    code = _run(tmp_path, make_app=FakeApp, server=server, listening=lambda port: True, probe=lambda port: True,
+                focus=lambda: focused.append(True) or True, clock=Clock(), sleep=sleep,
+                launch=lambda cmd: (_ for _ in ()).throw(AssertionError("không bật DClip thứ hai")))
+    assert code == 0 and waited and focused == [True] and server.started is None
+
+
+def test_quit_while_busy_is_remembered_and_shown_to_the_window(cfg, tmp_path):
+    jobs = Jobs()
+    app = create_app(cfg, jobs=jobs)
+    client = TestClient(app, base_url="http://127.0.0.1:8790")
+    gate = threading.Event()
+    job = jobs.submit("c1", "c1/v1", lambda j: gate.wait(5), log_path=tmp_path / "log.txt", title="t")
+    out = client.post("/app/quit")
+    assert out.status_code == 202 and app.state.update_after is True and app.state.quit is False
+    assert client.post("/app/ping").json()["update_pending"] is True
+    gate.set()
+    job.done.wait(5)
+
+
+def test_closing_server_reports_no_code_so_the_next_launch_replaces_it(cfg):
+    app = create_app(cfg)
+    client = TestClient(app, base_url="http://127.0.0.1:8790")
+    app.state.closing = True
+    before = app.state.last_ping
+    assert client.get("/app/ping").json()["code"] == ""
+    assert app.state.last_ping == before
+
+
+def test_downloads_and_searches_count_as_busy(cfg):
+    from dclip import fetch
+
+    app = create_app(cfg)
+    f = app.state.dclip.fetcher
+    assert desktop.jobs_busy(app) is False
+    f.items["x"] = [{"status": "dang-tai"}]
+    assert f.busy() and desktop.jobs_busy(app) is True
+    f.items["x"] = [{"status": "xong"}]
+    f.searching[("x", "s1")] = {"status": "dang-tim"}
+    assert desktop.jobs_busy(app) is True
+    f.searching.clear()
+    assert isinstance(f, fetch.Fetcher) and desktop.jobs_busy(app) is False

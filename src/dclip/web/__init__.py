@@ -98,17 +98,27 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     # còn trang đang mở thấy dấu đổi thì tự tải lại.
     app.state.code = code_stamp()
     app.state.quit = False
+    app.state.update_after = False  # có bản code mới nhưng đang bận: xong việc thì tự bật bản mới
+    app.state.closing = False  # đã quyết định tắt: lần mở sau phải chờ tắt hẳn rồi bật bản mới
+    app.state.lock = threading.Lock()
+
+    def busy() -> bool:
+        return bool(app.state.dclip.jobs.running()) or app.state.dclip.fetcher.busy()
 
     @app.get("/app/ping")
     @app.post("/app/ping")
     def _window_ping() -> dict:
-        app.state.last_ping = time.monotonic()
-        return {"app": APP_NAME, "code": app.state.code}
+        with app.state.lock:
+            if app.state.closing:
+                return {"app": APP_NAME, "code": "", "closing": True}
+            app.state.last_ping = time.monotonic()
+        return {"app": APP_NAME, "code": app.state.code, "update_pending": bool(app.state.update_after)}
 
-    @app.post("/app/quit", status_code=204)
+    @app.post("/app/quit")
     def _quit() -> Response:
-        if app.state.dclip.jobs.running():
-            raise UserError("DClip đang chạy một bước, chưa tắt để cập nhật được.")
+        if busy():
+            app.state.update_after = True  # chưa tắt được: nhớ lại, xong việc thì tự cập nhật
+            return Response(status_code=202)
         app.state.quit = True
         return Response(status_code=204)
 

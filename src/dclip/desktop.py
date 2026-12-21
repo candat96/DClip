@@ -132,6 +132,10 @@ class ServerThread:
         self._thread = threading.Thread(target=self._server.run, name="dclip-server", daemon=True)
         self._thread.start()
 
+    def ready(self) -> bool:
+        """uvicorn đã mở cổng và nhận yêu cầu (nhanh hơn thử kết nối vào cổng)."""
+        return bool(self._server is not None and self._server.started)
+
     def stop(self) -> None:
         if self._server is not None:
             self._server.should_exit = True
@@ -140,6 +144,14 @@ class ServerThread:
 
 
 def is_listening(port: int) -> bool:
+    """Có chương trình nào đang mở cổng này. Thử chiếm cổng trước (tức thì); chỉ khi không chiếm được mới thử
+    kết nối, vì trên Windows kết nối vào cổng trống phải chờ hết hạn (khoảng nửa giây)."""
+    with socket.socket() as trial:
+        try:
+            trial.bind((HOST, port))
+            return False
+        except OSError:
+            pass
     with socket.socket() as probe:
         probe.settimeout(0.5)
         return probe.connect_ex((HOST, port)) == 0
@@ -220,9 +232,93 @@ def message_box(text: str) -> None:
 
 
 def jobs_busy(app) -> bool:
-    """Còn việc nào đang chạy hoặc đang chờ trong hàng việc của DClip không."""
+    """Còn việc nào đang chạy hoặc đang chờ: các bước của video, clip đang tải, ô đang tìm."""
     st = getattr(app.state, "dclip", None)
-    return bool(st is not None and st.jobs.running())
+    if st is None:
+        return False
+    fetcher = getattr(st, "fetcher", None)
+    return bool(st.jobs.running()) or bool(fetcher is not None and fetcher.busy())
+
+
+class _Lock:
+    def __init__(self, handle):
+        self._handle = handle
+
+    def release(self) -> None:
+        if self._handle is None:
+            return
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                self._handle.seek(0)
+                msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        self._handle.close()
+        self._handle = None
+
+
+def startup_lock(environ=None) -> _Lock | None:
+    """Khoá lúc đang bật DClip: bấm biểu tượng lần nữa trong lúc đó thì lần sau chờ, không bật DClip thứ hai.
+    None = một lần bật khác đang giữ khoá. Hệ điều hành tự nhả khoá khi tiến trình tắt."""
+    folder = _app_data(environ)
+    folder.mkdir(parents=True, exist_ok=True)
+    handle = open(folder / "dang-mo.lock", "a+b")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return _Lock(handle)
+
+
+LOADING_PAGE = """<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><title>DClip</title>
+<style>
+html,body{height:100%;margin:0;background:#171b21;color:#e6e9ee;font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+body{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px}
+.spin{width:34px;height:34px;border:4px solid #2b333d;border-top-color:#f0b429;border-radius:50%;animation:s .8s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.small{color:#8b95a3;font-size:13px;max-width:440px;text-align:center}
+</style></head>
+<body><div class="spin"></div><div>Đang mở DClip…</div><div class="small" id="note"></div>
+<script>
+const port = new URLSearchParams(location.search).get("port") || "8790";
+const url = "http://127.0.0.1:" + port + "/";
+const started = Date.now();
+function check() {
+  fetch(url + "app/ping", { mode: "no-cors", cache: "no-store" })
+    .then(() => location.replace(url))
+    .catch(() => {
+      if (Date.now() - started > 40000) {
+        document.getElementById("note").textContent =
+          "DClip mở lâu hơn bình thường. Nếu có hộp thoại báo lỗi, làm theo hướng dẫn trong đó rồi bấm lại biểu tượng DClip.";
+      }
+      setTimeout(check, 150);
+    });
+}
+check();
+</script></body></html>
+"""
+
+
+def loading_url(port: int, environ=None) -> str:
+    """Trang "Đang mở DClip…" hiện ngay khi bấm biểu tượng; máy chủ lên thì trang tự chuyển vào DClip."""
+    folder = _app_data(environ)
+    folder.mkdir(parents=True, exist_ok=True)
+    page = folder / "dang-mo.html"
+    if not page.exists() or page.read_text(encoding="utf-8") != LOADING_PAGE:
+        page.write_text(LOADING_PAGE, encoding="utf-8", newline="\n")
+    return f"{page.as_uri()}?port={port}"
 
 
 def _window_still_open(state, now: float) -> bool:
@@ -256,6 +352,7 @@ def run_app(
     code: Callable[[], str] = code_stamp,
     running_code: Callable[[int], str | None] = running_code,
     ask_quit: Callable[[int], bool] = ask_quit,
+    relaunch: Callable[[], object] | None = None,
 ) -> int:
     """Mở DClip trong cửa sổ riêng và giữ máy chủ chạy tới khi cửa sổ đóng và không còn việc nào."""
     if browser is _AUTO:
@@ -265,6 +362,31 @@ def run_app(
         def launch(command: list[str]):
             return subprocess.Popen(command, close_fds=True)
 
+    if relaunch is None:
+
+        def relaunch():
+            """Bật lại DClip bằng đúng lệnh này (bản code mới); cửa sổ đang mở tự tải lại khi thấy code đổi."""
+            flags = 0x00000008 | 0x00000200 if sys.platform == "win32" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+            return subprocess.Popen([sys.executable, "-m", "dclip", "app", "--root", str(root), "--port", str(port)],
+                                    cwd=str(root), close_fds=True, creationflags=flags)
+
+    lock = startup_lock(environ)
+    deadline = clock() + STARTUP_TIMEOUT
+    while lock is None and clock() < deadline:  # một lần bấm khác đang bật DClip: chờ nó bật xong
+        sleep(0.2)
+        lock = startup_lock(environ)
+    try:
+        return _start(root, port=port, fake=fake, make_app=make_app, server=server, browser=browser, launch=launch,
+                      open_url=open_url, listening=listening, probe=probe, focus=focus, busy=busy, clock=clock,
+                      sleep=sleep, notify=notify, environ=environ, code=code, running_code=running_code,
+                      ask_quit=ask_quit, relaunch=relaunch, lock=lock)
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+def _start(root, *, port, fake, make_app, server, browser, launch, open_url, listening, probe, focus, busy, clock,
+           sleep, notify, environ, code, running_code, ask_quit, relaunch, lock) -> int:
     # 1. Chọn cổng; DClip đã chạy sẵn thì chỉ đưa cửa sổ lên hoặc mở thêm cửa sổ tới nó,
     #    trừ khi nó chạy code cũ và đang rảnh: khi đó tắt nó và bật bản mới trên đúng cổng đó.
     chosen = None
@@ -294,7 +416,17 @@ def run_app(
         notify(f"Không tìm được cổng trống cho {APP_TITLE} (đã thử từ {port} tới {port + PORT_TRIES - 1}).")
         return 1
 
-    # 2. Bật máy chủ ngầm.
+    # 2. Mở cửa sổ ngay với trang "Đang mở DClip…" (thay bản cũ mà cửa sổ cũ còn mở thì chỉ đưa nó lên,
+    #    nó tự tải lại khi thấy code đổi); máy chủ bật song song, lên rồi trang tự chuyển vào DClip.
+    url = f"http://{HOST}:{chosen}/"
+    process = None
+    reuse_window = replaced and focus()
+    if not reuse_window and browser is not None:
+        folder = profile_dir(environ, browser)
+        folder.mkdir(parents=True, exist_ok=True)
+        process = launch(window_command(browser, loading_url(chosen, environ), folder))
+
+    # 3. Bật máy chủ ngầm.
     if make_app is None:
         def make_app():
             return build_app(root, fake=fake)
@@ -302,39 +434,38 @@ def run_app(
     app = make_app()
     server = server or ServerThread()
     server.start(app, HOST, chosen)
+    ready = getattr(server, "ready", None)
     deadline = clock() + STARTUP_TIMEOUT
-    while not listening(chosen):
+    while not (ready() if callable(ready) else listening(chosen)):
         if clock() > deadline:
             server.stop()
             notify(f"{APP_TITLE} không khởi động được máy chủ của giao diện. Xem nhật ký trong " + str(log_path(environ)))
             return 1
-        sleep(0.2)
-
-    # 3. Mở cửa sổ (thay bản cũ mà cửa sổ cũ còn mở thì cửa sổ đó tự tải lại, chỉ đưa nó lên).
-    url = f"http://{HOST}:{chosen}/"
+        sleep(0.05)
     app.state.last_ping = clock()
-    process = None
-    if replaced and focus():
-        pass
-    elif browser is not None:
-        folder = profile_dir(environ, browser)
-        folder.mkdir(parents=True, exist_ok=True)
-        process = launch(window_command(browser, url, folder))
-    else:
+    if not reuse_window and browser is None:
         open_url(url)
+    if lock is not None:
+        lock.release()  # đã bật xong: lần bấm sau chỉ cần đưa cửa sổ lên
 
-    # 4. Chờ cửa sổ đóng và mọi việc chạy xong.
+    # 4. Chờ cửa sổ đóng và mọi việc chạy xong. Quyết định tắt dưới khoá của máy chủ, để một lần mở mới
+    #    chen vào đúng lúc này thấy "đang tắt" và bật bản mới thay vì mở cửa sổ tới máy chủ sắp tắt.
+    state_lock = getattr(app.state, "lock", None) or threading.Lock()
+    update = False
     while True:
         sleep(1.0)
-        if getattr(app.state, "quit", False) and not busy(app):
-            break  # lần mở sau xin tắt để bật bản code mới
-        if process is not None and process.poll() is None:
-            continue
-        if busy(app):
-            continue
-        if _window_still_open(app.state, clock()):
-            continue
+        with state_lock:
+            window_open = (process is not None and process.poll() is None) or _window_still_open(app.state, clock())
+            if getattr(app.state, "quit", False) and not busy(app):
+                pass  # lần mở sau xin tắt để bật bản code mới
+            elif getattr(app.state, "update_after", False) and not busy(app):
+                update = window_open  # có bản mới, việc đã xong: còn cửa sổ thì bật bản mới cho nó
+            elif window_open or busy(app):
+                continue
+            app.state.closing = True
         break
+    if update:
+        relaunch()
     server.stop()
     return 0
 
