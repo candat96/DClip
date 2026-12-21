@@ -489,3 +489,8 @@ def test_vietnamese_version_of_topic_and_slots(cfg):
         assert c.get(f"{base}/vi").json()["angle"] == "Khách thử giới hạn."
         slots = {s["id"]: s for s in c.get(f"{base}/clips").json()["slots"]}
         assert slots["s2"]["describe_vi"] == "Mì trong túi."
+
+
+def test_video_page_says_what_to_do_next(client, video_url):
+    a = client.get(video_url).json()["action"]
+    assert a["primary"]["do"] == "continue" and a["title"] and a["detail"]

@@ -30,6 +30,7 @@ from dclip.log import get_logger
 from dclip.media import VIDEO_EXTS
 from dclip.outline import all_facts, all_slots
 from dclip import preview
+from dclip.guide import next_action
 from dclip.steps import RUNNERS, approve, continue_video, job_key, next_step, run_preview_job, run_step
 from dclip.codestamp import code_stamp
 from dclip.store import read_json, write_json_atomic, write_text_atomic
@@ -332,7 +333,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         job = st.jobs.get(job_key(v))
         return {"video": v.to_json(), "state": read_state(v), "job": job.to_json() if job else None,
                 "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
-                "next": next_step(v), "vi": vi.read(v)}
+                "next": next_step(v), "vi": vi.read(v),
+                "action": next_action(v, running=bool(job and job.status in ("cho", "chay")))}
 
     @app.get("/api/channels/{cid}/videos/{vid}/vi")
     def get_vi(cid: str, vid: str) -> Any:

@@ -13,6 +13,7 @@ const TAB_TITLES = { outline: "Dàn ý & tìm clip", clips: "Clip", edit: "Bản
 const VOICE_MODE_NAMES = { "": "theo kênh", tts: "giọng AI", segments: "tải từng đoạn" };
 const topicText = (v) => v.topic || "AI đang chọn chủ đề…";
 const POLL_MS = 1500;
+const STATUS_ICON = { "xong": "✓", "dang-chay": "⏳", "cho-ban": "✋", "loi": "⚠", "can-chay-lai": "↻", "chua-chay": "○", "da-dung": "⏸" };
 
 export async function render(root, vid, tab) {
   const cid = state.channel.id;
@@ -32,13 +33,12 @@ export async function render(root, vid, tab) {
   const viBox = h("div", { class: "vi-box" });
   const azBox = h("div");
   const strip = h("div", { class: "steps" });
-  const why = h("div");
-  const runBtn = h("button", { class: "primary", onclick: () => runOn() }, "▶ Chạy tiếp");
-  const stopBtn = h("button", { onclick: () => stop() }, "⏸ Tạm dừng");
-  const rerun = h("select", { "aria-label": "Chạy lại từ bước", onchange: (e) => rerunFrom(e) },
-    h("option", { value: "" }, "Chạy lại từ…"), STEPS.map((s) => h("option", { value: s }, STEP_NAMES[s])));
-  const jobLine = h("span", { class: "muted small" });
+  const actionBox = h("div");
   const logBox = h("div", { class: "log", tabindex: "0", "aria-label": "Nhật ký" });
+  const logCard = h("details", { class: "card" }, h("summary", {}, "Nhật ký (DClip đang làm gì)"), logBox);
+  let wasRunning = null;
+  const rerun = h("select", { class: "small", "aria-label": "Chạy lại từ bước", onchange: (e) => rerunFrom(e) },
+    h("option", { value: "" }, "↻ Làm lại từ bước…"), STEPS.map((s, i) => h("option", { value: s }, `Bước ${i + 1} · ${STEP_NAMES[s]}`)));
   const tabBox = h("div");
   const ownBox = h("div", { class: "row" });
   const ownCard = h("details", { class: "card" }, h("summary", {}, "Kịch bản & giọng"), ownBox);
@@ -49,14 +49,11 @@ export async function render(root, vid, tab) {
       h("p", { class: "muted small" }, `${data.video.id} · thư mục: ${data.folder}`)),
       data.video.auto ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
       h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề")),
-    azBox,
+    actionBox,
     strip,
-    h("div", { class: "row" }, runBtn, stopBtn, rerun, jobLine,
-      h("span", { class: "grow" }),
-      h("button", { class: "ghost", onclick: () => act(() => api("POST", `${base}/open-folder/video`)) }, "📂 Mở thư mục video")),
-    why,
+    azBox,
     ownCard,
-    h("details", { class: "card", open: true }, h("summary", {}, "Nhật ký"), logBox),
+    logCard,
     tabBox);
 
   const ctx = {
@@ -69,12 +66,15 @@ export async function render(root, vid, tab) {
 
   function drawStrip() {
     const steps = data.state.steps;
+    const here = data.action && data.action.step;
     strip.replaceChildren(...STEPS.map((s, i) => {
       const st = steps[s] || { status: "chua-chay" };
-      return h("button", { class: `step${s === current ? " on" : ""}`, onclick: () => showTab(s) },
-        h("span", { class: "n" }, `Bước ${i + 1}`),
+      const isHere = s === here;
+      return h("button", { class: `step${s === current ? " on" : ""}${isHere ? " here" : ""}`, onclick: () => showTab(s),
+        title: "Bấm để xem thẻ của bước này" },
+        h("span", { class: "n" }, `Bước ${i + 1}`, isHere ? h("b", { class: "here-tag" }, " ◀ đang ở đây") : null),
         h("span", { class: "name" }, TAB_TITLES[s]),
-        h("span", { class: `badge ${st.status}` }, STATUS[st.status] || st.status));
+        h("span", { class: `badge ${st.status}` }, STATUS_ICON[st.status] || "", " ", STATUS[st.status] || st.status));
     }), h("button", { class: `step extra${current === "preview" ? " on" : ""}`, onclick: () => showTab("preview") },
       h("span", { class: "n" }, "Duyệt nhanh"), h("span", { class: "name" }, "🎬 Xem thử"),
       h("span", { class: "badge" }, "xem trong app")),
@@ -84,18 +84,45 @@ export async function render(root, vid, tab) {
     title.textContent = topicText(data.video);
     drawAz();
     drawVi();
+    drawAction();
+  }
+
+  // Khung "Việc của bạn bây giờ": máy chủ nói việc cần làm, ở đây chỉ vẽ và bấm đúng nút.
+  let actionSig = null;
+  function drawAction() {
+    const a = data.action;
+    if (!a) return;
     const running = data.job && ["cho", "chay"].includes(data.job.status);
-    runBtn.disabled = running || !data.next;
-    stopBtn.disabled = !running;
+    const sig = JSON.stringify([a, running]);
+    if (sig === actionSig) return;
+    actionSig = sig;
     rerun.disabled = running;
-    jobLine.textContent = running ? `Đang chạy: ${data.job.title}…` : (data.next ? "" : "Đã xong cả 5 bước.");
-    const msgs = [];
-    for (const s of STEPS) {
-      const st = steps[s];
-      if (st && st.status === "cho-ban" && st.why) msgs.push(h("div", { class: "why" }, h("b", {}, `${STEP_NAMES[s]}: `), st.why));
-      if (st && st.status === "loi" && st.error) msgs.push(h("div", { class: "why loi" }, h("b", {}, `${STEP_NAMES[s]} lỗi: `), st.error));
+    if (running !== wasRunning) { logCard.open = running; wasRunning = running; }  // đang chạy thì mở nhật ký
+    const button = (b, primary) => h("button", { class: primary ? "primary big" : "ghost", onclick: (e) => doAction(b.do, e.currentTarget) }, b.label);
+    actionBox.replaceChildren(h("div", { class: `card next-action ${a.tone}` },
+      h("div", { class: "na-kicker" }, a.tone === "done" ? "Xong" : a.tone === "busy" ? "Đang làm" : "Việc của bạn bây giờ"),
+      h("div", { class: "na-title" }, a.title),
+      h("div", { class: "na-detail" }, a.detail),
+      h("div", { class: "row na-buttons" }, button(a.primary, true), ...(a.secondary || []).map((b) => button(b, false)),
+        h("span", { class: "grow" }),
+        rerun,
+        h("button", { class: "ghost small", onclick: () => act(() => api("POST", `${base}/open-folder/video`)) }, "📂 Thư mục video"))));
+  }
+
+  async function doAction(what, btn) {
+    if (what.startsWith("tab:")) { showTab(what.slice(4)); tabBox.scrollIntoView({ behavior: "smooth" }); return; }
+    if (what === "stop") return stop();
+    if (what === "open-capcut") { await act(() => api("POST", "/api/open-capcut"), "Đang mở CapCut…"); return; }
+    if (what === "approve" && tabState.dirty) {
+      toast("Bảng dựng có thay đổi chưa lưu. Bấm 💾 Lưu ở dưới trước, rồi bấm Duyệt.", "err");
+      return;
     }
-    why.replaceChildren(...msgs);
+    if (btn) btn.disabled = true;
+    const url = what === "approve" ? `${base}/approve/edit` : `${base}/continue`;
+    const out = await act(() => api("POST", url));
+    if (out && !out.job) toast("Đã xong cả 5 bước.");
+    actionSig = null;
+    poll(true);
   }
 
   // Bản tiếng Việt của chủ đề (AI dịch sau khi lập dàn ý; video cũ thì bấm nút dịch).
@@ -115,7 +142,7 @@ export async function render(root, vid, tab) {
     title.classList.toggle("en-title", !!(vi && vi.topic));
     viBox.replaceChildren(...[
       vi && vi.topic ? h("div", { class: "vi-topic" }, h("span", { class: "vi-flag" }, "Tiếng Việt"), " ", vi.topic) : null,
-      vi && vi.why ? h("div", { class: "small vi-why-now" }, h("b", {}, "Vì sao chọn lúc này: "), vi.why) : null,
+      vi && vi.why ? h("details", { class: "small vi-why-now" }, h("summary", {}, "Vì sao chọn chủ đề này lúc này"), vi.why) : null,
       !vi || vi.stale ? h("div", { class: "small muted row" }, vi ? "Chủ đề hoặc dàn ý đã đổi sau lần dịch." : "Chưa có bản tiếng Việt.", go) : null,
     ].filter(Boolean));
   }
@@ -126,9 +153,8 @@ export async function render(root, vid, tab) {
     azBox.replaceChildren(h("div", { class: "card az" },
       h("b", {}, "✨ AI làm từ A–Z"),
       v.hint ? h("span", { class: "muted" }, ` · hướng gợi ý: ${v.hint}`) : null,
-      v.notes ? h("p", { class: "small", style: { whiteSpace: "pre-wrap", margin: ".3rem 0 0" } }, v.notes) : null,
-      h("p", { class: "small muted", style: { margin: ".3rem 0 0" } },
-        "Việc của bạn: tải clip vào thư mục clips rồi bấm ▶ Chạy tiếp một lần. AI tự soát lời bình và giọng; xem các đoạn bị đánh dấu ở thẻ Giọng.")));
+      v.notes ? h("details", { class: "small" }, h("summary", {}, "Ghi chú của AI về chủ đề (tiếng Anh)"),
+        h("p", { style: { whiteSpace: "pre-wrap", margin: ".3rem 0 0" } }, v.notes)) : null));
   }
 
   async function newTopic() {
@@ -176,12 +202,6 @@ export async function render(root, vid, tab) {
     drawLog();
     if ((force || sig !== lastSig) && !tabState.dirty) drawTab();
     lastSig = sig;
-  }
-
-  async function runOn() {
-    const out = await act(() => api("POST", `${base}/continue`));
-    if (out && !out.job) toast("Đã xong cả 5 bước.");
-    poll();
   }
 
   async function rerunFrom(e) {

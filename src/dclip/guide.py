@@ -1,0 +1,107 @@
+"""Việc tiếp theo của chủ kênh trên trang video: một câu nói việc cần làm, một dòng giải thích, một nút chính.
+
+Giao diện chỉ vẽ theo kết quả ở đây, để mỗi lúc chủ kênh biết đúng một việc phải làm và bấm nút nào.
+`do` của nút: continue (▶ chạy tiếp), approve (duyệt bảng dựng rồi chạy tiếp), stop, open-capcut, tab:<thẻ>.
+"""
+
+from __future__ import annotations
+
+from dclip.videos import STEP_NAMES, STEPS, Video, read_state, stops_after
+
+NUMBER = {s: i + 1 for i, s in enumerate(STEPS)}
+
+
+def _btn(label: str, do: str) -> dict:
+    return {"label": label, "do": do}
+
+
+def _act(tone: str, step: str | None, title: str, detail: str, primary: dict, *secondary: dict) -> dict:
+    return {"tone": tone, "step": step, "title": title, "detail": detail, "primary": primary,
+            "secondary": list(secondary)}
+
+
+def _label(step: str) -> str:
+    return f"Bước {NUMBER[step]} · {STEP_NAMES[step]}"
+
+
+def next_action(v: Video, *, running: bool = False) -> dict:
+    from dclip.clips import read_index, waiting_files
+    from dclip.steps import next_step
+
+    steps = read_state(v)["steps"]
+    if running:
+        step = next((s for s in STEPS if steps[s]["status"] == "dang-chay"), None) or next_step(v)
+        name = _label(step) if step else "các bước"
+        return _act("busy", step, f"⏳ DClip đang làm {name}…",
+                    "Bạn không cần bấm gì. Xem tiến độ ở Nhật ký bên dưới; xong DClip sẽ ghi việc tiếp theo ở đây.",
+                    _btn("⏸ Tạm dừng", "stop"))
+
+    step = next_step(v)
+    if step is None:
+        return _act("done", None, "✅ Xong cả 5 bước: bản nháp đã nằm trong CapCut",
+                    f"Mở CapCut, chọn bản nháp “{v.id}-dclip”, xem lại, chỉnh nếu cần rồi xuất video. "
+                    "Tiêu đề, mô tả, thẻ để đăng YouTube nằm ở thẻ Đăng.",
+                    _btn("🎬 Mở CapCut", "open-capcut"),
+                    _btn("Xem thử trong app", "tab:preview"), _btn("Đăng: tiêu đề & mô tả", "tab:publish"))
+
+    st = steps[step]
+    status = st["status"]
+    if status == "loi":
+        return _act("error", step, f"⚠ {_label(step)} bị lỗi",
+                    (st.get("error") or "Không rõ lỗi.") + " Sửa theo hướng dẫn trong lỗi (nếu có) rồi bấm thử lại.",
+                    _btn(f"↻ Thử lại bước {STEP_NAMES[step]}", "continue"), _btn("Xem thẻ này", f"tab:{step}"))
+    stopped = "Lần trước bạn đã dừng ở bước này. " if status == "da-dung" else ""
+    redo = "Dữ liệu bước trước vừa đổi nên bước này cần làm lại. " if status == "can-chay-lai" else ""
+    lead = stopped + redo
+
+    if step == "outline":
+        return _act("run", step, f"{_label(step)}: AI lập dàn ý và danh sách clip cần tìm",
+                    lead + "AI chọn hướng kể, chia chương, kiểm số liệu và ghi từng ô clip cần tìm kèm từ khoá. "
+                    "Mất vài phút.",
+                    _btn("▶ AI viết dàn ý", "continue"))
+
+    if step == "clips":
+        new = len(waiting_files(v))
+        have = len(read_index(v)["clips"])
+        if new:
+            return _act("run", step, f"{_label(step)}: có {new} clip mới chưa nhận",
+                        lead + "Bấm để DClip nhận clip, chép lời và cho AI xem từng clip (vài phút). "
+                        "Còn muốn tải thêm thì tải xong hẵng bấm.",
+                        _btn(f"▶ Nhận {new} clip & AI xem", "continue"), _btn("Tải thêm clip", "tab:clips"))
+        if not have:
+            return _act("wait", step, f"{_label(step)}: bạn tải clip cho video",
+                        "Sang thẻ Clip, mục Tìm & tải: chọn từng ô, bấm AI tìm hoặc Mở TikTok, tải clip hợp. "
+                        "Tải xong quay lại đây: nút sẽ hiện số clip mới để bấm nhận.",
+                        _btn("Sang thẻ Clip để tải", "tab:clips"))
+        return _act("run", step, f"{_label(step)}: nhận lại clip",
+                    lead + (st.get("why") or "DClip đọc lại thư mục clip và cho AI xem clip chưa xem."),
+                    _btn("▶ Nhận clip & chạy tiếp", "continue"), _btn("Xem thẻ Clip", "tab:clips"))
+
+    if step == "edit":
+        if status == "cho-ban":
+            return _act("wait", step, f"{_label(step)}: bạn duyệt bảng dựng",
+                        "Xem bảng dựng ở thẻ Bảng dựng: thứ tự clip, đoạn cắt, lời bình. Sửa nếu cần và bấm 💾 Lưu. "
+                        "Ổn rồi thì bấm Duyệt: DClip làm giọng và ghi bản nháp CapCut (đóng CapCut trước).",
+                        _btn("✓ Duyệt & làm tiếp", "approve"), _btn("Xem bảng dựng", "tab:edit"))
+        after = " Xong sẽ dừng để bạn duyệt." if stops_after(v, "edit") else ""
+        return _act("run", step, f"{_label(step)}: AI xếp clip và lời bình",
+                    lead + "AI viết bảng dựng từ các clip dùng được (vài phút)." + after,
+                    _btn("▶ AI viết bảng dựng", "continue"))
+
+    if step == "voice":
+        if status == "cho-ban":
+            return _act("wait", step, f"{_label(step)}: bạn tải file giọng",
+                        st.get("why") or "Tải file giọng cho các đoạn còn thiếu ở thẻ Giọng.",
+                        _btn("Sang thẻ Giọng", "tab:voice"), _btn("▶ Đã tải đủ, chạy tiếp", "continue"))
+        return _act("run", step, f"{_label(step)}: làm giọng đọc và bản nháp CapCut",
+                    lead + "DClip đọc lời bình rồi ghi bản nháp CapCut. Đóng CapCut trước khi bấm.",
+                    _btn("▶ Làm giọng & CapCut", "continue"))
+
+    # capcut
+    if status == "cho-ban":
+        return _act("wait", step, "Đóng CapCut để DClip ghi bản nháp",
+                    "DClip không ghi bản nháp khi CapCut đang mở (CapCut sẽ ghi đè mất). Đóng hẳn CapCut rồi bấm nút.",
+                    _btn("▶ Đã đóng CapCut, ghi bản nháp", "continue"))
+    return _act("run", step, f"{_label(step)}: ghi bản nháp CapCut",
+                lead + "DClip vẽ chữ, xếp dòng thời gian và ghi bản nháp. Đóng CapCut trước khi bấm.",
+                _btn("▶ Ghi bản nháp CapCut", "continue"))

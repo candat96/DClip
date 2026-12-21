@@ -317,7 +317,7 @@ export async function render(el, ctx) {
   add(el, statBar, warnBox, list,
     h("div", { class: "sticky-bar row" },
       h("button", { class: "primary", onclick: save }, "💾 Lưu"),
-      h("button", { class: waiting ? "primary" : "", onclick: approve }, "✓ Duyệt & chạy tiếp"),
+      waiting ? h("button", { class: "primary", onclick: approve }, "✓ Duyệt & làm tiếp") : null,
       reviewBtn,
       dirtyMark,
       h("span", { class: "grow" }),
