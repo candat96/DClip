@@ -244,7 +244,8 @@ def test_preview_freeze_shows_clip_frame(client, video_url, sample_clips):
 def test_web_script_and_own_voice(client, video_url, tmp_path):
     from tests.conftest import _ff
 
-    assert client.get(f"{video_url}/own").json() == {"script": None, "lines": 0, "voice_files": [], "locked": False}
+    assert client.get(f"{video_url}/own").json() == {"script": None, "lines": 0, "voice_files": [], "locked": False,
+                                                       "review": None, "title": ""}
     out = client.put(f"{video_url}/script", json={"text": "First line. Second line!"}).json()
     assert out["script"] == "First line. Second line!" and out["lines"] == 2
     tone = tmp_path / "t.mp3"
@@ -520,3 +521,26 @@ def test_delete_refused_while_the_video_is_running(cfg, tmp_path):
         r = c.delete(f"/api/channels/{ch['id']}/videos/{v['id']}")
         assert r.status_code == 400 and "đang chạy" in r.json()["error"]
         gate.set()
+
+
+def test_new_video_with_own_title_script_review_and_restore(cfg, tmp_path):
+    from dclip import own, script_review
+
+    app = create_app(cfg)
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos",
+                   json={"topic": "", "title": "My Title", "links": "", "notes": ""}).json()
+        assert v["topic"] == "My Title"
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        c.put(f"{base}/script", json={"text": "Old text here. Second line here."})
+        st = app.state.dclip
+        vid = next(x for x in __import__("dclip.videos", fromlist=["list_videos"]).list_videos(
+            __import__("dclip.channels", fromlist=["load_channel"]).load_channel(cfg, ch["id"])))
+        script_review.review(vid, st.cfg, log=lambda m: None, ask=lambda p, **k: {
+            "script": "New text here. Second line here.", "changes": [{"before": "Old", "after": "New", "why_vi": "Hay hơn."}],
+            "summary_vi": "Tóm tắt.", "title_vi": "Tiêu đề", "notes_vi": []})
+        got = c.get(f"{base}/own").json()
+        assert got["review"]["changes"][0]["why_vi"] == "Hay hơn." and got["review"]["has_original"]
+        assert c.post(f"{base}/script/restore").json()["script"] == "Old text here. Second line here."
+        assert own.read_script(vid) == "Old text here. Second line here."

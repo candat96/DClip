@@ -85,9 +85,11 @@ function newVideo() {
   let scriptMode = "ai";
   let voiceMode = defaultVoice();
   const topic = h("input", { type: "text", required: true, placeholder: "Ví dụ: Walmart shelf price tags don't match the register" });
+  const topicLabel = h("span", {}, "Chủ đề (tiếng Anh hoặc tiếng Việt)");
+  const topicHelp = h("span", { class: "small muted" });
   const links = h("textarea", { rows: 2 });
   const notes = h("textarea", { rows: 2 });
-  const script = h("textarea", { rows: 8, placeholder: "Dán kịch bản tiếng Anh vào đây. Lời bình sẽ giữ đúng từng chữ." });
+  const script = h("textarea", { rows: 8, placeholder: "Dán kịch bản tiếng Anh vào đây." });
   const scriptFile = h("input", { type: "file", accept: ".txt,text/plain", onchange: async (e) => {
     const f = e.target.files[0];
     if (f) { script.value = await f.text(); count(); }
@@ -107,8 +109,16 @@ function newVideo() {
   const scriptBox = h("div", { class: "stack" });
   const voiceBox = h("div", { class: "stack" });
   const draw = () => {
-    scriptBox.replaceChildren(...(scriptMode === "own"
-      ? [h("label", {}, h("span", {}, "Hoặc mở file .txt"), scriptFile), script, scriptCount]
+    const mine = scriptMode === "own";
+    topicLabel.textContent = mine ? "Tiêu đề video của bạn (tiếng Anh)" : "Chủ đề (tiếng Anh hoặc tiếng Việt)";
+    topic.placeholder = mine ? "Ví dụ: Homeowners Are FURIOUS After One Letter Ended Their Insurance"
+      : "Ví dụ: Walmart shelf price tags don't match the register";
+    topicHelp.textContent = mine ? "Giữ nguyên làm tiêu đề số 1 ở thẻ Đăng. AI dựa vào tiêu đề và kịch bản để lập dàn ý, tìm clip." : "";
+    scriptBox.replaceChildren(...(mine
+      ? [h("label", {}, h("span", {}, "Hoặc mở file .txt"), scriptFile), script, scriptCount,
+        h("p", { class: "small muted" }, voiceMode === "own"
+          ? "Có file giọng của bạn nên lời bình giữ đúng từng chữ theo giọng."
+          : "Ở bước Dàn ý, AI đọc kịch bản trước: chỉ sửa lỗi chính tả, câu khó đọc, chữ không phải lời đọc (tiêu đề cảnh, [MUSIC]…), ghi lý do từng chỗ bằng tiếng Việt. Bản gốc được cất lại, bấm một nút là dùng lại.")]
       : [h("p", { class: "small muted" }, voiceMode === "own"
         ? "Không dán kịch bản: DClip chép lời từ file giọng và dùng làm kịch bản."
         : "AI nghiên cứu chủ đề và viết lời bình.")]));
@@ -120,7 +130,7 @@ function newVideo() {
   draw();
   const form = h("form", { method: "dialog", class: "dlg wide" },
     h("h2", {}, "Video mới"),
-    h("label", {}, h("span", {}, "Chủ đề (tiếng Anh hoặc tiếng Việt)"), topic),
+    h("label", {}, topicLabel, topic, topicHelp),
     h("label", {}, h("span", {}, "Link bài báo hay nguồn bạn đã có (mỗi dòng một link, có thể để trống)"), links),
     h("label", {}, h("span", {}, "Ghi chú cho AI (góc nhìn, điều muốn nhấn mạnh…)"), notes),
     h("fieldset", {}, h("legend", {}, "Kịch bản"),
@@ -135,10 +145,12 @@ function newVideo() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (scriptMode === "own" && !script.value.trim()) { toast("Dán kịch bản hoặc chọn file .txt.", "err"); return; }
+    if (!topic.value.trim()) { toast(scriptMode === "own" ? "Nhập tiêu đề video." : "Nhập chủ đề video.", "err"); return; }
     if (voiceMode === "own" && !voiceFiles.files.length) { toast("Chọn file giọng.", "err"); return; }
     dlg.close();
     const v = await act(() => api("POST", `/api/channels/${state.channel.id}/videos`,
-      { topic: topic.value, links: links.value, notes: notes.value, voice_mode: voiceMode === "own" ? "" : voiceMode }));
+      { topic: topic.value, title: scriptMode === "own" ? topic.value : "", links: links.value, notes: notes.value,
+        voice_mode: voiceMode === "own" ? "" : voiceMode }));
     if (!v) return;
     const base = `/api/channels/${state.channel.id}/videos/${encodeURIComponent(v.id)}`;
     let ok = true;

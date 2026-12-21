@@ -174,7 +174,8 @@ def test_outline_prompt_has_script(cfg, video):
 
     with pytest.raises(UserError):
         run_outline(video, cfg, log=lambda m: None, ask=ask)
-    assert "The state checked 200 stores." in seen[0] and "owner's own script" in seen[0]
+    assert len(seen) == 2  # lần 1: AI soát kịch bản (hỏng thì bỏ qua), lần 2: dàn ý
+    assert "The state checked 200 stores." in seen[-1] and "owner's own script" in seen[-1]
 
 
 def test_outline_makes_script_from_own_voice(cfg, video, tmp_path):

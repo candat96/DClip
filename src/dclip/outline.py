@@ -142,6 +142,12 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
     except UserError as exc:
         set_step(v, "outline", "loi", error=str(exc))
         raise
+    try:  # AI đọc và soát kịch bản của chủ kênh; soát hỏng thì dùng nguyên kịch bản
+        from dclip import script_review
+
+        script_review.review(v, cfg, log=log, ask=ask)
+    except Exception as exc:  # noqa: BLE001
+        log(f"AI chưa soát được kịch bản ({exc}). Dùng nguyên kịch bản của bạn.")
     script = own.read_script(v)
     system, task = prompts.load("outline")
     links = "\n".join(f"- {u}" for u in v.links) or "(none)"

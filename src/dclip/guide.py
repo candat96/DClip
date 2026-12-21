@@ -24,6 +24,12 @@ def _label(step: str) -> str:
     return f"Bước {NUMBER[step]} · {STEP_NAMES[step]}"
 
 
+def _own_script(v) -> bool:
+    from dclip import own
+
+    return bool(own.read_script(v))
+
+
 def next_action(v: Video, *, running: bool = False) -> dict:
     from dclip.clips import read_index, waiting_files
     from dclip.steps import next_step
@@ -64,6 +70,12 @@ def next_action(v: Video, *, running: bool = False) -> dict:
     stopped = "Lần trước bạn đã dừng ở bước này. " if status == "da-dung" else ""
     redo = "Dữ liệu bước trước vừa đổi nên bước này cần làm lại. " if status == "can-chay-lai" else ""
     lead = stopped + redo
+
+    if step == "outline" and _own_script(v):
+        return _act("run", step, f"{_label(step)}: AI đọc kịch bản của bạn và lập dàn ý",
+                    lead + "AI soát kịch bản (sửa lỗi, ghi lý do bằng tiếng Việt), rồi chia chương theo kịch bản và ghi "
+                    "từng ô clip cần tìm kèm từ khoá. Mất vài phút.",
+                    _btn("▶ AI đọc kịch bản & lập dàn ý", "continue"))
 
     if step == "outline":
         return _act("run", step, f"{_label(step)}: AI lập dàn ý và danh sách clip cần tìm",

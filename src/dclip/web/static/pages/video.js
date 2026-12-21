@@ -41,7 +41,9 @@ export async function render(root, vid, tab) {
     h("option", { value: "" }, "↻ Làm lại từ bước…"), STEPS.map((s, i) => h("option", { value: s }, `Bước ${i + 1} · ${STEP_NAMES[s]}`)));
   const tabBox = h("div");
   const ownBox = h("div", { class: "row" });
-  const ownCard = h("details", { class: "card" }, h("summary", {}, "Kịch bản & giọng"), ownBox);
+  const reviewBox = h("div");
+  const ownCard = h("details", { class: "card" }, h("summary", {}, "Kịch bản & giọng"), reviewBox, ownBox);
+  let reviewOpened = false;
 
   add(root, 
     h("p", {}, h("a", { href: "#/videos" }, "← Video")),
@@ -265,7 +267,39 @@ export async function render(root, vid, tab) {
       h("button", { class: "ghost", onclick: () => editScript(own.script || "") }, own.script ? "Sửa kịch bản" : "Dán kịch bản"),
       pick,
       h("button", { class: "ghost", onclick: () => pick.click() }, own.voice_files.length ? "Đổi file giọng" : "Dùng file giọng của tôi"),
-      own.voice_files.length ? h("button", { class: "ghost", onclick: () => dropVoice() }, "Bỏ giọng của tôi") : null);
+      own.voice_files.length ? h("button", { class: "ghost", onclick: () => dropVoice() }, "Bỏ giọng của tôi") : "");
+    drawReview(own);
+  }
+
+  function drawReview(own) {
+    const r = own.review;
+    if (!own.script || !r) {
+      reviewBox.replaceChildren(own.script && !own.locked ? h("p", { class: "small muted" },
+        "AI sẽ đọc và soát kịch bản này ở bước Dàn ý (sửa lỗi, ghi lý do bằng tiếng Việt).") : "");
+      return;
+    }
+    if (!reviewOpened && (r.changes.length || r.notes_vi.length)) { ownCard.open = true; reviewOpened = true; }
+    const head = r.edited_after
+      ? (r.has_original ? "Bạn đang dùng kịch bản đã đổi sau lần AI soát (bản gốc hoặc bản bạn sửa tay)." : "Kịch bản đã đổi sau lần AI soát.")
+      : r.changes.length ? `AI đã đọc kịch bản và sửa ${r.changes.length} chỗ:` : "AI đã đọc kịch bản: không cần sửa chỗ nào.";
+    reviewBox.replaceChildren(h("div", { class: "script-review" },
+      own.title ? h("p", {}, h("b", {}, "Tiêu đề của bạn: "), own.title,
+        r.title_vi ? h("span", { class: "muted" }, ` — ${r.title_vi}`) : null) : null,
+      r.summary_vi ? h("p", {}, h("b", {}, "Kịch bản nói gì: "), r.summary_vi) : null,
+      h("p", { class: "sr-head" }, head),
+      !r.edited_after && r.changes.length ? h("ol", { class: "sr-changes" }, ...r.changes.map((c) => h("li", {},
+        h("div", { class: "sr-why" }, c.why_vi),
+        h("div", { class: "sr-diff" }, h("del", {}, c.before || "(không có)"), " → ",
+          c.after ? h("ins", {}, c.after) : h("i", { class: "muted" }, "bỏ đi"))))) : null,
+      r.notes_vi.length ? h("div", { class: "why" }, h("b", {}, "AI lưu ý: "), ...r.notes_vi.flatMap((n, i) => [i ? h("br") : null, `• ${n}`])) : null,
+      h("div", { class: "row" },
+        !r.edited_after && r.changes.length && r.has_original
+          ? h("button", { class: "ghost", onclick: () => restoreScript() }, "↩ Dùng lại bản gốc của tôi") : null)));
+  }
+
+  async function restoreScript() {
+    if (!await confirmBox("Dùng lại bản gốc", "Bỏ các chỗ AI đã sửa, dùng đúng kịch bản bạn dán vào. Bảng dựng, giọng và CapCut sẽ phải làm lại.", "Dùng bản gốc")) return;
+    if (await act(() => api("POST", `${base}/script/restore`), "Đã dùng lại kịch bản gốc của bạn.")) { drawOwn(); poll(); }
   }
 
   async function editScript(text) {
@@ -284,6 +318,7 @@ export async function render(root, vid, tab) {
   async function editTopic() {
     const out = await ask("Sửa chủ đề", [
       { name: "topic", label: "Chủ đề", value: data.video.topic },
+      { name: "title", label: "Tiêu đề YouTube của bạn (để trống thì AI đặt ở thẻ Đăng)", value: data.video.title || "" },
       { name: "links", label: "Link nguồn (mỗi dòng một link)", type: "textarea", rows: 3, value: (data.video.links || []).join("\n") },
       { name: "notes", label: "Ghi chú cho AI", type: "textarea", rows: 3, value: data.video.notes || "" },
     ]);

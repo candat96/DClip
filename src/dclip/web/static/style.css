@@ -227,3 +227,12 @@ button.big { font-size: 1.05rem; padding: .6rem 1.2rem; }
 .step.here { border-color: #d97706; box-shadow: 0 0 0 2px #fde7c2; }
 .here-tag { color: #b45309; font-size: .72rem; }
 button.ghost.danger { color: #b91c1c; }
+.script-review { border-left: 3px solid var(--accent, #2563eb); padding: .2rem 0 .4rem .8rem; margin-bottom: .8rem; }
+.script-review p { margin: .3rem 0; }
+.sr-head { font-weight: 600; }
+.sr-changes { margin: .3rem 0 .5rem 1.1rem; padding: 0; }
+.sr-changes li { margin: .45rem 0; }
+.sr-why { font-weight: 500; }
+.sr-diff { font-size: .88rem; color: #444; }
+.sr-diff del { color: #b91c1c; }
+.sr-diff ins { color: #15803d; text-decoration: none; background: #dcfce7; }

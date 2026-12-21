@@ -427,3 +427,13 @@ def test_tts_rechecks_kept_segments_for_free(cfg, tts_video, mp3_2s):
     client.calls.clear()
     out = run_voice(tts_video, cfg, log=lambda m: None, client=client, transcribe=echo_transcribe)
     assert client.calls == [] and out["items"]["g02"]["check"] == ""
+
+
+def test_publish_keeps_owner_title_first(cfg, board_video):
+    from dclip.publish import run_publish
+    from dclip.videos import save_video
+
+    board_video.title = "My Own Title"
+    save_video(board_video)
+    out = run_publish(board_video, cfg, log=lambda m: None, ask=lambda p, **k: AI_PUBLISH)
+    assert out["titles"][0] == "My Own Title" and out["titles"][1:] == AI_PUBLISH["titles"][:4]

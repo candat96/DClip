@@ -34,6 +34,7 @@ class Video:
     auto: bool = False  # AI làm từ A–Z: tự chọn chủ đề, không dừng chờ duyệt
     voice_mode: str = ""
     hint: str = ""  # hướng chủ đề chủ kênh gợi ý cho AI (video tự động)
+    title: str = ""  # tiêu đề YouTube chủ kênh đã có (giữ làm tiêu đề số 1 ở thẻ Đăng)
 
     @property
     def clips_dir(self) -> Path:
@@ -45,7 +46,7 @@ class Video:
     def to_json(self) -> dict:
         return {"id": self.id, "channel": self.channel.id, "topic": self.topic, "links": self.links,
                 "notes": self.notes, "created": self.created, "auto": self.auto, "voice_mode": self.voice_mode,
-                "hint": self.hint}
+                "hint": self.hint, "title": self.title}
 
 
 def _videos_dir(ch: Channel) -> Path:
@@ -57,8 +58,9 @@ def _empty_state() -> dict:
 
 
 def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today: date, auto: bool = False,
-                 voice_mode: str = "", hint: str = "") -> Video:
-    topic = (topic or "").strip()
+                 voice_mode: str = "", hint: str = "", title: str = "") -> Video:
+    title = (title or "").strip()
+    topic = (topic or "").strip() or title
     if not topic and not auto:
         raise UserError("Nhập chủ đề video.")
     if voice_mode not in VOICE_MODES:
@@ -74,7 +76,7 @@ def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today
     v = Video(id=vid, channel=ch, folder=folder, topic=topic,
               links=[s.strip() for s in links if s and s.strip()], notes=notes or "",
               created=datetime.now().isoformat(timespec="seconds"), auto=bool(auto), voice_mode=voice_mode,
-              hint=(hint or "").strip())
+              hint=(hint or "").strip(), title=title)
     write_json_atomic(folder / "video.json", v.to_json())
     write_json_atomic(folder / "state.json", _empty_state())
     return v
@@ -85,7 +87,7 @@ def _load(ch: Channel, folder: Path) -> Video:
     return Video(id=folder.name, channel=ch, folder=folder, topic=data.get("topic", ""),
                  links=list(data.get("links") or []), notes=data.get("notes", ""), created=data.get("created", ""),
                  auto=bool(data.get("auto", False)), voice_mode=str(data.get("voice_mode") or ""),
-                 hint=str(data.get("hint") or ""))
+                 hint=str(data.get("hint") or ""), title=str(data.get("title") or ""))
 
 
 def list_videos(ch: Channel) -> list[Video]:

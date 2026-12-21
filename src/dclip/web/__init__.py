@@ -312,7 +312,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         if isinstance(links, str):
             links = links.splitlines()
         v = create_video(channel(cid), str(body.get("topic") or ""), [str(x) for x in links], str(body.get("notes") or ""),
-                         today=date.today(), voice_mode=str(body.get("voice_mode") or ""))
+                         today=date.today(), voice_mode=str(body.get("voice_mode") or ""),
+                         title=str(body.get("title") or ""))
         return video_summary(v)
 
     @app.post("/api/channels/{cid}/videos/auto")
@@ -385,6 +386,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         v = video(cid, vid)
         if "topic" in body and str(body["topic"]).strip():
             v.topic = str(body["topic"]).strip()
+        if "title" in body:
+            v.title = str(body["title"] or "").strip()
         if "notes" in body:
             v.notes = str(body["notes"])
         if "links" in body:
@@ -765,9 +768,12 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     def own_state(v: Video) -> dict:
         from dclip import own
 
+        from dclip import script_review
+
         text = own.read_script(v)
         return {"script": text, "lines": len(own.script_lines(text)) if text else 0,
-                "voice_files": [p.name for p in own.voice_parts(v)], "locked": bool(text) and own.has_own_voice(v)}
+                "voice_files": [p.name for p in own.voice_parts(v)], "locked": bool(text) and own.has_own_voice(v),
+                "review": script_review.read(v) if text else None, "title": v.title}
 
     @app.get("/api/channels/{cid}/videos/{vid}/own")
     def get_own(cid: str, vid: str) -> dict:
@@ -780,6 +786,18 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         v = video(cid, vid)
         own.save_script(v, str(body.get("text") or ""))
         mark_later_stale(v, "clips")  # bảng dựng, giọng, CapCut phải làm lại theo kịch bản mới
+        return own_state(v)
+
+    @app.post("/api/channels/{cid}/videos/{vid}/script/restore")
+    def post_script_restore(cid: str, vid: str) -> dict:
+        """Dùng lại kịch bản gốc chủ kênh dán vào (bỏ các chỗ AI đã sửa)."""
+        from dclip import script_review
+
+        v = video(cid, vid)
+        if not v.path(script_review.ORIGINAL).is_file():
+            raise UserError("Không có bản gốc: AI chưa sửa kịch bản này.")
+        script_review.restore(v)
+        mark_later_stale(v, "clips")
         return own_state(v)
 
     @app.post("/api/channels/{cid}/videos/{vid}/own-voice")
