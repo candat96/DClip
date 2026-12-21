@@ -62,9 +62,12 @@ def waiting_files(v: Video) -> list[str]:
     """File video trong thư mục clip mà chưa có trong danh sách clip (vừa tải về, chưa Nhận clip)."""
     if not v.clips_dir.is_dir():
         return []
-    known = {c["file"] for c in read_index(v)["clips"]}
+    index = read_index(v)
+    known = {c["file"] for c in index["clips"]}
+    duplicates = index.get("duplicates") or {}  # file trùng nội dung clip đã có: đã xét, cố ý bỏ qua
     return sorted(p.name for p in v.clips_dir.iterdir()
-                  if p.is_file() and p.suffix.lower() in media.VIDEO_EXTS and f"clips/{p.name}" not in known)
+                  if p.is_file() and p.suffix.lower() in media.VIDEO_EXTS and f"clips/{p.name}" not in known
+                  and p.name not in duplicates)
 
 
 def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe=whisper.transcribe,
@@ -80,13 +83,18 @@ def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe
     for c in gone:
         log(f"Clip {c['id']} ({c['file']}) không còn trong thư mục, bỏ khỏi danh sách.")
         clips.remove(c)
+    names = {p.name for p in files}
+    duplicates = {n: k for n, k in (index.get("duplicates") or {}).items() if n in names}
+    index["duplicates"] = duplicates
     for p in files:
         rel = f"clips/{p.name}"
         if rel in known_files:
             continue
         digest = sha1_file(p)
         if digest in known_sha:
-            log(f"Bỏ qua “{p.name}”: trùng nội dung với clip {known_sha[digest]['id']}.")
+            if p.name not in duplicates:
+                log(f"Bỏ qua “{p.name}”: trùng nội dung với clip {known_sha[digest]['id']}.")
+            duplicates[p.name] = known_sha[digest]["id"]
             continue
         entry = _new_entry(_next_id(clips), rel, digest)
         named = handle_from_filename(rel)

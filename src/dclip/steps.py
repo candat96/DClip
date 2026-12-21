@@ -119,8 +119,17 @@ def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = No
     first = [start] if start else []
 
     def fn(job: Job) -> None:
+        ran: set[str] = set()
         while True:
+            if job.stop.is_set():
+                job.log("Đã dừng.")
+                return
             step = first.pop() if first else next_step(v)
+            if step in ran:  # chặn lặp vòng: một lượt chạy không làm lại bước vừa xong
+                job.log(f"Dừng: bước {STEP_NAMES[step]} vừa chạy xong lại báo cần chạy lại. Xem thẻ {STEP_NAMES[step]}.")
+                return
+            if step is not None:
+                ran.add(step)
             if step is None:
                 if v.auto:
                     _publish(v, cfg, job, fakes)

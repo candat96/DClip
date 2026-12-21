@@ -97,8 +97,9 @@ def test_upload_clip_unicode_name(client, video_url, sample_clips):
     assert r.status_code == 400
     client.post(f"{video_url}/run/clips")
     _wait_idle(client, video_url)
-    clips = client.get(f"{video_url}/clips").json()["clips"]
-    assert [c["file"] for c in clips] == ["clips/clip của tôi (2).mp4"]  # hai file trùng nội dung: giữ một
+    got = client.get(f"{video_url}/clips").json()
+    assert [c["file"] for c in got["clips"]] == ["clips/clip của tôi (2).mp4"]  # hai file trùng nội dung: giữ một
+    assert got["new_files"] == []  # file trùng đã nhận (bỏ qua), không còn là "clip mới chờ nhận"
 
 
 def test_media_range_request(client, video_url, sample_clips):

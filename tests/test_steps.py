@@ -207,3 +207,32 @@ def test_capcut_never_overwrites_the_draft_with_a_board_without_clips(cfg, video
     with pytest.raises(UserError, match="không có clip"):
         run_capcut(video, cfg, log=lambda m: None, running=lambda: False)
     assert read_state(video)["steps"]["capcut"]["status"] == "loi"
+
+
+def test_duplicate_file_is_not_waiting_after_intake(cfg, video):
+    from dclip.clips import waiting_files
+
+    write_json_atomic(video.clips_dir / "index.json", {"clips": [
+        {"id": "k01", "file": "clips/a.mp4", "status": "da-xem", "sha1": "s"}], "duplicates": {"a (1).mp4": "k01"}})
+    for name in ("a.mp4", "a (1).mp4"):
+        (video.clips_dir / name).write_bytes(b"x")
+    assert waiting_files(video) == []
+
+
+def test_continue_never_loops_on_the_same_step(cfg, video, monkeypatch):
+    from dclip import steps
+
+    _all_done(video)
+    monkeypatch.setattr("dclip.clips.waiting_files", lambda v: ["luon-moi.mp4"])  # file mới mãi không hết
+    calls = []
+
+    def fake_call(step, v, cfg_, job, fakes):
+        calls.append(step)
+        set_step(v, step, "xong")
+
+    monkeypatch.setattr(steps, "_call", fake_call)
+    video.channel.stop_after = []
+    save_channel(video.channel)
+    job = continue_video(video, cfg, jobs=Jobs())
+    assert job.done.wait(10), "Chạy tiếp bị lặp vòng"
+    assert calls.count("clips") == 1
