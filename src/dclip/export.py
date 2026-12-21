@@ -68,6 +68,11 @@ def measure_loudness(v: Video, *, log: Log, measure: Callable[[Path], float | No
 def run_capcut(v: Video, cfg: Config, *, log: Log, home: CapCutHome | None = None,
                running: Callable[[], bool] | None = None, stop=None,
                measure: Callable[[Path], float | None] | None = None) -> dict:
+    from dclip.edit import NO_CLIP_ON_BOARD, board_clip_count
+
+    if board_clip_count(v) == 0:  # không bao giờ ghi đè bản nháp CapCut bằng một video không có clip
+        set_step(v, "capcut", "loi", error=NO_CLIP_ON_BOARD)
+        raise UserError(NO_CLIP_ON_BOARD)
     set_step(v, "capcut", "dang-chay")
     if (running or capcut_running)():
         set_step(v, "capcut", "cho-ban", why=CAPCUT_OPEN)

@@ -96,7 +96,7 @@ def test_continue_video_nothing_left(cfg, video):
 
 
 def test_approve_edit_then_continue_does_not_rerun_edit(cfg, video):
-    write_json_atomic(video.path("edit.json"), {"version": 1, "segments": [], "warnings": []})
+    _board(video, skip=False)
     for s in ("outline", "clips"):
         set_step(video, s, "xong")
     set_step(video, "edit", "cho-ban", why="Duyệt bảng dựng")
@@ -164,3 +164,46 @@ def test_continue_never_rewrites_board_waiting_for_approval(cfg, video):
         continue_video(video, cfg, jobs=Jobs())
     assert "Duyệt & chạy tiếp" in str(err.value)
     assert read_state(video)["steps"]["edit"]["status"] == "cho-ban"
+
+
+def _all_done(video):
+    for s in ("outline", "clips", "edit", "voice", "capcut"):
+        set_step(video, s, "xong")
+
+
+def test_new_clip_files_send_continue_back_to_clip_intake(cfg, video):
+    from dclip.steps import next_step
+
+    _all_done(video)
+    assert next_step(video) is None
+    (video.clips_dir / "@maria s3 7301234567890123456.mp4").write_bytes(b"x")
+    (video.clips_dir / "dang-tai.mp4.part").write_bytes(b"x")  # đang tải dở: chưa tính
+    assert next_step(video) == "clips"
+    steps = read_state(video)["steps"]
+    assert steps["clips"]["status"] == "can-chay-lai"
+    assert all(steps[s]["status"] == "can-chay-lai" for s in ("edit", "voice", "capcut"))
+    assert steps["outline"]["status"] == "xong"
+
+
+def _board(video, *, skip):
+    write_json_atomic(video.clips_dir / "index.json", {"clips": [
+        {"id": "k01", "file": "clips/a.mp4", "status": "da-xem", "skip": skip, "duration": 20.0}]})
+    write_json_atomic(video.path("edit.json"), {"version": 1, "warnings": [], "segments": [
+        {"id": "g01", "kind": "narration", "text": "Hi."}, {"id": "g02", "kind": "clip", "clip": "k01", "in": 0, "out": 5}]})
+
+
+def test_approve_refused_when_the_board_has_no_usable_clip(cfg, video):
+    _board(video, skip=True)
+    set_step(video, "edit", "loi", error="Chưa có clip nào dùng được.")
+    with pytest.raises(UserError, match="Nhận clip"):
+        approve(video, "edit")
+    assert read_state(video)["steps"]["edit"]["status"] == "loi"
+
+
+def test_capcut_never_overwrites_the_draft_with_a_board_without_clips(cfg, video):
+    from dclip.export import run_capcut
+
+    _board(video, skip=True)
+    with pytest.raises(UserError, match="không có clip"):
+        run_capcut(video, cfg, log=lambda m: None, running=lambda: False)
+    assert read_state(video)["steps"]["capcut"]["status"] == "loi"

@@ -15,7 +15,7 @@ from dclip.jobs import UNEXPECTED, Job, Jobs
 from dclip.log import get_logger
 from dclip.outline import run_outline
 from dclip.publish import run_publish
-from dclip.videos import STEP_NAMES, STEPS, Video, read_state, set_step, stops_after
+from dclip.videos import STEP_NAMES, STEPS, Video, mark_later_stale, read_state, set_step, stops_after
 from dclip.voice import run_voice
 
 _log = get_logger("steps")
@@ -85,10 +85,21 @@ def approve(v: Video, step: str) -> None:
     """Chủ kênh duyệt bước đang chờ (bảng dựng): đánh dấu xong để chạy tiếp không làm lại bước đó."""
     if step not in APPROVABLE or not v.path(APPROVABLE[step]).is_file():
         raise UserError("Bước này chưa có gì để duyệt.")
+    if step == "edit":
+        from dclip.edit import NO_CLIP_ON_BOARD, board_clip_count
+
+        if board_clip_count(v) == 0:
+            raise UserError(NO_CLIP_ON_BOARD)
     set_step(v, step, "xong")
 
 
 def next_step(v: Video) -> str | None:
+    """Bước đầu tiên chưa xong. Thư mục clip có file mới chưa nhận thì quay về Nhận clip (và các bước sau
+    thành cần chạy lại), để ▶ Chạy tiếp không bỏ qua clip vừa tải."""
+    from dclip.clips import waiting_files
+
+    if read_state(v)["steps"]["clips"]["status"] == "xong" and waiting_files(v):
+        mark_later_stale(v, "outline")
     state = read_state(v)["steps"]
     return next((s for s in STEPS if state[s]["status"] != "xong"), None)
 

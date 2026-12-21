@@ -58,6 +58,15 @@ def _next_id(clips: list[dict]) -> str:
     return f"k{(max(nums) if nums else 0) + 1:02d}"
 
 
+def waiting_files(v: Video) -> list[str]:
+    """File video trong thư mục clip mà chưa có trong danh sách clip (vừa tải về, chưa Nhận clip)."""
+    if not v.clips_dir.is_dir():
+        return []
+    known = {c["file"] for c in read_index(v)["clips"]}
+    return sorted(p.name for p in v.clips_dir.iterdir()
+                  if p.is_file() and p.suffix.lower() in media.VIDEO_EXTS and f"clips/{p.name}" not in known)
+
+
 def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe=whisper.transcribe,
                sheet=media.contact_sheet, stop=None) -> dict:
     """Thêm clip mới vào clips/index.json rồi đọc thông số, chép lời, vẽ bảng khung hình cho clip chưa xong."""

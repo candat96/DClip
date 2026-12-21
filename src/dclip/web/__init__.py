@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from dclip import brand, browse, fetch, graphics, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
-from dclip.clips import read_index, save_index, work_dir
+from dclip.clips import read_index, save_index, waiting_files, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
 from dclip.edit import read_edit, rewrite_segment, save_edit, stats
 from dclip.errors import UserError
@@ -445,8 +445,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         missing = [{"id": s["id"], "describe": s.get("describe", ""),
                     "search": [{"query": q, "links": search_links(q)} for q in s.get("queries", [])]}
                    for s in all_slots(outline) if s["id"] not in used]
-        waiting = sorted(p.name for p in v.clips_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS
-                         and f"clips/{p.name}" not in {c["file"] for c in index["clips"]})
+        waiting = waiting_files(v)
         vi_slots = (vi.read(v) or {}).get("slots") or {}
         slots = [{"id": s["id"], "describe": s.get("describe", ""), "describe_vi": vi_slots.get(s["id"], ""),
                   "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]

@@ -76,6 +76,20 @@ def usable_clips(clips: dict) -> dict[str, dict]:
     return {c["id"]: c for c in clips.get("clips", []) if c.get("status") == "da-xem" and not c.get("skip")}
 
 
+NO_CLIP_ON_BOARD = ("Bảng dựng không có clip nào dùng được (clip chưa được nhận, hoặc đã bị bỏ hết). "
+                    "Sang thẻ Clip bấm ⤓ Nhận clip & AI xem, rồi để AI viết lại bảng dựng.")
+
+
+def board_clip_count(v: Video) -> int:
+    """Số đoạn clip trên bảng dựng mà clip còn dùng được."""
+    from dclip.clips import read_index
+
+    edit = read_json(v.path("edit.json")) or {}
+    ok = usable_clips(read_index(v))
+    return sum(1 for s in edit.get("segments") or [] if isinstance(s, dict) and s.get("kind") == "clip"
+               and str(s.get("clip")) in ok)
+
+
 def _num(value, default: float = 0.0) -> float:
     try:
         return float(value)
