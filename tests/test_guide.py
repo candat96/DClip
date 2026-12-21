@@ -71,7 +71,11 @@ def test_capcut_open_asks_to_close_it(video):
 
 
 def test_all_done_points_to_capcut_preview_and_publish(video):
+    from dclip import preview
+
     _done(video, "outline", "clips", "edit", "voice", "capcut")
+    video.path(preview.FILE).write_bytes(b"x")
+    write_json_atomic(video.path(preview.META), {"made_at": "t", "fingerprint": preview._fingerprint(video)})
     a = next_action(video)
     assert a["tone"] == "done" and a["primary"]["do"] == "open-capcut"
     assert {s["do"] for s in a["secondary"]} >= {"tab:preview", "tab:publish"}
@@ -82,3 +86,15 @@ def test_every_action_has_plain_vietnamese_title_and_detail(video):
         set_step(video, "outline", status)
         a = next_action(video)
         assert a["title"] and a["detail"] and a["primary"]["label"]
+
+
+def test_done_but_preview_old_offers_a_new_preview(video):
+    from dclip import preview
+
+    _done(video, "outline", "clips", "edit", "voice", "capcut")
+    write_json_atomic(video.path("edit.json"), {"segments": []})
+    video.path(preview.FILE).write_bytes(b"x")
+    write_json_atomic(video.path(preview.META), {"made_at": "2026-12-20T09:57:07", "fingerprint": "cu", "seconds": 1})
+    a = next_action(video)
+    assert a["tone"] == "done" and a["primary"]["do"] == "preview" and "cũ" in a["detail"]
+    assert any(s["do"] == "open-capcut" for s in a["secondary"])

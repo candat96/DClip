@@ -334,7 +334,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         return {"video": v.to_json(), "state": read_state(v), "job": job.to_json() if job else None,
                 "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
                 "next": next_step(v), "vi": vi.read(v),
-                "action": next_action(v, running=bool(job and job.status in ("cho", "chay")))}
+                "action": next_action(v, running=bool(job and job.status in ("cho", "chay"))),
+                "preview": preview.read_preview(v)}
 
     @app.get("/api/channels/{cid}/videos/{vid}/vi")
     def get_vi(cid: str, vid: str) -> Any:

@@ -38,6 +38,17 @@ def next_action(v: Video, *, running: bool = False) -> dict:
 
     step = next_step(v)
     if step is None:
+        from dclip.preview import read_preview
+
+        pv = read_preview(v)
+        if not pv.get("ready") or pv.get("stale"):
+            old = ("Bản xem thử trong app là bản cũ, ghép từ bảng dựng trước. " if pv.get("ready")
+                   else "Chưa có bản xem thử trong app. ")
+            return _act("done", None, "✅ Xong cả 5 bước: bản nháp đã nằm trong CapCut",
+                        old + "Bấm để ghép bản xem thử mới từ bảng dựng hiện tại (vài phút, máy tự ghép, không tốn AI), "
+                        "hoặc mở thẳng CapCut.",
+                        _btn("🎬 Ghép bản xem thử mới", "preview"),
+                        _btn("Mở CapCut", "open-capcut"), _btn("Đăng: tiêu đề & mô tả", "tab:publish"))
         return _act("done", None, "✅ Xong cả 5 bước: bản nháp đã nằm trong CapCut",
                     f"Mở CapCut, chọn bản nháp “{v.id}-dclip”, xem lại, chỉnh nếu cần rồi xuất video. "
                     "Tiêu đề, mô tả, thẻ để đăng YouTube nằm ở thẻ Đăng.",

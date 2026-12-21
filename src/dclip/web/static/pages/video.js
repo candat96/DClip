@@ -77,7 +77,8 @@ export async function render(root, vid, tab) {
         h("span", { class: `badge ${st.status}` }, STATUS_ICON[st.status] || "", " ", STATUS[st.status] || st.status));
     }), h("button", { class: `step extra${current === "preview" ? " on" : ""}`, onclick: () => showTab("preview") },
       h("span", { class: "n" }, "Duyệt nhanh"), h("span", { class: "name" }, "🎬 Xem thử"),
-      h("span", { class: "badge" }, "xem trong app")),
+      h("span", { class: `badge${data.preview && data.preview.stale ? " can-chay-lai" : ""}` },
+        !data.preview || !data.preview.ready ? "chưa ghép" : data.preview.stale ? "↻ bản cũ" : "✓ mới nhất")),
     h("button", { class: `step extra${current === "publish" ? " on" : ""}`, onclick: () => showTab("publish") },
       h("span", { class: "n" }, "Sau cùng"), h("span", { class: "name" }, "Đăng"),
       h("span", { class: "badge" }, "tiêu đề · mô tả")));
@@ -112,6 +113,15 @@ export async function render(root, vid, tab) {
   async function doAction(what, btn) {
     if (what.startsWith("tab:")) { showTab(what.slice(4)); tabBox.scrollIntoView({ behavior: "smooth" }); return; }
     if (what === "stop") return stop();
+    if (what === "preview") {
+      if (btn) btn.disabled = true;
+      if (await act(() => api("POST", `${base}/preview`), "Đang ghép bản xem thử… Xem tiến độ ở Nhật ký.")) {
+        showTab("preview");
+      }
+      actionSig = null;
+      poll(true);
+      return;
+    }
     if (what === "open-capcut") { await act(() => api("POST", "/api/open-capcut"), "Đang mở CapCut…"); return; }
     if (what === "approve" && tabState.dirty) {
       toast("Bảng dựng có thay đổi chưa lưu. Bấm 💾 Lưu ở dưới trước, rồi bấm Duyệt.", "err");
