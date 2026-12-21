@@ -494,3 +494,29 @@ def test_vietnamese_version_of_topic_and_slots(cfg):
 def test_video_page_says_what_to_do_next(client, video_url):
     a = client.get(video_url).json()["action"]
     assert a["primary"]["do"] == "continue" and a["title"] and a["detail"]
+
+
+def test_delete_video_moves_it_to_the_recycle_bin(cfg, tmp_path):
+    trashed = []
+    app = create_app(cfg, fakes={"trash": lambda p: trashed.append(p)})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "Chủ đề", "links": "", "notes": ""}).json()
+        folder = c.get(f"/api/channels/{ch['id']}/videos/{v['id']}").json()["folder"]
+        assert c.delete(f"/api/channels/{ch['id']}/videos/{v['id']}").json() == {"ok": True, "trash": True}
+        assert [str(p) for p in trashed] == [folder]
+
+
+def test_delete_refused_while_the_video_is_running(cfg, tmp_path):
+    import threading
+
+    gate = threading.Event()
+    app = create_app(cfg, fakes={"trash": lambda p: None})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "Chủ đề", "links": "", "notes": ""}).json()
+        st = app.state.dclip
+        st.jobs.submit(ch["id"], f"{ch['id']}/{v['id']}", lambda j: gate.wait(5), log_path=tmp_path / "l.txt", title="t")
+        r = c.delete(f"/api/channels/{ch['id']}/videos/{v['id']}")
+        assert r.status_code == 400 and "đang chạy" in r.json()["error"]
+        gate.set()

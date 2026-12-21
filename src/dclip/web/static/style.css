@@ -226,3 +226,4 @@ h1.en-title { font-size: .95rem; font-weight: 500; color: var(--muted); margin: 
 button.big { font-size: 1.05rem; padding: .6rem 1.2rem; }
 .step.here { border-color: #d97706; box-shadow: 0 0 0 2px #fde7c2; }
 .here-tag { color: #b45309; font-size: .72rem; }
+button.ghost.danger { color: #b91c1c; }

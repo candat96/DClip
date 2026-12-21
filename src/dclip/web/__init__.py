@@ -48,6 +48,23 @@ def open_path(path: Path) -> None:
     os.startfile(str(path))  # noqa: S606 — chỉ mở đường dẫn trong thư mục dữ liệu của app
 
 
+def to_recycle_bin(path: Path) -> None:
+    """Đưa thư mục vào Thùng rác của Windows (khôi phục được), không xoá hẳn."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+    op = SHFILEOPSTRUCTW(None, 3, str(Path(path).resolve()) + "\0\0", None,
+                         0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)  # ALLOWUNDO|NOCONFIRMATION|SILENT|NOERRORUI
+    code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if code != 0 or op.fAnyOperationsAborted or Path(path).exists():
+        raise UserError(f"Không đưa được thư mục vào Thùng rác (mã {code}). Đóng file/thư mục đang mở trong video đó rồi thử lại.")
+
+
 def _safe_name(name: str) -> str:
     base = Path(str(name or "").replace("\\", "/")).name
     base = _NAME_BAD.sub("_", base).strip(" .")
@@ -336,6 +353,19 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                 "next": next_step(v), "vi": vi.read(v),
                 "action": next_action(v, running=bool(job and job.status in ("cho", "chay"))),
                 "preview": preview.read_preview(v)}
+
+    @app.delete("/api/channels/{cid}/videos/{vid}")
+    def delete_video(cid: str, vid: str) -> dict:
+        """Xoá video: đưa cả thư mục video (clip, giọng, bảng dựng…) vào Thùng rác. Bản nháp CapCut không đụng tới."""
+        v = video(cid, vid)
+        job = st.jobs.get(job_key(v))
+        if job is not None and job.status in ("cho", "chay"):
+            raise UserError("Video đang chạy một bước. Bấm ⏸ Tạm dừng, đợi dừng hẳn rồi xoá.")
+        if any(k[0] == str(v.folder) for k in list(st.fetcher.searching)) or st.fetcher.items.get(str(v.folder)) and any(
+                i.get("status") == "dang-tai" for i in st.fetcher.items[str(v.folder)]):
+            raise UserError("Video đang tìm hoặc tải clip. Bấm ⏹ Dừng tìm hoặc đợi tải xong rồi xoá.")
+        (st.fakes.get("trash") or to_recycle_bin)(v.folder)
+        return {"ok": True, "trash": True}
 
     @app.get("/api/channels/{cid}/videos/{vid}/vi")
     def get_vi(cid: str, vid: str) -> Any:

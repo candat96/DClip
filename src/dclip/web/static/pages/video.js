@@ -48,7 +48,8 @@ export async function render(root, vid, tab) {
     h("div", { class: "row between" }, h("div", { class: "grow" }, viBox, title,
       h("p", { class: "muted small" }, `${data.video.id} · thư mục: ${data.folder}`)),
       data.video.auto ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
-      h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề")),
+      h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề"),
+      h("button", { class: "ghost danger", onclick: () => removeVideo() }, "🗑 Xoá video")),
     actionBox,
     strip,
     azBox,
@@ -165,6 +166,14 @@ export async function render(root, vid, tab) {
       v.hint ? h("span", { class: "muted" }, ` · hướng gợi ý: ${v.hint}`) : null,
       v.notes ? h("details", { class: "small" }, h("summary", {}, "Ghi chú của AI về chủ đề (tiếng Anh)"),
         h("p", { style: { whiteSpace: "pre-wrap", margin: ".3rem 0 0" } }, v.notes)) : null));
+  }
+
+  async function removeVideo() {
+    const ok = await confirmBox("Xoá video",
+      "Đưa cả video này (dàn ý, clip đã tải, giọng, bảng dựng, bản xem thử) vào Thùng rác của Windows. "
+      + "Lỡ tay thì mở Thùng rác, chọn thư mục video rồi bấm Khôi phục. Bản nháp trong CapCut vẫn giữ nguyên.", "🗑 Xoá video");
+    if (!ok) return;
+    if (await act(() => api("DELETE", base), "Đã đưa video vào Thùng rác.")) location.hash = "#/videos";
   }
 
   async function newTopic() {
