@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as html_lib
+import io
 import math
 import re
 
@@ -26,6 +27,19 @@ def page_text(raw_html: str) -> str:
     text = _DROP.sub(" ", raw_html)
     text = _TAG.sub(" ", text)
     return html_lib.unescape(text)
+
+
+def pdf_text(data: bytes) -> str | None:
+    """Chữ trong file PDF (báo cáo của Fed, SSA…); None khi file hỏng, bị khoá hoặc chỉ là ảnh quét."""
+    from pypdf import PdfReader
+
+    try:
+        text = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages)
+    except Exception as exc:  # noqa: BLE001 - PDF hỏng đủ kiểu, coi như không mở được
+        log.info("Không đọc được PDF: %s", exc)
+        return None
+    text = re.sub(r"(?<=[a-z])-\s*\n\s*(?=[a-z])", "", text)  # chữ bị ngắt dòng: in-/spected
+    return text if text.strip() else None
 
 
 def words(text: str) -> list[str]:
@@ -58,16 +72,27 @@ def quote_found(quote: str, text: str) -> bool:
     return False
 
 
-def check_fact(fact: dict, *, http: httpx.Client) -> str:
-    """`da-kiem` | `chua-khop` | `khong-mo-duoc`."""
-    url = (fact.get("url") or "").strip()
-    if not url.startswith(("http://", "https://")):
-        return "khong-mo-duoc"
+def source_text(url: str, *, http: httpx.Client) -> str | None:
+    """Chữ của trang nguồn (web hay PDF); None khi không mở được."""
     try:
         resp = http.get(url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=20,
                         follow_redirects=True)
         resp.raise_for_status()
     except httpx.HTTPError as exc:
         log.info("Không mở được %s: %s", url, exc)
+        return None
+    return pdf_text(resp.content) if resp.content[:1024].lstrip().startswith(b"%PDF-") else page_text(resp.text)
+
+
+def check_fact(fact: dict, *, http: httpx.Client, pages: dict[str, str | None] | None = None) -> str:
+    """`da-kiem` | `chua-khop` | `khong-mo-duoc`. `pages` nhớ chữ của nguồn đã mở, để nhiều số cùng nguồn chỉ tải một lần."""
+    url = (fact.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
         return "khong-mo-duoc"
-    return "da-kiem" if quote_found(fact.get("quote") or "", page_text(resp.text)) else "chua-khop"
+    pages = {} if pages is None else pages
+    if url not in pages:
+        pages[url] = source_text(url, http=http)
+    text = pages[url]
+    if text is None:
+        return "khong-mo-duoc"
+    return "da-kiem" if quote_found(fact.get("quote") or "", text) else "chua-khop"

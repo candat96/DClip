@@ -162,9 +162,10 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
     log(f"Dàn ý có {len(outline['chapters'])} chương, {len(all_slots(outline))} chỗ cần clip, {len(facts)} số liệu.")
     own = http is None
     http = http or httpx.Client(headers={"User-Agent": UA})
+    pages: dict[str, str | None] = {}
     try:
         for f in facts:
-            f["check"] = check_fact(f, http=http)
+            f["check"] = check_fact(f, http=http, pages=pages)
             log(f"Số liệu {f['id']} ({f['source_name']}): {f['check']}")
     finally:
         if own:

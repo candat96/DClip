@@ -16,7 +16,7 @@ def main(work: Path) -> int:
     from dclip.tools import tools_dir, use_bundled, whisper_model
 
     use_bundled()
-    import av, ctranslate2, curl_cffi, numpy, onnxruntime, sqlite3, ssl, yt_dlp  # noqa: E401, F401
+    import av, ctranslate2, curl_cffi, numpy, onnxruntime, pypdf, sqlite3, ssl, yt_dlp  # noqa: E401, F401
     from curl_cffi import requests as _requests  # noqa: F401
     from fastapi.testclient import TestClient
 
