@@ -257,7 +257,7 @@ def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, 
         return index
     size = max(1, int(cfg.raw["ai"].get("inspect_batch") or 4))
     system, task = prompts.load("inspect")
-    system = prompts.fill(system, style=v.channel.style())
+    system = prompts.fill(system, style=v.channel.ai_style())
     slots = _slots_text(v)
     batches = [todo[i:i + size] for i in range(0, len(todo), size)]
     for n, batch in enumerate(batches, start=1):

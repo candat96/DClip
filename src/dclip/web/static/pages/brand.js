@@ -1,5 +1,5 @@
 // Thẻ "Bộ nhận diện kênh" ở trang Kênh: ảnh đại diện, ảnh bìa, hình mờ để tải lên YouTube, và chữ để dán khi tạo kênh.
-import { act, api, h, toast } from "../app.js";
+import { act, add, api, h, toast } from "../app.js";
 
 const copy = async (text) => {
   try { await navigator.clipboard.writeText(text); toast("Đã chép.", "ok"); }
@@ -44,7 +44,8 @@ export async function brandCard(ch) {
           h("figcaption", {}, h("b", {}, label), h("span", { class: "muted small" }, ` · ${size}`),
             h("a", { class: "small", href: data.files[key], download: "" }, " ⤓ Tải")))
       : null;
-    card.replaceChildren(
+    card.replaceChildren();
+    add(card,
       h("div", { class: "row between" }, h("h2", {}, "🪪 Bộ nhận diện kênh"),
         h("div", { class: "row" }, redraw,
           h("button", { class: "ghost", onclick: () => act(() => api("POST", `${base}/open-folder`)) }, "📂 Mở thư mục"))),

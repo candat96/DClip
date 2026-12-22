@@ -283,3 +283,41 @@ def test_collect_stops_waiting_after_the_limit_when_nothing_shows():
                        clock=lambda: clock["t"]) == []
     assert 28 <= clock["t"] <= 34
     assert _by(conn, "Target.closeTarget")
+
+
+def _tab(conn, cdp, tid, sid):
+    """Tab vừa mở bằng open_tab: trình duyệt trả lời, DClip gắn nút vào."""
+    create = _by(conn, "Target.createTarget")[-1]
+    cdp.handle(json.dumps({"id": create["id"], "result": {"targetId": tid}}))
+    cdp.handle(json.dumps({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": tid, "type": "page", "url": ""}}}))
+    cdp.handle(json.dumps({"id": _by(conn, "Target.attachToTarget")[-1]["id"], "result": {"sessionId": sid}}))
+
+
+def _click(cdp, sid, n):
+    cdp.handle(json.dumps({"method": "Runtime.bindingCalled", "sessionId": sid, "params": {
+        "name": browse.BINDING, "payload": json.dumps({"url": f"https://www.tiktok.com/@a/video/{n}"})}}))
+
+
+def test_each_tab_sends_clips_to_the_video_it_was_opened_for(tmp_path, monkeypatch):
+    """Hai kênh chạy song song dùng chung một cửa sổ TikTok: tab của kênh nào thì clip về kênh đó."""
+    prof = tmp_path / "hs"
+    prof.mkdir()
+    (prof / "DevToolsActivePort").write_text("6000\n/devtools/browser/old\n")
+    conn, got = FakeConn(), []
+    kw = {"profile": prof, "connect": lambda url, **k: conn, "listen": False}
+    browse.close_all()
+    w = browse.open_window("https://www.tiktok.com/a", slot="s1", on_pick=lambda u, s, *_: got.append(("A", s)) or "ok", **kw)
+    _tab(conn, w.cdp, "TA", "SA")
+    browse.open_window("https://www.tiktok.com/b", slot="s2", on_pick=lambda u, s, *_: got.append(("B", s)) or "ok", **kw)
+    _tab(conn, w.cdp, "TB", "SB")
+    monkeypatch.setattr(browse.Cdp, "collect", lambda self, url, **k: [])
+    browse.collect_tiktok("x", on_pick=lambda u, s, *_: got.append(("C", s)) or "ok", **kw)  # kênh thứ ba tìm ở tab nền
+    _click(w.cdp, "SA", 123456789)
+    _click(w.cdp, "SB", 123456780)
+    # tab mở ra từ một tab khác (bấm vào video) thuộc cùng kênh với tab đó
+    w.cdp.handle(json.dumps({"method": "Target.targetCreated", "params": {"targetInfo": {
+        "targetId": "TA2", "type": "page", "url": "", "openerId": "TA"}}}))
+    w.cdp.handle(json.dumps({"id": _by(conn, "Target.attachToTarget")[-1]["id"], "result": {"sessionId": "SA2"}}))
+    _click(w.cdp, "SA2", 123456781)
+    browse.close_all()
+    assert got == [("A", "s1"), ("B", "s2"), ("A", "s1")]

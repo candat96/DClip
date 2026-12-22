@@ -18,8 +18,8 @@ Search the web for what Americans are talking about and filming on TikTok right 
 - is a concrete story ordinary Americans are filming themselves about on TikTok, Reels or Shorts right now, so the owner can find 15+ real clips;
 - has at least one recent, dated, checkable source (news report, regulator, court filing, company statement) from the last few months;
 - has two sides (people angry and people who defend it or think it is fine);
-- touches many kinds of households across several states (the big picture), not only one narrow group;
-- is not about the same group of people as the channel's last topic;
+- is clearly inside this channel's own niche as the style book describes it (when it names none, go by the channel's name and the topics it already made);
+- is about a different story and different people than the channel's last topic;
 - fits the style book and is not mainly about politics, religion or a single private person.
 
 Return JSON:

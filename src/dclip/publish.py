@@ -52,7 +52,7 @@ def run_publish(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
     prompt = prompts.fill(task, topic=v.topic, angle=outline.get("angle", ""), narration=narration or "(no narration)")
     log("AI đang viết tiêu đề, chữ thumbnail và mô tả…")
     raw = ask_step(cfg, "publish", log=log, ask=ask, prompt=prompt,
-                   system=prompts.fill(system, style=v.channel.style()), schema=PUBLISH_SCHEMA)
+                   system=prompts.fill(system, style=v.channel.ai_style()), schema=PUBLISH_SCHEMA)
     titles = [t.strip() for t in raw.get("titles") or [] if str(t).strip()]
     if v.title.strip():  # tiêu đề chủ kênh tự đặt luôn đứng đầu
         titles = [v.title.strip()] + [t for t in titles if t.lower() != v.title.strip().lower()]

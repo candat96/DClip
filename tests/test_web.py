@@ -550,3 +550,11 @@ def test_machine_check_route(client):
     rows = client.get("/api/machine").json()
     assert {"ffmpeg", "whisper", "claude", "capcut", "browser", "voice"} <= {r["id"] for r in rows}
     assert all(set(r) == {"id", "name", "ok", "detail", "fix"} for r in rows)
+
+
+def test_channel_niche_can_be_set_and_changed(client):
+    ch = client.post("/api/channels", json={"name": "Kênh B", "niche": "chuyện đi làm"}).json()
+    assert ch["niche"] == "chuyện đi làm"
+    out = client.put(f"/api/channels/{ch['id']}", json={"niche": " thú cưng "}).json()
+    assert out["niche"] == "thú cưng"
+    assert "thú cưng" not in client.get(f"/api/channels/{ch['id']}/style").json()["text"]

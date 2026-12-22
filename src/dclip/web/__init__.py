@@ -207,7 +207,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
 
     @app.post("/api/channels")
     def post_channel(body: dict) -> dict:
-        return create_channel(st.cfg, str(body.get("name") or "")).to_json()
+        return create_channel(st.cfg, str(body.get("name") or ""), niche=str(body.get("niche") or "")).to_json()
 
     @app.get("/api/channels/{cid}")
     def get_channel(cid: str) -> dict:
@@ -265,6 +265,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             if not name:
                 raise UserError("Nhập tên kênh.")
             ch.name = name
+        if "niche" in body:
+            ch.niche = str(body["niche"] or "").strip()
         if isinstance(body.get("voice"), dict):
             voice = {**ch.voice, **body["voice"]}
             if voice.get("provider") not in ("ai33", "minimax", "upload"):

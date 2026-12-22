@@ -109,7 +109,7 @@ def pick_topic(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn 
                           done="\n".join(f"- {t}" for t in done) or "(none yet)")
     log("AI đang tìm tin mới để chọn chủ đề…")
     raw = ask_step(cfg, "topic", log=log, ask=ask, prompt=prompt,
-                   system=prompts.fill(system, style=v.channel.style()), schema=TOPIC_SCHEMA,
+                   system=prompts.fill(system, style=v.channel.ai_style()), schema=TOPIC_SCHEMA,
                    tools=("WebSearch", "WebFetch"))
     topic = str(raw.get("topic") or "").strip()
     if not topic:
@@ -155,7 +155,7 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
                           script=OWN_SCRIPT_NOTE.format(script=script) if script else "")
     log("AI đang nghiên cứu chủ đề và lập dàn ý (có thể mất vài phút)…")
     raw = ask_step(cfg, "outline", log=log, ask=ask, prompt=prompt,
-                   system=prompts.fill(system, style=v.channel.style()), schema=OUTLINE_SCHEMA,
+                   system=prompts.fill(system, style=v.channel.ai_style()), schema=OUTLINE_SCHEMA,
                    tools=("WebSearch", "WebFetch"))
     outline = normalize(raw, v.topic)
     facts = all_facts(outline)

@@ -437,7 +437,7 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
         system, task = prompts.load("edit")
         prompt = prompts.fill(task, thesis=" ".join(outline.get("thesis", [])), **values)
     log(f"AI đang viết bảng dựng từ {len(ok)} clip ({material:.1f} phút)…")
-    raw = ask_step(cfg, "edit", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.style()),
+    raw = ask_step(cfg, "edit", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
                    schema=EDIT_SCHEMA)
     edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
     edit["warnings"] = warnings + problems
@@ -499,7 +499,7 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
                           segments=compact, segment=json.dumps(edit["segments"][idx], ensure_ascii=False),
                           note=note.strip() or "(no note — just make it better)")
     log(f"AI viết lại đoạn {segment_id}…")
-    raw = ask_step(cfg, "rewrite", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.style()),
+    raw = ask_step(cfg, "rewrite", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
                    schema=REWRITE_SCHEMA)
     new = dict(raw.get("segment") or {})
     new["id"] = segment_id
@@ -530,7 +530,7 @@ def review_board(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None) -
     prompt = prompts.fill(task, topic=v.topic, angle=outline.get("angle", ""), facts=_facts_text(outline),
                           clips=_clips_text(v, ok), segments=compact)
     log("AI đang soát lại lời bình…")
-    raw = ask_step(cfg, "review", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.style()),
+    raw = ask_step(cfg, "review", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
                    schema=REVIEW_SCHEMA)
     by_id = {s["id"]: s for s in edit["segments"] if s.get("kind") == "narration"}
     review, notes = [], []

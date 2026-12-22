@@ -154,9 +154,11 @@ function drawChannelSelect() {
 }
 
 export async function newChannel() {
-  const out = await ask("Kênh mới", [{ name: "name", label: "Tên kênh", placeholder: "Ví dụ: Fed Up America" }], "Tạo kênh");
+  const out = await ask("Kênh mới", [{ name: "name", label: "Tên kênh", placeholder: "Ví dụ: Fed Up America" },
+    { name: "niche", label: "Kênh làm về chủ đề gì? (viết tiếng Việt được, đổi sau ở trang Kênh)", type: "textarea", rows: 3,
+      placeholder: "Ví dụ: chuyện đi làm ở Mỹ: sa thải, lương, ca kíp, sếp và nhân viên" }], "Tạo kênh");
   if (!out) return null;
-  const ch = await act(() => api("POST", "/api/channels", { name: out.name }), "Đã tạo kênh.");
+  const ch = await act(() => api("POST", "/api/channels", { name: out.name, niche: out.niche }), "Đã tạo kênh.");
   if (!ch) return null;
   await loadChannels();
   setChannel(ch.id);
@@ -202,7 +204,7 @@ export async function route() {
 function drawNoChannel(root) {
   root.append(h("section", { class: "empty card" },
     h("h1", {}, "Chào bạn"),
-    h("p", {}, "Tạo kênh đầu tiên để bắt đầu. Mỗi kênh có giọng đọc, màu và sổ phong cách riêng."),
+    h("p", {}, "Tạo kênh đầu tiên để bắt đầu. Mỗi kênh có chủ đề, giọng đọc, màu và sổ phong cách riêng."),
     h("button", { class: "primary", onclick: newChannel }, "＋ Tạo kênh")));
 }
 

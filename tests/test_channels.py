@@ -53,3 +53,13 @@ def test_load_channel_unknown_raises_user_error(cfg):
 
     with pytest.raises(UserError):
         load_channel(cfg, "khongco")
+
+
+def test_channel_niche_is_saved_and_leads_the_style_the_ai_reads(cfg):
+    ch = create_channel(cfg, "Work Shift", niche="  Chuyện đi làm ở Mỹ: sa thải, lương, ca kíp  ")
+    again = load_channel(cfg, ch.id)
+    assert again.niche == "Chuyện đi làm ở Mỹ: sa thải, lương, ca kíp"
+    assert again.niche in again.ai_style() and again.ai_style().endswith(again.style())
+    assert again.niche not in again.style()  # sổ phong cách trên đĩa giữ nguyên
+    plain = create_channel(cfg, "Không chủ đề")
+    assert plain.niche == "" and plain.ai_style() == plain.style()

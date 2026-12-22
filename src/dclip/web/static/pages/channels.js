@@ -14,6 +14,7 @@ export async function render(root) {
 
   const f = {
     name: h("input", { type: "text", value: ch.name }),
+    niche: h("textarea", { rows: 3, value: ch.niche || "", placeholder: "Ví dụ: chuyện đi làm ở Mỹ: sa thải, lương, ca kíp, sếp và nhân viên" }),
     provider: h("select", {}, [["ai33", "ai33.pro"], ["minimax", "MiniMax"], ["upload", "Tự thu, tải file lên"]].map(([v, t]) => h("option", { value: v }, t))),
     voice_id: h("input", { type: "text", value: ch.voice.voice_id || "", placeholder: "Mã giọng, ví dụ minimax_…" }),
     speed: h("input", { type: "number", step: "0.05", min: "0.5", max: "1.5", value: ch.voice.speed ?? 1 }),
@@ -34,6 +35,7 @@ export async function render(root) {
   async function save() {
     const body = {
       name: f.name.value,
+      niche: f.niche.value,
       voice: { provider: f.provider.value, voice_id: f.voice_id.value, speed: parseFloat(f.speed.value) || 1 },
       brand: { accent: f.accent.value.toUpperCase(), font: f.font.value, freeze: f.freeze.value },
       rivals: f.rivals.value.split("\n").map((x) => x.trim()).filter(Boolean),
@@ -56,6 +58,7 @@ export async function render(root) {
     h("h1", {}, "Kênh"),
     h("p", { class: "muted" }, `Thư mục: kenh/${ch.slug}`),
     h("div", { class: "card" }, h("h2", {}, "Chung"),
+      field("Chủ đề của kênh", f.niche, "Viết tiếng Việt được. AI chỉ chọn chủ đề và dựng video trong phạm vi này. Để trống thì AI theo sổ phong cách ở cuối trang."),
       h("div", { class: "grid2" },
         field("Tên kênh", f.name),
         field("Độ dài mục tiêu (phút)", h("div", { class: "row" }, f.min, "đến", f.max)),

@@ -38,6 +38,12 @@ Lệnh khác:
 
 Khoá API (ai33, MiniMax) dán ở trang **Cài đặt**. DClip lưu vào `.env` và không bao giờ hiện lại giá trị.
 
+## Nhiều kênh
+
+Mỗi kênh có chủ đề, giọng, màu, sổ phong cách và video riêng. Chủ đề khai lúc tạo kênh, đổi ở trang **Kênh** (viết tiếng Việt được).
+Các kênh chạy song song; trong một kênh thì các bước chạy lần lượt. Chép lời và tìm TikTok dùng chung nên xếp hàng giữa các kênh.
+Trong cửa sổ TikTok, tab mở từ video nào thì clip tải về video đó.
+
 ## Kịch bản và giọng của bạn
 
 Trong hộp **Video mới**, bạn có thể đổi hai mục sau:

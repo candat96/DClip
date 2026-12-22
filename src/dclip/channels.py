@@ -39,6 +39,7 @@ class Channel:
     target_minutes: list[int] = field(default_factory=lambda: [18, 22])
     disclaimer: str = DEFAULT_DISCLAIMER
     stop_after: list[str] = field(default_factory=lambda: ["outline", "edit"])
+    niche: str = ""  # kênh làm về chủ đề gì (chủ kênh viết tiếng Việt hay tiếng Anh đều được)
     created: str = ""
 
     @property
@@ -55,6 +56,14 @@ class Channel:
         except FileNotFoundError:
             return DEFAULT_STYLE.read_text(encoding="utf-8")
 
+    def ai_style(self) -> str:
+        """Sổ phong cách AI đọc: chủ đề riêng của kênh (nếu có) đứng đầu, rồi tới style.md."""
+        if not self.niche:
+            return self.style()
+        return ("# This channel's niche\n\nWritten by the owner, maybe in Vietnamese; it wins over anything below. "
+                "Every topic, clip and line stays inside it. Your output language does not change.\n\n"
+                f"{self.niche}\n\n" + self.style())
+
     def to_json(self) -> dict:
         data = asdict(self)
         data.pop("folder")
@@ -70,7 +79,7 @@ def _from_json(data: dict, folder: Path) -> Channel:
     for key in ("voice", "brand"):
         merged = getattr(base, key)
         merged.update(data.get(key) or {})
-    for key in ("rivals", "target_minutes", "disclaimer", "stop_after", "created"):
+    for key in ("rivals", "target_minutes", "disclaimer", "stop_after", "niche", "created"):
         if key in data:
             setattr(base, key, data[key])
     return base
@@ -92,7 +101,7 @@ def list_channels(cfg: Config) -> list[Channel]:
     return sorted(out, key=lambda c: c.name.lower())
 
 
-def create_channel(cfg: Config, name: str) -> Channel:
+def create_channel(cfg: Config, name: str, *, niche: str = "") -> Channel:
     name = (name or "").strip()
     if not name:
         raise UserError("Nhập tên kênh.")
@@ -104,7 +113,7 @@ def create_channel(cfg: Config, name: str) -> Channel:
         slug = f"{base}-{n}"
     folder = root / slug
     folder.mkdir(parents=True)
-    ch = Channel(id=secrets.token_hex(4), name=name, slug=slug, folder=folder,
+    ch = Channel(id=secrets.token_hex(4), name=name, slug=slug, folder=folder, niche=(niche or "").strip(),
                  created=datetime.now().isoformat(timespec="seconds"))
     shutil.copyfile(DEFAULT_STYLE, ch.style_path)
     (folder / "video").mkdir()

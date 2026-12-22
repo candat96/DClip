@@ -437,3 +437,20 @@ def test_publish_keeps_owner_title_first(cfg, board_video):
     save_video(board_video)
     out = run_publish(board_video, cfg, log=lambda m: None, ask=lambda p, **k: AI_PUBLISH)
     assert out["titles"][0] == "My Own Title" and out["titles"][1:] == AI_PUBLISH["titles"][:4]
+
+
+def test_topic_prompt_follows_each_channels_own_niche(cfg):
+    from dclip.outline import pick_topic
+
+    seen = {}
+    for name, niche in (("Kênh nhà", "home insurance"), ("Kênh thú cưng", "chó mèo và phí thú y")):
+        ch = create_channel(cfg, name, niche=niche)
+        v = create_video(ch, "", [], "", today=date(2026, 12, 22), auto=True)
+
+        def ask(prompt, *, system="", _n=name, **kw):
+            seen[_n] = (prompt, system)
+            return AI_TOPIC
+        pick_topic(v, cfg, log=lambda m: None, ask=ask)
+    assert "home insurance" in seen["Kênh nhà"][1] and "thú y" not in seen["Kênh nhà"][1]
+    assert "thú y" in seen["Kênh thú cưng"][1] and "home insurance" not in seen["Kênh thú cưng"][1]
+    assert "households" not in seen["Kênh thú cưng"][0]  # hướng "toàn cảnh" là của riêng kênh tài chính

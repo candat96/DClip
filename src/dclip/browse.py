@@ -172,6 +172,7 @@ class Cdp:
         self.pending: dict[int, Callable[[dict], None]] = {}
         self.attached: set[str] = set()
         self.slot_of_target: dict[str, str] = {}
+        self.pick_of_target: dict[str, Callable[[str, str], str]] = {}  # tab → video (kênh) đã mở nó
         self.target_of_session: dict[str, str] = {}
         self.closed = False
 
@@ -237,12 +238,14 @@ class Cdp:
         self.send("Target.setDiscoverTargets", {"discover": True})
         self.send("Target.getTargets", then=lambda r: [self.attach(t) for t in r.get("targetInfos", [])])
 
-    def open_tab(self, url: str, *, slot: str) -> None:
+    def open_tab(self, url: str, *, slot: str, on_pick: Callable[[str, str], str] | None = None) -> None:
         self.slot = slot
+        self.on_pick = pick = on_pick or self.on_pick
 
         def remember(r: dict) -> None:
             if r.get("targetId"):
                 self.slot_of_target[r["targetId"]] = slot
+                self.pick_of_target[r["targetId"]] = pick
         self.send("Target.createTarget", {"url": url}, then=remember)
 
     def attach(self, info: dict) -> None:
@@ -252,6 +255,7 @@ class Cdp:
         self.attached.add(tid)
         opener = info.get("openerId")
         self.slot_of_target.setdefault(tid, self.slot_of_target.get(opener, self.slot) if opener else self.slot)
+        self.pick_of_target.setdefault(tid, self.pick_of_target.get(opener, self.on_pick) if opener else self.on_pick)
 
         def ready(r: dict) -> None:
             sid = r.get("sessionId")
@@ -289,13 +293,15 @@ class Cdp:
             return
         if not url:
             return
-        slot = self.slot_of_target.get(self.target_of_session.get(sid or "", ""), self.slot)
+        tid = self.target_of_session.get(sid or "", "")
+        slot = self.slot_of_target.get(tid, self.slot)
+        on_pick = self.pick_of_target.get(tid, self.on_pick)
         self.mark(url, "⏳ Đang gửi về DClip…", "busy", also=sid)
 
         def mark(text: str, state: str = "") -> None:
             self.mark(url, text, state, also=sid)
         try:
-            text = self.on_pick(url, slot, mark)
+            text = on_pick(url, slot, mark)
         except Exception as exc:  # noqa: BLE001 - báo lên nút, không làm sập cửa sổ
             logger.info("Gửi %s về DClip lỗi: %s", url, exc)
             text = "✗ Lỗi — xem DClip"
@@ -359,7 +365,6 @@ def _window(profile: Path, *, slot: str, on_pick: Callable[[str, str], str], lau
     with _lock:
         w = _windows.get(key)
         if w and w.alive():
-            w.cdp.on_pick = on_pick
             return w, False
         _windows.pop(key, None)
         old = read_port(profile)  # cửa sổ còn mở từ lần chạy DClip trước: nối lại, không mở trình duyệt mới
@@ -394,7 +399,7 @@ def open_window(url: str, *, profile: Path, slot: str, on_pick: Callable[[str, s
     """Mở `url` trong cửa sổ TikTok của DClip (tab mới nếu cửa sổ đã mở); bấm nút trên video → on_pick(link, ô)."""
     w, fresh = _window(profile, slot=slot, on_pick=on_pick, launch_url=url, **kw)
     if not fresh:
-        w.cdp.open_tab(url, slot=slot)
+        w.cdp.open_tab(url, slot=slot, on_pick=on_pick)
     return w
 
 
