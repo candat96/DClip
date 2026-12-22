@@ -236,3 +236,4 @@ button.ghost.danger { color: #b91c1c; }
 .sr-diff { font-size: .88rem; color: #444; }
 .sr-diff del { color: #b91c1c; }
 .sr-diff ins { color: #15803d; text-decoration: none; background: #dcfce7; }
+.machine-row { display: grid; grid-template-columns: 5rem 1fr; gap: .6rem; align-items: start; padding: .4rem 0; }

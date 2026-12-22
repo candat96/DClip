@@ -13,6 +13,16 @@ py -3.14 -m venv .venv
 .venv\Scripts\pip install -e .
 ```
 
+## Bộ cài cho máy khác
+
+```
+.venv\Scripts\python dong-goi\build_setup.py
+```
+
+Ra một file `dist\DClip-Setup-<phiên bản>.exe`, kèm sẵn Python, ffmpeg và mô hình chép lời. Không kèm `.env`, `config.yaml` hay dữ liệu kênh. Cách cài: `dong-goi\Huong-dan-cai-dat.html`.
+
+Trước mỗi bản mới, nâng `__version__` trong `src\dclip\__init__.py` và `version` trong `pyproject.toml`. Cần Inno Setup 6 (đặt biến `ISCC` nếu nó không ở chỗ quen).
+
 ## Mở app
 
 - Bấm đúp **`DClip.cmd`**. DClip mở trong cửa sổ riêng (Chrome, máy không có Chrome thì Edge), dữ liệu cửa sổ để trong `%LOCALAPPDATA%\DClip`.

@@ -544,3 +544,9 @@ def test_new_video_with_own_title_script_review_and_restore(cfg, tmp_path):
         assert got["review"]["changes"][0]["why_vi"] == "Hay hơn." and got["review"]["has_original"]
         assert c.post(f"{base}/script/restore").json()["script"] == "Old text here. Second line here."
         assert own.read_script(vid) == "Old text here. Second line here."
+
+
+def test_machine_check_route(client):
+    rows = client.get("/api/machine").json()
+    assert {"ffmpeg", "whisper", "claude", "capcut", "browser", "voice"} <= {r["id"] for r in rows}
+    assert all(set(r) == {"id", "name", "ok", "detail", "fix"} for r in rows)

@@ -86,8 +86,10 @@ def _load(model: str, device: str):
         _ensure_msvc_runtime()
         from faster_whisper import WhisperModel
 
+        from dclip.tools import whisper_model
+
         compute = "float16" if device == "cuda" else "int8"
-        _models[key] = WhisperModel(model, device=device, compute_type=compute)
+        _models[key] = WhisperModel(whisper_model(model), device=device, compute_type=compute)
     return _models[key]
 
 

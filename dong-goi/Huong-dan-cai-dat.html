@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Cài DClip lên máy khác</title>
+<style>
+body{font:16px/1.6 "Segoe UI",system-ui,sans-serif;color:#1c2430;max-width:760px;margin:2rem auto;padding:0 1.2rem}
+h1{font-size:1.6rem}h2{font-size:1.15rem;margin-top:1.8rem}
+code,pre{font-family:Consolas,monospace;background:#eef1f5;border-radius:4px}code{padding:.1rem .3rem}
+pre{padding:.6rem .8rem;overflow-x:auto}li{margin:.35rem 0}
+</style></head><body>
+<h1>Cài DClip lên máy khác</h1>
+<p>Cần Windows 10 hoặc 11 bản 64-bit và khoảng 5 GB trống, chưa tính clip và video.</p>
+
+<h2>1. Cài DClip</h2>
+<ol>
+<li>Chép file <code>DClip-Setup-….exe</code> sang máy mới (USB, Google Drive…) rồi bấm đúp.</li>
+<li>Windows hiện “Windows protected your PC” thì bấm <b>More info</b> → <b>Run anyway</b>. Windows báo vậy vì file không có chữ ký số trả tiền.</li>
+<li>Bấm Tiếp cho tới khi xong. Ở trang <b>Thư mục dữ liệu</b>, chọn ổ còn nhiều chỗ trống.</li>
+</ol>
+<p>Python, ffmpeg và mô hình chép lời đã có sẵn trong bộ cài.</p>
+
+<h2>2. Cài những thứ bộ cài không mang theo</h2>
+<ul>
+<li><b>Google Chrome</b>, để DClip mở cửa sổ và tìm clip TikTok.</li>
+<li><b>CapCut PC</b>: cài xong mở một lần cho hiện màn hình chính, rồi đóng lại.</li>
+<li><b>Claude</b>, bộ máy AI viết dàn ý và bảng dựng. Mở PowerShell, dán lệnh dưới đây. Cài xong gõ <code>claude</code> rồi đăng nhập.
+<pre>irm https://claude.ai/install.ps1 | iex</pre></li>
+<li><b>Antigravity</b> (lệnh <code>agy</code>), mặc định dùng để xem clip. Không muốn cài thì trong DClip bấm <b>Dùng Claude cho mọi việc</b>.</li>
+</ul>
+
+<h2>3. Mở DClip lần đầu</h2>
+<ol>
+<li>Vào <b>Cài đặt</b> → <b>Kiểm tra máy</b>. Thiếu thứ gì, trang này ghi cách cài.</li>
+<li>Dán khoá giọng đọc (ai33 hoặc MiniMax) ở <b>Khoá dịch vụ</b>. Khoá không nằm trong bộ cài.</li>
+</ol>
+
+<h2>4. Mang kênh và video từ máy cũ sang (nếu cần)</h2>
+<ol>
+<li>Tắt DClip trên cả hai máy.</li>
+<li>Trên máy cũ, mở thư mục dữ liệu (đường dẫn ở Cài đặt → Thư mục), chép thư mục <code>kenh</code>.</li>
+<li>Dán vào thư mục dữ liệu của máy mới, rồi mở DClip.</li>
+</ol>
+<p>Hai máy không tự đồng bộ. Đừng làm cùng một video trên cả hai máy.</p>
+
+<h2>Cập nhật và gỡ</h2>
+<ul>
+<li><b>Lên bản mới:</b> tắt DClip, chạy file Setup mới. Kênh, khoá và cài đặt giữ nguyên.</li>
+<li><b>Gỡ:</b> Windows → Settings → Apps → DClip → Uninstall. Dữ liệu và khoá vẫn được giữ; muốn xoá khoá thì xoá thư mục cài.</li>
+<li><b>DClip không mở được:</b> xem file <code>%LOCALAPPDATA%\DClip\dclip.log</code>.</li>
+</ul>
+</body></html>

@@ -185,6 +185,13 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         st.cfg = save_config(st.cfg, patch)
         return settings_view()
 
+    @app.get("/api/machine")
+    def get_machine() -> list[dict]:
+        """Tự kiểm máy: ffmpeg, mô hình chép lời, CLI AI, CapCut, trình duyệt, khoá giọng."""
+        from dclip import machine
+
+        return machine.check(st.cfg)
+
     @app.post("/api/settings/key")
     def post_key(body: dict) -> dict:
         name = str(body.get("name") or "")

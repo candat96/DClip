@@ -64,10 +64,31 @@ export async function render(root) {
     if (out) s = out;
   }
 
+  const machineRows = h("div");
+  async function drawMachine() {
+    const rows = await api("GET", "/api/machine").catch(() => null);
+    if (!rows) return;
+    const missing = rows.filter((r) => !r.ok);
+    machineRows.replaceChildren(
+      h("p", { class: "small muted" }, missing.length ? `Còn thiếu ${missing.length} thứ:` : "Máy này có đủ mọi thứ DClip cần."),
+      ...rows.map((r) => h("div", { class: "machine-row" },
+        h("span", { class: `badge ${r.ok ? "xong" : "can-chay-lai"}` }, r.ok ? "✓ Có" : "Thiếu"),
+        h("div", {}, h("b", {}, r.name), h("span", { class: "muted small" }, ` · ${r.detail}`),
+          r.fix ? h("div", { class: "small" }, ...r.fix.split("`").map((t, i) => (i % 2 ? h("code", {}, t) : t))) : null,
+          r.id === "agy" && !r.ok ? h("button", { onclick: async () => {
+            for (const el of Object.values(engines)) el.value = "claude";
+            await save();
+            drawMachine();
+          } }, "Dùng Claude cho mọi việc") : null))),
+      h("button", { class: "ghost", onclick: drawMachine }, "↻ Kiểm lại"));
+  }
+  drawMachine();
+
   const field = (label, input, hint) => h("label", {}, h("span", {}, label), input, hint ? h("small", { class: "muted" }, hint) : null);
   add(root, 
     h("h1", {}, "Cài đặt"),
     h("p", { class: "muted small" }, `Cài đặt lưu ở ${s.root}\\config.yaml, khoá lưu ở ${s.root}\\.env.`),
+    h("div", { class: "card" }, h("h2", {}, "Kiểm tra máy"), machineRows),
     h("div", { class: "card" }, h("h2", {}, "Khoá dịch vụ"),
       h("p", { class: "muted small" }, "Khoá chỉ được ghi vào máy này. DClip không bao giờ hiện lại khoá đã lưu."), keyRows),
     h("div", { class: "card" }, h("h2", {}, "AI"),

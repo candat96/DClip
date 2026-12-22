@@ -114,9 +114,16 @@ class Config:
         return self.raw["ai"].get("model_by_engine", {}).get(engine, "") or ""
 
 
+def _drive_exists(path: Path) -> bool:
+    return not path.anchor or Path(path.anchor).exists()
+
+
 def load_config(root: Path) -> Config:
     root = Path(root)
-    raw = deep_merge(DEFAULTS, _read_yaml(root / "config.yaml"))
+    local = _read_yaml(root / "config.yaml")
+    raw = deep_merge(DEFAULTS, local)
+    if not local.get("data_dir") and not _drive_exists(Path(raw["data_dir"])):
+        raw["data_dir"] = (Path.home() / "DClip-data").as_posix()  # máy khác không có ổ E
     return Config(root=root, raw=raw, env=read_env(root / ".env"))
 
 

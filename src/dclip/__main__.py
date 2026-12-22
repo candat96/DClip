@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 
@@ -29,6 +30,11 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--port", type=int, default=None)
     serve.add_argument("--root", default=None, help="Thư mục chứa config.yaml và .env (mặc định: thư mục hiện tại).")
     args = parser.parse_args(argv)
+    from dclip.tools import use_bundled
+
+    use_bundled()
+    if hasattr(sys.stdout, "reconfigure"):  # cửa sổ lệnh cp1252 không in được tiếng Việt
+        sys.stdout.reconfigure(errors="replace")
     if args.cmd in ("app", "shortcut"):
         from dclip import desktop
 
