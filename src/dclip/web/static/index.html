@@ -4,22 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DClip</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem("dclip-nen") === "dark" ? "dark" : "light";</script>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <div id="fake-banner" hidden>Chế độ giả — AI, giọng đọc, mạng và CapCut đều là giả. Không có gì được gửi ra ngoài.</div>
   <header class="top">
-    <a class="brand" href="#/videos">DClip</a>
+    <a class="brand" href="#/videos">D<em>Clip</em></a>
     <label class="pick-channel">Kênh
       <select id="channel-select" aria-label="Chọn kênh"></select>
     </label>
-    <nav>
+    <span class="grow"></span>
+    <button id="theme" class="theme" type="button" title="Đổi nền sáng / tối" aria-label="Đổi nền sáng / tối">
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+    </button>
+  </header>
+  <div class="shell">
+    <nav class="side" aria-label="Các trang">
       <a href="#/videos" data-nav="videos">Video</a>
       <a href="#/kenh" data-nav="kenh">Kênh</a>
       <a href="#/cai-dat" data-nav="cai-dat">Cài đặt</a>
     </nav>
-  </header>
-  <main id="app"></main>
+    <main id="app"></main>
+  </div>
   <div id="toasts" aria-live="polite"></div>
   <dialog id="dialog"></dialog>
   <script type="module" src="/static/app.js"></script>

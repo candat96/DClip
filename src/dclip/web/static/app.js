@@ -217,6 +217,12 @@ window.addEventListener("beforeunload", (e) => {
   if (leaveGuard && leaveGuard()) { e.preventDefault(); e.returnValue = ""; }
 });
 
+document.getElementById("theme").addEventListener("click", () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("dclip-nen", root.dataset.theme);
+});
+
 async function start() {
   state.settings = await act(() => api("GET", "/api/settings"));
   const fake = !!(state.settings && state.settings.fake);
