@@ -16,7 +16,8 @@ py -3.14 -m venv .venv
 ## Bộ cài cho máy khác
 
 ```
-.venv\Scripts\python dong-goi\build_setup.py
+.venv\Scripts\python dong-goi\build_setup.py          # một file Setup, không có kênh
+.venv\Scripts\python dong-goi\build_setup.py --kenh   # thư mục dist\DClip-<phiên bản>: Setup + các kênh trên máy này
 ```
 
 Ra một file `dist\DClip-Setup-<phiên bản>.exe`, kèm sẵn Python, ffmpeg và mô hình chép lời. Không kèm `.env`, `config.yaml` hay dữ liệu kênh. Cách cài: `dong-goi\Huong-dan-cai-dat.html`.

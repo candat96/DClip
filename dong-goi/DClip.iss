@@ -85,6 +85,8 @@ Type: filesandordirs; Name: "{app}\tools"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Thư mục "kenh" nằm cạnh file Setup (nếu có): chép vào thư mục dữ liệu, chỉ khi cài mới và máy chưa có kênh nào.
+Source: "{src}\kenh\*"; DestDir: "{code:ChannelsDir}"; Flags: external recursesubdirs createallsubdirs skipifsourcedoesntexist ignoreversion uninsneveruninstall; Check: WantChannels
 
 [Icons]
 Name: "{autoprograms}\DClip"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m dclip app --root ""{app}"""; WorkingDir: "{app}"; IconFilename: "{app}\dclip.ico"; Check: WantShortcuts
@@ -101,6 +103,7 @@ Type: filesandordirs; Name: "{app}\tools"
 [Code]
 var
   DataPage: TInputDirWizardPage;
+  ChannelsDecided, ChannelsWanted: Boolean;
 
 function GetDriveType(Root: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
@@ -151,11 +154,29 @@ begin
   Result := (PageID = DataPage.ID) and FileExists(AddBackslash(WizardDirValue) + 'config.yaml');
 end;
 
+function ChannelsDir(Param: String): String;
+begin
+  Result := AddBackslash(DataPage.Values[0]) + 'kenh';
+end;
+
+{ Chốt một lần lúc bắt đầu chép: file đầu tiên chép xong thì thư mục đã có rồi. }
+function WantChannels: Boolean;
+begin
+  if not ChannelsDecided then
+    ChannelsWanted := not FileExists(AddBackslash(WizardDirValue) + 'config.yaml') and not DirExists(ChannelsDir(''));
+  Result := ChannelsWanted;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Config, Dir: String;
   Lines: TArrayOfString;
 begin
+  if CurStep = ssInstall then
+  begin
+    WantChannels;
+    ChannelsDecided := True;
+  end;
   if CurStep <> ssPostInstall then
     Exit;
   Config := ExpandConstant('{app}\config.yaml');

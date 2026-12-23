@@ -154,6 +154,19 @@ def selftest(app: Path, work: Path) -> dict:
     return json.loads((work / "ket-qua.json").read_text(encoding="utf-8"))
 
 
+def pack_channels(data: Path, out: Path) -> list[str]:
+    """Chép các kênh (phong cách, giọng, màu, video đang làm) ra cạnh file Setup; bỏ thùng rác và nhật ký."""
+    target = out / "kenh"
+    if target.exists():
+        shutil.rmtree(target)
+    names = []
+    for folder in sorted((data / "kenh").iterdir()):
+        if (folder / "channel.json").is_file():
+            shutil.copytree(folder, target / folder.name, ignore=shutil.ignore_patterns(".da-xoa", "log", ".env"))
+            names.append(folder.name)
+    return names
+
+
 def find_iscc() -> Path:
     for path in [Path(os.environ["ISCC"])] if os.environ.get("ISCC") else ISCC_AT:
         if path.is_file():
@@ -164,6 +177,8 @@ def find_iscc() -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--stage", action="store_true", help="Chỉ gom và tự kiểm, không tạo file cài.")
+    parser.add_argument("--kenh", action="store_true",
+                        help="Kèm các kênh trên máy này: ra thư mục dist/DClip-<phiên bản> chép nguyên sang máy kia.")
     args = parser.parse_args()
     started = time.monotonic()
     ver = version()
@@ -174,10 +189,16 @@ def main() -> int:
     if args.stage:
         return 0
     print(f"[3/3] Nén thành bộ cài… ({time.monotonic() - started:.0f}s)", flush=True)
-    OUT.mkdir(exist_ok=True)
-    subprocess.run([str(find_iscc()), "/Q", f"/DAppVersion={ver}", f"/DSourceDir={app}", f"/DOutputDir={OUT}",
+    out = OUT / f"DClip-{ver}" if args.kenh else OUT
+    out.mkdir(parents=True, exist_ok=True)
+    subprocess.run([str(find_iscc()), "/Q", f"/DAppVersion={ver}", f"/DSourceDir={app}", f"/DOutputDir={out}",
                     str(HERE / "DClip.iss")], check=True)
-    setup = OUT / f"DClip-Setup-{ver}.exe"
+    setup = out / f"DClip-Setup-{ver}.exe"
+    shutil.copy2(HERE / "Huong-dan-cai-dat.html", out)
+    if args.kenh:
+        from dclip.config import load_config
+
+        print("Kèm kênh: " + ", ".join(pack_channels(load_config(ROOT).data_dir(), out)))
     print(f"Xong: {setup} ({setup.stat().st_size / 1024 / 1024:.0f} MB, {time.monotonic() - started:.0f}s)")
     return 0
 

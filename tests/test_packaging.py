@@ -104,3 +104,16 @@ def test_commands_print_vietnamese_on_a_cp1252_console(tmp_path, monkeypatch):
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
     assert main(["serve", "--root", str(tmp_path), "--port", "8899"]) == 0
+
+
+def test_channels_travel_beside_the_setup_without_trash_or_logs(tmp_path):
+    ch = tmp_path / "data" / "kenh" / "kenh-a"
+    for name in ("channel.json", "style.md", "video/v1/outline.json", "video/v1/log/a.log", ".da-xoa/cu/x.json"):
+        (ch / name).parent.mkdir(parents=True, exist_ok=True)
+        (ch / name).write_text("{}", encoding="utf-8")
+    (tmp_path / "data" / "kenh" / "khong-phai-kenh").mkdir()
+    out = tmp_path / "ra"
+    (out / "kenh" / "kenh-cu").mkdir(parents=True)
+    assert _build().pack_channels(tmp_path / "data", out) == ["kenh-a"]
+    files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    assert files == ["kenh/kenh-a/channel.json", "kenh/kenh-a/style.md", "kenh/kenh-a/video/v1/outline.json"]
