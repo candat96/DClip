@@ -78,3 +78,9 @@ def test_unrelated_text_falls_back_to_what_was_heard():
     from dclip.captions import script_words
     heard = _heard("completely different words here")
     assert script_words("Nothing alike at all.", heard) == heard and script_words("", heard) == heard
+
+
+def test_a_number_is_never_split_between_two_captions():
+    from dclip.captions import text_cues
+    cues = [c.text for c in text_cues(_heard("The company said it paid them $365 ,000 to settle, and 72 .9 % agreed."))]
+    assert any("$365,000" in c for c in cues) and not any(c[0] in ",.%-" for c in cues)

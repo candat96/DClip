@@ -76,7 +76,8 @@ def _group(words: list[Word], offset: float, limit: float | None) -> list[Cue]:
             cur.clear()
 
     for w in words:
-        if cur and (len(cur) >= MAX_WORDS or w.e - cur[0].s > MAX_SECONDS or w.s - cur[-1].e > GAP):
+        tail = w.w.strip()[:1] in tuple(",.%-'’")  # đuôi của chữ trước ("$365" + ",000"): không sang cụm mới
+        if cur and not tail and (len(cur) >= MAX_WORDS or w.e - cur[0].s > MAX_SECONDS or w.s - cur[-1].e > GAP):
             flush()
         cur.append(w)
         if w.w.endswith(SENTENCE_END):
