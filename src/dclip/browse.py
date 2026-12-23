@@ -215,10 +215,15 @@ class Cdp:
                 r = self.call("Runtime.evaluate", {"expression": COLLECT, "returnByValue": True}, session=sid)
                 return (r.get("result") or {}).get("value") or []
 
-            end = clock() + first_wait
+            end, froze = clock() + first_wait, None
             while not items and clock() < end:  # chờ video đầu tiên hiện
                 sleep(1.0)
-                items = read()
+                try:
+                    items, froze = read(), None
+                except UserError as exc:  # trang đang tải nặng, máy chậm: chờ tiếp trong hạn
+                    froze = exc
+            if froze:
+                raise froze
             last, stable = len(items), 0
             for _ in range(rounds if items else 0):  # có video rồi thì cuộn lấy thêm
                 if len(items) >= max_items:
@@ -353,7 +358,8 @@ def close_all() -> None:
 def _connect(url: str, **kw):
     from websockets.sync.client import connect
 
-    return connect(url, max_size=None, open_timeout=10, **kw)
+    # Không ping: trình duyệt trên cùng máy, lúc bận trả lời chậm thì ping làm đứt kết nối oan.
+    return connect(url, max_size=None, open_timeout=10, ping_interval=None, **kw)
 
 
 def _window(profile: Path, *, slot: str, on_pick: Callable[[str, str], str], launch_url: str,
@@ -416,16 +422,26 @@ def _launch(url: str, *, key: str, profile: Path, slot: str, on_pick, exe, candi
         if not exe:
             raise UserError("Không thấy Google Chrome (hay Microsoft Edge) trên máy. Cài Chrome rồi bấm lại.")
         profile.mkdir(parents=True, exist_ok=True)
-        (profile / "DevToolsActivePort").unlink(missing_ok=True)
+        port_file = profile / "DevToolsActivePort"
+        old = port_file.read_text(encoding="utf-8") if port_file.is_file() else ""
+        port_file.unlink(missing_ok=True)
         proc = popen(launch_args(exe, profile, url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         end = time.monotonic() + timeout
         ws = read_port(profile)
         while ws is None:
+            if old and proc.poll() is not None:  # Chrome giao cho cửa sổ đang mở rồi thoát: nối vào cửa sổ đó
+                port_file.write_text(old, encoding="utf-8")
+                proc, ws = None, read_port(profile)
+                break
             if time.monotonic() > end or proc.poll() is not None:
                 raise UserError("Trình duyệt không mở được cửa sổ TikTok. Đóng các cửa sổ TikTok cũ của DClip rồi bấm lại.")
             time.sleep(0.2)
             ws = read_port(profile)
-        w = Window(proc, Cdp(connect(ws), on_pick, slot=slot), profile)
+        try:
+            conn = connect(ws)
+        except OSError:
+            raise UserError("Trình duyệt không mở được cửa sổ TikTok. Đóng các cửa sổ TikTok cũ của DClip rồi bấm lại.") from None
+        w = Window(proc, Cdp(conn, on_pick, slot=slot), profile)
         _windows[key] = w
         return w

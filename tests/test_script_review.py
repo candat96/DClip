@@ -125,3 +125,14 @@ def test_outline_is_built_from_the_reviewed_script(cfg, video):
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))) as http:
         run_outline(video, cfg, log=lambda m: None, ask=ask, http=http)
     assert "No warning was given." in prompts[0] and "gived" not in prompts[0]
+
+
+def test_removing_stage_directions_is_not_a_bad_cut(cfg, video):
+    from dclip import own
+
+    said = "Homeowners opened a letter. The policy was gone."
+    own.save_script(video, "# Script\n\n" + "\n\n".join(
+        f"[ON SCREEN: a long description of picture number {i}, shot by shot, for the editor]" for i in range(5)) + "\n\n" + said)
+    out = script_review.review(video, cfg, log=lambda m: None, ask=lambda p, **k: _reply(script=said))
+    assert own.read_script(video) == said
+    assert not any("giữ nguyên bản của bạn" in n for n in out["notes_vi"])

@@ -328,3 +328,29 @@ def test_fake_transcribe_reads_script_for_own_voice(video, tmp_path):
     words = fake_transcribe(own.joined_voice(video), None)
     assert [w.w for w in words] == ["Hello", "there.", "General", "words", "here."]
     assert words[-1].e <= 3.0
+
+
+STAGED = """# Script: Video 01
+
+**Title:** Too Old To Hire?
+**Voice:** calm narrator
+
+---
+
+## 1. HOOK (0:00-0:12)
+
+[ON SCREEN: Black screen. A counter ticks
+from 1 to 750.]
+
+750 applications in 2 years.
+He said "[the company] never called."
+
+> If you use B, change line 1.
+- CNBC, Jul 15 2025: https://www.cnbc.com/x.html
+It is **still** impossible.
+"""
+
+
+def test_stage_directions_headings_and_sources_are_never_spoken():
+    assert own.script_lines(STAGED) == ["750 applications in 2 years.", 'He said "[the company] never called."',
+                                        "It is still impossible."]

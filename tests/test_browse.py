@@ -321,3 +321,55 @@ def test_each_tab_sends_clips_to_the_video_it_was_opened_for(tmp_path, monkeypat
     _click(w.cdp, "SA2", 123456781)
     browse.close_all()
     assert got == [("A", "s1"), ("B", "s2"), ("A", "s1")]
+
+
+def test_reconnects_when_chrome_hands_over_to_the_window_already_open(tmp_path, monkeypatch):
+    """Nối lại hụt một lần (máy chậm) rồi mở Chrome: Chrome giao cho cửa sổ đang mở và thoát ngay, không ghi cổng mới."""
+    profile = tmp_path / "hs"
+    profile.mkdir()
+    (profile / "DevToolsActivePort").write_text("5555\n/devtools/browser/abc", encoding="utf-8")
+    exe = tmp_path / "chrome.exe"
+    exe.write_bytes(b"")
+    tries = []
+
+    def connect(url):
+        tries.append(url)
+        if len(tries) == 1:
+            raise OSError("chậm")
+        return FakeConn()
+
+    class Gone:
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(browse, "_windows", {})
+    w = browse.open_window("https://www.tiktok.com/", profile=profile, slot="s1", on_pick=lambda u, s: "", exe=exe,
+                           popen=lambda *a, **k: Gone(), connect=connect, listen=False, timeout=2)
+    assert tries == ["ws://127.0.0.1:5555/devtools/browser/abc"] * 2
+    assert w.alive() and browse.read_port(profile)
+
+
+def test_connection_is_not_dropped_when_the_browser_is_busy(monkeypatch):
+    import websockets.sync.client as client
+
+    seen = {}
+    monkeypatch.setattr(client, "connect", lambda url, **kw: seen.update(kw))
+    browse._connect("ws://127.0.0.1:1/x")
+    assert seen["ping_interval"] is None
+
+
+def test_collect_survives_a_page_that_freezes_while_loading(monkeypatch):
+    conn = ScriptedConn({"Target.createTarget": {"targetId": "T"}, "Target.attachToTarget": {"sessionId": "S"}})
+    cdp = conn.cdp = browse.Cdp(conn, lambda u, s: "")
+    real, froze = cdp.call, []
+
+    def call(method, params=None, **kw):
+        if method == "Runtime.evaluate" and not froze:
+            froze.append(1)
+            raise browse.UserError("không trả lời")
+        if method == "Runtime.evaluate":
+            return {"result": {"value": [{"url": "https://www.tiktok.com/@a/video/1", "text": "a", "thumb": ""}]}}
+        return real(method, params, **kw)
+
+    monkeypatch.setattr(cdp, "call", call)
+    assert len(cdp.collect("https://x", sleep=lambda s: None)) == 1

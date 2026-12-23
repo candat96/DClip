@@ -28,6 +28,10 @@ TAIL = 0.15  # và để thêm sau chữ cuối
 Transcribe = Callable[[Path, Config], list[Word]]
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"”’)\]]*\s+")
 _TOKEN = re.compile(r"[^0-9a-z]+")
+# Không phải lời đọc: khối [ON SCREEN: …] đứng riêng (có thể nhiều dòng), tiêu đề #, dòng kẻ, trích dẫn >,
+# dòng "**Title:** …", dòng có link nguồn. Ngoặc vuông nằm giữa câu là lời thật nên giữ.
+_NOT_SPOKEN = re.compile(r"^[ \t]*(?:\[[^\[\]]*\]|#{1,6}[ \t][^\n]*|([-*_])\1{2,}|>[^\n]*"
+                         r"|(?:[-*][ \t]+)?\*\*[^*\n]+:\*\*[^\n]*|[^\n]*https?://[^\n]*)[ \t]*$", re.M)
 
 
 # ---------- kịch bản ----------
@@ -50,10 +54,15 @@ def save_script(v: Video, text: str) -> None:
     write_text_atomic(path, text + "\n")
 
 
+def spoken(text: str) -> str:
+    """Chỉ phần để đọc thành tiếng: bỏ chỉ dẫn hình, tiêu đề, nguồn và dấu ** của kịch bản."""
+    return _NOT_SPOKEN.sub("", str(text or "")).replace("**", "")
+
+
 def script_lines(text: str) -> list[str]:
-    """Kịch bản thành từng câu (theo dòng rồi theo dấu chấm câu), giữ nguyên chữ."""
+    """Lời đọc của kịch bản thành từng câu (theo dòng rồi theo dấu chấm câu), giữ nguyên chữ."""
     out: list[str] = []
-    for row in str(text or "").splitlines():
+    for row in spoken(text).splitlines():
         for part in _SENTENCE_END.split(row.strip()):
             if part.strip():
                 out.append(part.strip())

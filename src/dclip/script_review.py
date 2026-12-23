@@ -16,7 +16,7 @@ from dclip.videos import Video
 
 FILE = "kich-ban-soat.json"
 ORIGINAL = "script-goc.txt"
-MIN_KEEP = 0.8  # AI trả kịch bản ngắn hơn 80% số chữ gốc thì coi như cắt bậy, giữ nguyên
+MIN_KEEP = 0.8  # AI trả kịch bản ngắn hơn 80% số chữ của phần lời đọc thì coi như cắt bậy, giữ nguyên
 
 SCHEMA = {
     "type": "object",
@@ -68,7 +68,7 @@ def review(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | No
     notes = [str(n).strip() for n in raw.get("notes_vi") or [] if str(n).strip()]
     changes = [{"before": str(c.get("before") or ""), "after": str(c.get("after") or ""),
                 "why_vi": str(c.get("why_vi") or "")} for c in raw.get("changes") or []]
-    if _words(fixed) < MIN_KEEP * _words(script):
+    if _words(fixed) < MIN_KEEP * _words(own.spoken(script)):  # bỏ chỉ dẫn hình, tiêu đề không phải cắt bậy
         notes.append("AI trả về kịch bản ngắn hơn nhiều so với bản của bạn nên DClip giữ nguyên bản của bạn.")
         fixed, changes = script, []
     if fixed != script:
