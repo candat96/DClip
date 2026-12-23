@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import ImageFont
 
 from dclip import graphics, media as ffmedia
-from dclip.captions import clip_cues, sentence_lines, text_cues
+from dclip.captions import clip_cues, script_words, sentence_lines, text_cues
 from dclip.channels import Channel
 from dclip.edit import CHAPTER_SECONDS, NARRATION_PAD
 from dclip.errors import UserError
@@ -269,7 +269,7 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
         tl.media[vid] = Media(vid, folder / item["file"], "audio", duration=float(item["duration"]), has_sound=True)
         tl.clips.append(Clip(vid, "giong", "media", t, float(item["duration"]), media=vid, volume=gain(item.get("lufs")),
                              name=gid))
-        cues = text_cues(_words(item))
+        cues = text_cues(script_words(str(seg.get("text") or ""), _words(item)))
         visual = seg.get("visual", "kinetic")
         if visual == "broll":
             b = seg["broll"]

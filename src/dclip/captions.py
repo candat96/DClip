@@ -11,6 +11,8 @@ FILLERS = {"um", "uh", "uhm", "umm", "erm", "er", "ah", "hmm", "mm", "mhm"}
 MAX_WORDS = 7
 MAX_SECONDS = 2.5
 GAP = 0.6
+SENTENCE_END = (".", "?", "!", '."', '?"', '!"', ".”", "?”", "!”")
+SCRIPT_MATCH = 0.6  # giọng khớp kịch bản từ mức này thì chữ trên màn hình lấy theo kịch bản
 
 
 @dataclass
@@ -40,7 +42,7 @@ def sentence_lines(cues: list[Cue]) -> list[tuple[float, str]]:
         if not parts:
             start = c.start
         parts.append(c.text)
-        if c.text.rstrip().endswith((".", "?", "!", '."', '?"', '!"')):
+        if c.text.rstrip().endswith(SENTENCE_END):
             out.append((start, join_words(parts)))
             parts = []
     if parts:
@@ -77,7 +79,7 @@ def _group(words: list[Word], offset: float, limit: float | None) -> list[Cue]:
         if cur and (len(cur) >= MAX_WORDS or w.e - cur[0].s > MAX_SECONDS or w.s - cur[-1].e > GAP):
             flush()
         cur.append(w)
-        if w.w.endswith((".", "?", "!")):
+        if w.w.endswith(SENTENCE_END):
             flush()
     flush()
     return cues
@@ -95,3 +97,45 @@ def clip_cues(words: list[Word], t_in: float, t_out: float, fixes: list[dict]) -
 def text_cues(words: list[Word]) -> list[Cue]:
     """Phụ đề lời bình (mốc chữ của file giọng), giờ giữ nguyên."""
     return _group([w for w in words if _bare(w.w) not in FILLERS], 0.0, None)
+
+
+def script_words(text: str, heard: list[Word]) -> list[Word]:
+    """Chữ của kịch bản đặt vào mốc giờ máy nghe được: tên riêng, dấu ngoặc đúng như kịch bản ("Charron", không phải
+    "Sharon"). Con số giữ kiểu chữ số máy chép ("750"). Giọng đọc khác hẳn kịch bản thì dùng nguyên chữ nghe được."""
+    from difflib import SequenceMatcher
+
+    from dclip.voice import _comparable
+
+    want: list[str] = []
+    for tok in text.split():
+        if _bare(tok) or not want:
+            want.append(tok)
+        else:  # gạch ngang, dấu đứng riêng: dính vào chữ trước
+            want[-1] += f" {tok}"
+    if not want or not heard:
+        return heard
+    match = SequenceMatcher(None, [_bare(w) for w in want], [_bare(w.w) for w in heard], autojunk=False)
+    if match.ratio() < SCRIPT_MATCH:
+        return heard
+    out: list[Word] = []
+    for op, a0, a1, b0, b1 in match.get_opcodes():
+        mine, theirs = want[a0:a1], heard[b0:b1]
+        if op == "delete" or not mine:  # chữ kịch bản không nghe thấy: nằm sát chữ trước
+            t = out[-1].e if out else heard[0].s
+            out += [Word(w, t, t) for w in mine]
+        elif op == "insert":
+            continue
+        elif len(mine) == len(theirs) and op == "equal":
+            out += [Word(w, h.s, h.e) for w, h in zip(mine, theirs)]
+        elif any(ch.isdigit() or ch == "%" for h in theirs for ch in h.w) and _comparable(" ".join(mine)) == _comparable(
+                " ".join(h.w for h in theirs)):
+            tail = re.search(r"[.,!?;:\"”’)]*$", mine[-1]).group()  # giữ dấu câu, dấu ngoặc của kịch bản
+            last = theirs[-1]
+            out += [*theirs[:-1], Word(re.sub(r"[.,!?;:]+$", "", last.w) + tail, last.s, last.e)]
+        elif len(mine) == len(theirs):
+            out += [Word(w, h.s, h.e) for w, h in zip(mine, theirs)]
+        else:
+            t0, t1 = theirs[0].s, theirs[-1].e
+            step = (t1 - t0) / len(mine)
+            out += [Word(w, round(t0 + i * step, 3), round(t0 + (i + 1) * step, 3)) for i, w in enumerate(mine)]
+    return out

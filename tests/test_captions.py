@@ -37,3 +37,44 @@ def test_text_cues_no_offset():
     cues = text_cues(_words("Nobody prints that loss on the receipt", start=0.05, step=0.3))
     assert cues[0].start == 0.05
     assert " ".join(c.text for c in cues) == "Nobody prints that loss on the receipt"
+
+
+def _heard(text, step=0.4):
+    from dclip.whisper import Word
+    return [Word(w, round(i * step, 2), round(i * step + 0.3, 2)) for i, w in enumerate(text.split())]
+
+
+def _shown(text, heard):
+    from dclip.captions import script_words, sentence_lines, text_cues
+    return " ".join(line for _, line in sentence_lines(text_cues(script_words(text, _heard(heard)))))
+
+
+def test_names_on_screen_come_from_the_script_not_from_what_was_heard():
+    assert _shown("A 59-year-old named Jeff Charron went to a job fair.",
+                  "A 59 -year -old named Jeff Sharon went to a job fair.") == "A 59-year-old named Jeff Charron went to a job fair."
+    assert _shown("Joanne Dority worked in sales.", "Joanne Doherty worked in sales.") == "Joanne Dority worked in sales."
+    assert _shown("A company called iTutorGroup. It paid.", "A company called Itutor Group. It paid.") == \
+        "A company called iTutorGroup. It paid."
+
+
+def test_numbers_stay_as_digits_and_quotes_come_back():
+    assert _shown("Some seven hundred and fifty roles.", "Some 750 roles.") == "Some 750 roles."
+    assert _shown("It paid three hundred sixty-five thousand dollars to settle.", "It paid $365,000 to settle.") == \
+        "It paid $365,000 to settle."
+    assert _shown('He said: "It\'s 54 percent of it." Then left.', "He said, it's 54 % of it. Then left.") == \
+        'He said: "It\'s 54% of it." Then left.'
+
+
+def test_script_words_keep_the_voice_timing():
+    from dclip.captions import script_words
+    out = script_words("Meet Jeff Charron today.", _heard("Meet Jeff Sharon today."))
+    assert [(w.w, w.s) for w in out] == [("Meet", 0.0), ("Jeff", 0.4), ("Charron", 0.8), ("today.", 1.2)]
+    longer = script_words("Meet Leif van Pettersen today.", _heard("Meet Leif Peterson today."))
+    assert [w.w for w in longer] == ["Meet", "Leif", "van", "Pettersen", "today."]
+    assert all(a.e <= b.s + 1e-6 for a, b in zip(longer, longer[1:]))
+
+
+def test_unrelated_text_falls_back_to_what_was_heard():
+    from dclip.captions import script_words
+    heard = _heard("completely different words here")
+    assert script_words("Nothing alike at all.", heard) == heard and script_words("", heard) == heard

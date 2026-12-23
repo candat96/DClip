@@ -199,3 +199,10 @@ def test_upload_mode_asks_again_when_text_changed(cfg, video, mp3_bytes):
     run_voice(video, cfg, log=lambda m: None, transcribe=fake_transcribe)
     st = read_state(video)["steps"]["voice"]
     assert st["status"] == "cho-ban" and "g03" in st["why"] and "g02" not in st["why"]
+
+
+def test_numbers_spoken_with_and_or_percent_match_digits():
+    from dclip.voice import _comparable
+    assert _comparable("some seven hundred and fifty roles") == _comparable("some 750 roles")
+    assert _comparable("72.9 percent of workers, 57.3 percent.") == _comparable("72 .9 % of workers, 57 .3%.")
+    assert _comparable("fifty and sixty") == ["50", "and", "60"]

@@ -159,3 +159,28 @@ def test_same_shot_is_made_once_and_sound_files_are_cleaned(tmp_path):
     preview.render(tl, tmp_path / "xem.mp4", work=work, log=lambda _: None, run=run)
     assert len(made) == 1
     assert not list(work.glob("*.wav")) and not list(work.glob("*.tam.mp4"))
+
+
+def _tone(path, seconds=4.0):
+    """Clip MP4 như tải từ TikTok (aac 44,1 kHz): cắt từ giữa clip thì mốc giờ tiếng không bắt đầu ở 0."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=44100:duration={seconds}",
+                    "-f", "lavfi", "-i", f"color=s=64x64:d={seconds}", "-ac", "2", "-c:a", "aac", str(path)], check=True)
+    return path
+
+
+@pytest.mark.parametrize("chunk", [1, 2, 40])
+def test_every_sound_plays_at_its_own_time(tmp_path, monkeypatch, chunk):
+    """Nhiều file tiếng phải trộn theo nhóm; nhóm sau không được dồn lên đầu video."""
+    import array
+    import wave
+
+    monkeypatch.setattr(preview, "AUDIO_CHUNK", chunk)
+    tone = _tone(tmp_path / "t.mp4")
+    starts = [0.0, 3.0, 6.0, 9.0]
+    wav = preview._audio([(tone, src, 1.0, s, 1.0) for s, src in zip(starts, (0.5, 0.0, 0.7, 1.3))], 12.0, tmp_path, preview.media.run_tool)
+    with wave.open(str(wav)) as w:
+        rate, ch = w.getframerate(), w.getnchannels()
+        data = array.array("h", w.readframes(w.getnframes()))
+    assert len(data) / ch / rate == pytest.approx(12.0, abs=0.05)
+    loud = [max(abs(x) for x in data[int((s + .3) * rate) * ch:int((s + .7) * rate) * ch]) > 500 for s in range(12)]
+    assert [s for s in range(12) if loud[s]] == [0, 3, 6, 9]

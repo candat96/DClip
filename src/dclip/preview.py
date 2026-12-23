@@ -201,8 +201,9 @@ def _mix_args(inputs: list[str], sounds: list, total: float, tail: list[str]) ->
     parts, names = [], []
     for i, (_, _, dur, start, vol) in enumerate(sounds):
         ms = max(0, round(start * 1000))
+        # asetpts sau adelay: tiếng cắt từ giữa clip MP4 qua adelay bị mất mốc giờ, amix sẽ dồn nó lên đầu.
         parts.append(f"[{first + i}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{dur:.3f},"
-                     f"volume={vol:.4f},adelay={ms}:all=1[a{i}]")
+                     f"volume={vol:.4f},adelay={ms}:all=1,asetpts=N/SR/TB[a{i}]")
         names.append(f"[a{i}]")
     if sounds:
         parts.append(f"{''.join(names)}amix=inputs={len(sounds)}:normalize=0:dropout_transition=0,"

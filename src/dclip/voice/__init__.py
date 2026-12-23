@@ -56,6 +56,8 @@ def _comparable(text: str) -> list[str]:
     from dclip.own import _norm
 
     text = re.sub(r"(\d)\s*,\s*(?=\d{3}(?!\d))", r"\1", text.lower())
+    text = re.sub(r"(\d)\s+(?=\.\d)", r"\1", text).replace("%", " percent ")  # Whisper tách "72 .9 %"
+    text = re.sub(r"\$\s*([\d.,]*\d)", r"\1 dollars", text)
     out: list[str] = []
     total = cur = 0
     in_number = False
@@ -67,8 +69,12 @@ def _comparable(text: str) -> list[str]:
         total = cur = 0
         in_number = False
 
-    for raw in text.replace("-", " ").split():
+    raws = text.replace("-", " ").split()
+    for i, raw in enumerate(raws):
         w = _norm(raw)
+        if w == "and" and in_number and _norm(raws[i - 1]) in _SCALE and i + 1 < len(raws) and (
+                _norm(raws[i + 1]) in _SMALL or _norm(raws[i + 1]) in _TENS):
+            continue  # "seven hundred and fifty" = 750
         if w in _SMALL or w in _TENS:
             cur += _SMALL.get(w, 0) + _TENS.get(w, 0)
             in_number = True
