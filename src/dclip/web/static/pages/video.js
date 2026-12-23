@@ -131,7 +131,7 @@ export async function render(root, vid, tab) {
       return;
     }
     if (btn) btn.disabled = true;
-    const url = what === "approve" ? `${base}/approve/edit` : `${base}/continue`;
+    const url = what === "approve" ? `${base}/approve/edit` : what === "lock" ? `${base}/approve/clips` : `${base}/continue`;
     const out = await act(() => api("POST", url));
     if (out && !out.job) toast("Đã xong cả 5 bước.");
     actionSig = null;

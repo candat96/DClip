@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from dclip import brand, browse, fetch, graphics, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
-from dclip.clips import read_index, save_index, waiting_files, work_dir
+from dclip.clips import lock_info, read_index, save_index, waiting_files, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
 from dclip.edit import read_edit, rewrite_segment, save_edit, stats
 from dclip.errors import UserError
@@ -425,9 +425,10 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         return {"job": job.to_json() if job else None}
 
     @app.post("/api/channels/{cid}/videos/{vid}/approve/{step}")
-    def post_approve(cid: str, vid: str, step: str) -> dict:
+    def post_approve(cid: str, vid: str, step: str, body: dict | None = None) -> dict:
         v = video(cid, vid)
-        approve(v, step)
+        drop = (body or {}).get("drop")
+        approve(v, step, drop=None if drop is None else [str(k) for k in drop])
         job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes)
         return {"job": job.to_json() if job else None}
 
@@ -495,7 +496,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         slots = [{"id": s["id"], "describe": s.get("describe", ""), "describe_vi": vi_slots.get(s["id"], ""),
                   "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]
         return {"clips": index["clips"], "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
-                "slots": slots}
+                "slots": slots, "lock": lock_info(v)}
 
     # ---------- tìm & tải clip ----------
 

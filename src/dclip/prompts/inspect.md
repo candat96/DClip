@@ -30,5 +30,5 @@ For each clip return:
 
 The channel owner does not read English. Also give, in plain Vietnamese:
 - `vi_summary`: 1–2 sentences in Vietnamese: who is in the clip, where, and what they say or show.
-- `verdict`: `dung` if the clip clearly fits the topic and a slot and is good enough to use; `tam` if it is related but weak (off a little, too short, hard to hear, low quality, or fits no slot well); `bo` if it is off topic or should not be used.
+- `verdict`: `dung` if the clip clearly fits the topic and a slot and is good enough to use; `tam` if it is related but weak (off a little, too short, hard to hear, low quality, or fits no slot well); `bo` if it is off topic or should not be used: also when it is a cartoon or AI-generated picture instead of a real person, in a language other than English, a clip of someone else reposted by another account, mostly an advert, or shows hateful symbols.
 - `vi_why`: one sentence in Vietnamese: which slot it fits and why, or why it is weak or should not be used.

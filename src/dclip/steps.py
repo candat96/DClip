@@ -6,7 +6,7 @@ import inspect
 import time
 from collections.abc import Callable
 
-from dclip.clips import run_clips
+from dclip.clips import lock_info, run_clips
 from dclip.config import Config
 from dclip.edit import run_edit
 from dclip.errors import Stopped, UserError
@@ -81,8 +81,13 @@ def run_preview_job(v: Video, cfg: Config, *, jobs: Jobs) -> Job:
     return jobs.submit(v.channel.id, job_key(v), fn, log_path=_log_path(v, "xem-thu"), title="Xem thử")
 
 
-def approve(v: Video, step: str) -> None:
-    """Chủ kênh duyệt bước đang chờ (bảng dựng): đánh dấu xong để chạy tiếp không làm lại bước đó."""
+def approve(v: Video, step: str, drop: list[str] | None = None) -> None:
+    """Chủ kênh duyệt bước đang chờ (chốt clip, bảng dựng): đánh dấu xong để chạy tiếp không làm lại bước đó."""
+    if step == "clips":
+        from dclip.clips import lock_clips
+
+        lock_clips(v, drop)
+        return
     if step not in APPROVABLE or not v.path(APPROVABLE[step]).is_file():
         raise UserError("Bước này chưa có gì để duyệt.")
     if step == "edit":
@@ -113,6 +118,9 @@ def continue_video(v: Video, cfg: Config, *, jobs: Jobs, fakes: dict | None = No
         step = next_step(v)
         if step is None:
             return None
+        if step == "clips" and lock_info(v)["ready"]:
+            raise UserError("Clip đang chờ bạn chốt. Xem nhận xét của AI ở thẻ Clip rồi bấm Chốt clip; "
+                            "chốt xong AI mới viết lời và đọc giọng.")
         if step in APPROVABLE and read_state(v)["steps"][step]["status"] == "cho-ban" and v.path(APPROVABLE[step]).is_file():
             raise UserError(f"{STEP_NAMES[step]} đang chờ bạn duyệt. Bấm Duyệt & chạy tiếp ở thẻ {STEP_NAMES[step]}, "
                             f"hoặc chọn Chạy lại từ {STEP_NAMES[step]} để AI làm lại.")

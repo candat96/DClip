@@ -11,7 +11,7 @@ from dclip.ai import AskFn, ask_step
 from dclip.config import Config
 from dclip.errors import QuotaHit, UserError
 from dclip.store import read_json, sha1_file, write_json_atomic
-from dclip.videos import Video, set_step
+from dclip.videos import Video, mark_later_stale, read_state, set_step
 
 Log = Callable[[str], None]
 
@@ -68,6 +68,39 @@ def waiting_files(v: Video) -> list[str]:
     return sorted(p.name for p in v.clips_dir.iterdir()
                   if p.is_file() and p.suffix.lower() in media.VIDEO_EXTS and f"clips/{p.name}" not in known
                   and p.name not in duplicates)
+
+
+def is_bad(clip: dict) -> bool:
+    """AI khuyên không ghép clip này (lạc đề hoặc không nên dùng)."""
+    return clip.get("verdict") == "bo" or clip.get("fits_topic") is False
+
+
+def lock_info(v: Video) -> dict:
+    """Bước chốt clip: `ready` = AI đã xem hết clip và đang chờ chủ kênh chốt; `bad` = các clip AI khuyên bỏ."""
+    clips = [c for c in read_index(v)["clips"] if not c.get("skip")]
+    seen = [c for c in clips if c["status"] == "da-xem"]
+    unseen = any(c["status"] not in ("da-xem", "loi") for c in clips)
+    ready = bool(seen) and not unseen and not waiting_files(v) and read_state(v)["steps"]["clips"]["status"] == "cho-ban"
+    return {"ready": ready, "bad": [c["id"] for c in seen if is_bad(c)]}
+
+
+def lock_clips(v: Video, drop: list[str] | None = None) -> None:
+    """Chủ kênh chốt bộ clip: bỏ các clip trong `drop` (None = theo gợi ý của AI), phần còn lại mới đem viết lời."""
+    new = waiting_files(v)
+    if new:
+        raise UserError(f"Có {len(new)} clip mới chưa nhận. Bấm Nhận clip & AI xem rồi hẵng chốt.")
+    info = lock_info(v)
+    if not info["ready"]:
+        raise UserError("Chưa chốt được: AI chưa xem hết clip. Bấm Nhận clip & AI xem.")
+    out = set(info["bad"] if drop is None else drop)
+    index = read_index(v)
+    if not any(c["status"] == "da-xem" and not c.get("skip") and c["id"] not in out for c in index["clips"]):
+        raise UserError("Phải giữ ít nhất một clip. Bỏ hết thì không có gì để dựng: tải thêm clip hợp hơn.")
+    for c in index["clips"]:
+        c["skip"] = bool(c.get("skip")) or c["id"] in out
+    save_index(v, index)
+    mark_later_stale(v, "clips")
+    set_step(v, "clips", "xong")
 
 
 def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe=whisper.transcribe,
@@ -285,7 +318,9 @@ def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, 
 
 def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, transcribe=None, probe=None,
               http=None, stop=None) -> dict:
-    """Bước Nhận clip: quét + chép lời + khung hình, lấy @tên từ link, rồi AI xem."""
+    """Bước Nhận clip: quét + chép lời + khung hình, lấy @tên từ link, rồi AI xem và dừng cho chủ kênh chốt."""
+    locked = (read_state(v)["steps"]["clips"]["status"] == "xong" and not waiting_files(v)
+              and all(c["status"] == "da-xem" or c.get("skip") for c in read_index(v)["clips"]))
     set_step(v, "clips", "dang-chay")
     if not any(p.suffix.lower() in media.VIDEO_EXTS for p in v.clips_dir.iterdir() if p.is_file()):
         set_step(v, "clips", "cho-ban", why=("Tải clip vào thư mục clips (từ khoá tìm clip ở thẻ Dàn ý) rồi bấm ▶ Chạy tiếp: "
@@ -305,18 +340,21 @@ def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, tran
     if not usable:
         set_step(v, "clips", "loi", error="Chưa có clip nào dùng được. Xem lỗi từng clip trong bảng clip.")
     else:
-        set_step(v, "clips", "xong")
         log(clips_summary(usable))
+        if locked:  # đã chốt trước đó và không có clip nào mới
+            set_step(v, "clips", "xong")
+        else:
+            set_step(v, "clips", "cho-ban", why="Xem nhận xét của AI rồi chốt clip. Chốt xong AI mới viết lời và đọc giọng.")
     return index
 
 
 def clips_summary(usable: list[dict]) -> str:
-    """Một dòng nhật ký sau khi AI xem clip: bao nhiêu clip hợp chủ đề, clip nào lạc đề (bảng dựng sẽ không dùng)."""
-    off = [c["id"] for c in usable if c.get("fits_topic") is False]
-    line = f"Xong: {len(usable)} clip xem được, {len(usable) - len(off)} clip hợp chủ đề."
-    if off:
-        line += (f" Lạc đề: {', '.join(off)}. AI gần như không dùng các clip này; thay bằng clip đúng chủ đề "
-                 "(xem mô tả ở thẻ Clip) rồi bấm Nhận clip.")
+    """Nhật ký sau khi AI xem clip: bao nhiêu clip hợp, clip nào AI khuyên không ghép và vì sao."""
+    bad = [c for c in usable if is_bad(c)]
+    line = f"Xong: {len(usable)} clip xem được, {len(usable) - len(bad)} clip hợp."
+    if bad:
+        line += f" {len(bad)} clip AI thấy không hợp, bạn cân nhắc không ghép: " + "; ".join(
+            f"{c['id']} {c.get('handle') or ''}".strip() + f" ({c.get('vi_why') or 'lạc đề'})" for c in bad) + "."
     return line
 
 

@@ -274,3 +274,5 @@ html { scrollbar-gutter: stable; }
 .card > label + .grid2 { margin-top: .9rem; }
 summary { cursor: pointer; }
 .row + .card, .muted + .card, .muted + .video-list { margin-top: .8rem; }
+.card.lock { background: var(--soft-wait, var(--soft)); margin-bottom: 1rem; }
+.lock-row { display: grid; grid-template-columns: auto 1fr auto; gap: .9rem; align-items: center; padding: .7rem 0; border-top: 1px solid var(--line); }

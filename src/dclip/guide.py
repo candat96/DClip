@@ -1,7 +1,8 @@
 """Việc tiếp theo của chủ kênh trên trang video: một câu nói việc cần làm, một dòng giải thích, một nút chính.
 
 Giao diện chỉ vẽ theo kết quả ở đây, để mỗi lúc chủ kênh biết đúng một việc phải làm và bấm nút nào.
-`do` của nút: continue (▶ chạy tiếp), approve (duyệt bảng dựng rồi chạy tiếp), stop, open-capcut, tab:<thẻ>.
+`do` của nút: continue (▶ chạy tiếp), approve (duyệt bảng dựng rồi chạy tiếp),
+lock (chốt clip theo gợi ý của AI rồi chạy tiếp), stop, open-capcut, tab:<thẻ>.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ def _own_script(v) -> bool:
 
 
 def next_action(v: Video, *, running: bool = False) -> dict:
-    from dclip.clips import read_index, waiting_files
+    from dclip.clips import lock_info, read_index, waiting_files
     from dclip.steps import next_step
 
     steps = read_state(v)["steps"]
@@ -96,6 +97,21 @@ def next_action(v: Video, *, running: bool = False) -> dict:
                         "Sang thẻ Clip, mục Tìm & tải: chọn từng ô, bấm AI tìm hoặc Mở TikTok, tải clip hợp. "
                         "Tải xong quay lại đây: nút sẽ hiện số clip mới để bấm nhận.",
                         _btn("Sang thẻ Clip để tải", "tab:clips"))
+        lock = lock_info(v)
+        if lock["ready"]:
+            clips = {c["id"]: c for c in read_index(v)["clips"] if c["status"] == "da-xem" and not c.get("skip")}
+            bad = [clips[k] for k in lock["bad"]]
+            keep = len(clips) - len(bad)
+            tail = " Chốt xong AI mới viết lời, đọc giọng."
+            if not bad:
+                return _act("wait", step, f"{_label(step)}: bạn chốt {keep} clip",
+                            "AI đã xem hết và không thấy clip nào lạc. Muốn bỏ hay tải thêm clip thì làm ở thẻ Clip trước." + tail,
+                            _btn(f"✓ Chốt {keep} clip & làm tiếp", "lock"), _btn("Xem từng clip", "tab:clips"))
+            why = "; ".join(f"{c['id']} {c.get('handle') or ''}".strip() + f" ({(c.get('vi_why') or 'lạc đề').rstrip('.')})"
+                            for c in bad)
+            follow = [_btn(f"✓ Chốt theo AI: dùng {keep}, bỏ {len(bad)}", "lock")] if keep else []
+            return _act("wait", step, f"{_label(step)}: bạn chốt clip, có {len(bad)} clip nên cân nhắc bỏ",
+                        f"AI thấy không hợp: {why}." + tail, _btn("Xem & chốt clip", "tab:clips"), *follow)
         return _act("run", step, f"{_label(step)}: nhận lại clip",
                     lead + (st.get("why") or "DClip đọc lại thư mục clip và cho AI xem clip chưa xem."),
                     _btn("▶ Nhận clip & chạy tiếp", "continue"), _btn("Xem thẻ Clip", "tab:clips"))

@@ -47,7 +47,8 @@ export async function render(el, ctx) {
       if (out) ctx.refresh();
     } }, `🤖 AI xem lại ${seen} clip`);
 
-  add(el, 
+  if (data.lock.ready) add(el, lockPanel(data, ctx));
+  add(el,
     drop,
     h("div", { class: "row", style: { margin: ".8rem 0" } }, receive, seen ? review : null,
       data.new_files.length ? h("span", { class: "badge cho-ban", title: data.new_files.join("\n") }, `${data.new_files.length} file mới chưa nhận`) : null,
@@ -65,13 +66,51 @@ export async function render(el, ctx) {
       h("span", { class: "badge xong" }, `✓ ${n("dung")} dùng được`), " ",
       h("span", { class: "badge can-chay-lai" }, `~ ${n("tam")} tạm được`), " ",
       h("span", { class: "badge loi" }, `✗ ${n("bo")} không nên dùng`),
-      n("bo") ? h("div", { class: "small" }, "Clip ✗: tích Bỏ rồi tải clip khác cho ô đó.") : null));
+      n("bo") && !data.lock.ready ? h("div", { class: "small" }, "Clip ✗: tích Bỏ rồi tải clip khác cho ô đó.") : null));
   }
   if (data.clips.some((c) => c.status === "da-xem" && !c.skip && !c.verdict))
     add(el, h("p", { class: "small muted" }, "Một số clip được xem trước khi có nhận xét tiếng Việt. Bấm 🤖 AI xem lại để có nhận xét."));
   if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
   else add(el, clipTable(data.clips, ctx));
 
+}
+
+// Chốt clip: clip nào AI khuyên bỏ, vì sao; chủ kênh quyết rồi AI mới viết lời, đọc giọng.
+function lockPanel(data, ctx) {
+  const clips = data.clips.filter((c) => c.status === "da-xem" && !c.skip);
+  const doubt = clips.filter((c) => ["bo", "tam"].includes(verdictOf(c)))
+    .sort((a, b) => verdictOf(a).localeCompare(verdictOf(b)));
+  const drop = new Set(data.lock.bad);
+  const go = h("button", { class: "primary big", onclick: async () => {
+    go.disabled = true;
+    const out = await act(() => api("POST", `${ctx.base}/approve/clips`, { drop: [...drop] }), "Đã chốt clip. AI đang viết lời…");
+    if (out) ctx.refresh(); else go.disabled = false;
+  } });
+  const note = h("span", { class: "small muted" });
+  const draw = () => {
+    const kept = clips.filter((c) => !drop.has(c.id));
+    const sec = kept.reduce((s, c) => s + (c.duration || 0), 0);
+    go.textContent = drop.size ? `✓ Chốt: dùng ${kept.length} clip, bỏ ${drop.size}` : `✓ Chốt cả ${kept.length} clip`;
+    go.disabled = !kept.length;
+    note.textContent = `Phần giữ lại dài ${fmtNum(sec / 60)} phút. Chốt xong AI mới viết lời và đọc giọng.`;
+  };
+  const rows = doubt.map((c) => {
+    const [cls, text] = VERDICT[verdictOf(c)];
+    const box = h("input", { type: "checkbox", checked: drop.has(c.id), "aria-label": `Không ghép clip ${c.id}`,
+      onchange: (e) => { if (e.target.checked) drop.add(c.id); else drop.delete(c.id); draw(); } });
+    return h("div", { class: "lock-row" },
+      h("img", { class: "sheet", src: `${ctx.base}/sheet/${c.id}`, alt: `Khung hình clip ${c.id}`, onclick: (e) => e.target.classList.toggle("big") }),
+      h("div", {}, h("b", {}, `${c.id} ${c.handle || ""} `), h("span", { class: `badge ${cls}` }, text),
+        h("div", { class: "vi-why" }, c.vi_why || "Clip không nói về chủ đề video."),
+        c.vi_summary ? h("div", { class: "small muted" }, c.vi_summary) : null),
+      h("label", { class: "inline" }, box, "Không ghép"));
+  });
+  draw();
+  return h("div", { class: "card lock" }, h("h3", {}, "Chốt clip trước khi viết lời"),
+    h("p", {}, doubt.length
+      ? `AI đã xem ${clips.length} clip và thấy ${doubt.length} clip nên cân nhắc. Clip ✗ đã tích sẵn Không ghép; bạn vẫn muốn dùng thì bỏ tích.`
+      : `AI đã xem ${clips.length} clip, clip nào cũng hợp. Muốn thêm clip thì tải thêm trước khi chốt.`),
+    ...rows, h("div", { class: "row", style: { marginTop: ".8rem" } }, go, note));
 }
 
 // Clip lạc đề → chọn ô cần clip trong mục Tìm & tải và bấm tìm luôn.

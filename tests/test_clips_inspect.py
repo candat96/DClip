@@ -144,7 +144,8 @@ def test_run_clips_no_files_waits(cfg, video):
 def test_run_clips_done(cfg, video, sample_clips):
     shutil.copy(sample_clips["doc"], video.clips_dir / "doc.mp4")
     run_clips(video, cfg, log=lambda m: None, ask=Ask(), transcribe=_fake_transcribe)
-    assert read_state(video)["steps"]["clips"]["status"] == "xong"
+    st = read_state(video)["steps"]["clips"]
+    assert st["status"] == "cho-ban" and "chốt" in st["why"]  # chờ chủ kênh chốt clip
     assert read_index(video)["clips"][0]["status"] == "da-xem"
 
 
@@ -167,8 +168,9 @@ def test_clips_summary_names_off_topic():
     clips = [{"id": "k01", "fits_topic": False}, {"id": "k02", "fits_topic": True}, {"id": "k03", "fits_topic": False},
              {"id": "k04"}]
     line = clips_summary(clips)
-    assert line.startswith("Xong: 4 clip xem được, 2 clip hợp chủ đề.") and "Lạc đề: k01, k03." in line
-    assert clips_summary([{"id": "k01", "fits_topic": True}]) == "Xong: 1 clip xem được, 1 clip hợp chủ đề."
+    assert line.startswith("Xong: 4 clip xem được, 2 clip hợp.") and "2 clip AI thấy không hợp" in line
+    assert "k01 (lạc đề); k03 (lạc đề)" in line
+    assert clips_summary([{"id": "k01", "fits_topic": True}]) == "Xong: 1 clip xem được, 1 clip hợp."
 
 
 def test_inspect_keeps_vietnamese_verdict_for_owner(cfg, video):
