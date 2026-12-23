@@ -15,7 +15,7 @@ export async function render(el, ctx) {
     h("p", { class: "muted grow" },
       "Bản MP4 720p ghép từ đúng thứ sẽ xuất sang CapCut: clip, thẻ chữ, bài báo, giọng, phụ đề. ",
       "Chuyển cảnh chỉ cắt thẳng; muốn y hệt thì xem trong CapCut. Lần đầu mất vài phút, lần sau chỉ ghép lại cảnh đã đổi."),
-    h("button", { class: info.ready && !info.stale ? "" : "primary", disabled: busy, onclick: make }, label)));
+    h("button", { class: info.ready && !info.stale ? "" : "primary", disabled: busy, onclick: make }, making ? h("span", { class: "spin sm" }) : null, label)));
   if (!ctx.data.state.steps.voice || ctx.data.state.steps.voice.status !== "xong") {
     add(el, h("p", { class: "muted" }, "Cần xong bước Bảng dựng và Giọng trước."));
   }

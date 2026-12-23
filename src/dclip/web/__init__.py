@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from dclip import brand, browse, fetch, graphics, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
-from dclip.clips import lock_info, read_index, save_index, waiting_files, work_dir
+from dclip.clips import lock_info, read_index, save_index, unseen_count, waiting_files, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
 from dclip.edit import read_edit, rewrite_segment, save_edit, stats
 from dclip.errors import UserError
@@ -362,7 +362,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                 "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
                 "next": next_step(v), "vi": vi.read(v),
                 "action": next_action(v, running=bool(job and job.status in ("cho", "chay"))),
-                "preview": preview.read_preview(v)}
+                "preview": preview.read_preview(v),
+                "clips_seen": sum(c["status"] == "da-xem" for c in read_index(v)["clips"])}
 
     @app.delete("/api/channels/{cid}/videos/{vid}")
     def delete_video(cid: str, vid: str) -> dict:
@@ -496,7 +497,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         slots = [{"id": s["id"], "describe": s.get("describe", ""), "describe_vi": vi_slots.get(s["id"], ""),
                   "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]
         return {"clips": index["clips"], "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
-                "slots": slots, "lock": lock_info(v)}
+                "slots": slots, "lock": lock_info(v), "unseen": unseen_count(v)}
 
     # ---------- tìm & tải clip ----------
 
@@ -538,15 +539,19 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", on_pick=pick_for(v)))
 
     @app.post("/api/channels/{cid}/videos/{vid}/clips/review")
-    def post_clips_review(cid: str, vid: str) -> dict:
-        """AI xem lại mọi clip chưa bị Bỏ và nhận xét bằng tiếng Việt (dùng được / tạm / không nên dùng)."""
+    def post_clips_review(cid: str, vid: str, body: dict | None = None) -> dict:
+        """AI xem lại các clip trong `ids` (không gửi thì mọi clip chưa bị Bỏ) và nhận xét bằng tiếng Việt (dùng được / tạm / không nên dùng)."""
         from dclip.clips import review_again
 
         v = video(cid, vid)
-        n = review_again(v)
+        job = st.jobs.get(job_key(v))
+        if job is not None and job.status in ("cho", "chay"):
+            raise UserError("Video đang chạy một bước. Đợi xong hoặc bấm ⏸ Tạm dừng rồi cho AI xem lại clip.")
+        ids = [str(k) for k in body["ids"]] if body and "ids" in body else None
+        n = review_again(v, ids)
         if not n:
             raise UserError("Chưa có clip nào AI đã xem. Bỏ clip vào thư mục rồi bấm Nhận clip & AI xem.")
-        return {"count": n, "job": run_step(v, st.cfg, "clips", jobs=st.jobs, fakes=st.fakes).to_json()}
+        return {"count": n, "job": run_step(v, st.cfg, "clips", jobs=st.jobs, fakes=st.fakes, only=ids).to_json()}
 
     @app.post("/api/channels/{cid}/videos/{vid}/find-stop")
     def post_find_stop(cid: str, vid: str) -> dict:

@@ -13,7 +13,7 @@ const TAB_TITLES = { outline: "Dàn ý & tìm clip", clips: "Clip", edit: "Bản
 const VOICE_MODE_NAMES = { "": "theo kênh", tts: "giọng AI", segments: "tải từng đoạn" };
 const topicText = (v) => v.topic || "AI đang chọn chủ đề…";
 const POLL_MS = 1500;
-const STATUS_ICON = { "xong": "✓", "dang-chay": "⏳", "cho-ban": "✋", "loi": "⚠", "can-chay-lai": "↻", "chua-chay": "○", "da-dung": "⏸" };
+const STATUS_ICON = { "xong": "✓", "dang-chay": "", "cho-ban": "✋", "loi": "⚠", "can-chay-lai": "↻", "chua-chay": "○", "da-dung": "⏸" };
 
 export async function render(root, vid, tab) {
   const cid = state.channel.id;
@@ -93,6 +93,7 @@ export async function render(root, vid, tab) {
 
   // Khung "Việc của bạn bây giờ": máy chủ nói việc cần làm, ở đây chỉ vẽ và bấm đúng nút.
   let actionSig = null;
+  const nowLine = h("div", { class: "now-line", "aria-live": "polite" });  // dòng nhật ký mới nhất: đang làm tới đâu
   function drawAction() {
     const a = data.action;
     if (!a) return;
@@ -105,8 +106,10 @@ export async function render(root, vid, tab) {
     const button = (b, primary) => h("button", { class: primary ? "primary big" : "ghost", onclick: (e) => doAction(b.do, e.currentTarget) }, b.label);
     actionBox.replaceChildren(h("div", { class: `card next-action ${a.tone}` },
       h("div", { class: "na-kicker" }, a.tone === "done" ? "Xong" : a.tone === "busy" ? "Đang làm" : "Việc của bạn bây giờ"),
-      h("div", { class: "na-title" }, a.title),
+      h("div", { class: "na-title" }, running ? h("span", { class: "spin" }) : null, a.title),
       h("div", { class: "na-detail" }, a.detail),
+      running ? h("div", { class: "run-bar", role: "progressbar", "aria-label": a.title }) : null,
+      running ? nowLine : null,
       h("div", { class: "row na-buttons" }, button(a.primary, true), ...(a.secondary || []).map((b) => button(b, false)),
         h("span", { class: "grow" }),
         rerun,
@@ -191,6 +194,7 @@ export async function render(root, vid, tab) {
     if (!out) return;
     const atBottom = logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 24;
     const text = out.lines.join("\n") || "(chưa có nhật ký)";
+    nowLine.textContent = out.lines.length ? out.lines[out.lines.length - 1] : "";
     if (logBox.textContent !== text) {
       logBox.textContent = text;
       if (atBottom) logBox.scrollTop = logBox.scrollHeight;
@@ -218,9 +222,11 @@ export async function render(root, vid, tab) {
     const fresh = await api("GET", base).catch(() => null);
     if (!alive || !fresh) return;
     data = fresh;
-    const sig = JSON.stringify([data.state.steps, data.job && data.job.status]);
+    const sig = JSON.stringify([data.state.steps, data.job && data.job.status, data.clips_seen]);
     drawStrip();
     drawLog();
+    const typing = tabBox.contains(document.activeElement) && document.activeElement.matches("textarea, input:not([type=checkbox])");
+    if (typing && !force) return;  // đang gõ @tên hay link thì chưa vẽ lại thẻ, kẻo mất chữ
     if ((force || sig !== lastSig) && !tabState.dirty) drawTab();
     lastSig = sig;
   }
@@ -334,7 +340,7 @@ export async function render(root, vid, tab) {
   drawStrip();
   drawOwn();
   drawTab();
-  lastSig = JSON.stringify([data.state.steps, data.job && data.job.status]);
+  lastSig = JSON.stringify([data.state.steps, data.job && data.job.status, data.clips_seen]);
   drawLog();
   timer = setInterval(() => poll(), POLL_MS);
 }

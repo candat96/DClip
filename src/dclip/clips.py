@@ -63,11 +63,24 @@ def waiting_files(v: Video) -> list[str]:
     if not v.clips_dir.is_dir():
         return []
     index = read_index(v)
-    known = {c["file"] for c in index["clips"]}
+    known = {c["file"]: c for c in index["clips"]}
+
+    def fresh(p: Path) -> bool:
+        c = known.get(f"clips/{p.name}")
+        return c is None or bool(c.get("size")) and c["size"] != p.stat().st_size  # cùng tên nhưng đã thay file khác
+
     duplicates = index.get("duplicates") or {}  # file trùng nội dung clip đã có: đã xét, cố ý bỏ qua
     return sorted(p.name for p in v.clips_dir.iterdir()
-                  if p.is_file() and p.suffix.lower() in media.VIDEO_EXTS and f"clips/{p.name}" not in known
+                  if p.is_file() and p.suffix.lower() in media.VIDEO_EXTS and fresh(p)
                   and p.name not in duplicates)
+
+
+def unseen_count(v: Video) -> int:
+    """Số clip AI chưa xem: file mới (hoặc vừa thay) và clip còn dở, không tính clip đã Bỏ."""
+    new = set(waiting_files(v))
+    left = [c for c in read_index(v)["clips"]
+            if c["status"] in ("moi", "da-chep-loi") and not c.get("skip") and Path(c["file"]).name not in new]
+    return len(new) + len(left)
 
 
 def is_bad(clip: dict) -> bool:
@@ -103,12 +116,31 @@ def lock_clips(v: Video, drop: list[str] | None = None) -> None:
     set_step(v, "clips", "xong")
 
 
+def _entry_for(v: Video, cid: str, p: Path, digest: str) -> dict:
+    """Mục mới trong danh sách clip, điền sẵn @tên và link gốc nếu biết từ tên file hay lượt tải."""
+    rel = f"clips/{p.name}"
+    entry = _new_entry(cid, rel, digest)
+    named = handle_from_filename(rel)
+    if named:
+        entry["handle"], entry["handle_from"] = named, "ten-file"
+    got = fetch.source_for(v, rel)  # tải bằng DClip: có sẵn link gốc và @tên
+    if got.get("url"):
+        entry["source_url"] = got["url"]
+    if got.get("handle"):
+        entry["handle"], entry["handle_from"] = got["handle"], "link"
+    vid = sources.id_from_filename(p.name)
+    if vid and not entry["source_url"]:
+        entry["source_url"] = f"https://www.tiktok.com/@/video/{vid}"
+    entry["size"] = p.stat().st_size
+    return entry
+
+
 def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe=whisper.transcribe,
-               sheet=media.contact_sheet, stop=None) -> dict:
+               sheet=media.contact_sheet, stop=None, only: list[str] | None = None) -> dict:
     """Thêm clip mới vào clips/index.json rồi đọc thông số, chép lời, vẽ bảng khung hình cho clip chưa xong."""
     index = read_index(v)
     clips: list[dict] = index["clips"]
-    known_files = {c["file"] for c in clips}
+    known_files = {c["file"]: c for c in clips}
     known_sha = {c["sha1"]: c for c in clips}
     files = sorted(p for p in v.clips_dir.iterdir() if p.is_file() and p.suffix.lower() in media.VIDEO_EXTS)
     present = {f"clips/{p.name}" for p in files}
@@ -121,7 +153,21 @@ def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe
     index["duplicates"] = duplicates
     for p in files:
         rel = f"clips/{p.name}"
-        if rel in known_files:
+        old = known_files.get(rel)
+        if only is not None and (old is None or old["id"] not in only):
+            continue
+        if old is not None:
+            size = p.stat().st_size
+            if old.get("size") == size:
+                continue
+            digest = sha1_file(p)
+            if digest == old["sha1"]:
+                old["size"] = size
+                continue
+            fresh = _entry_for(v, old["id"], p, digest)
+            clips[clips.index(old)] = fresh
+            known_sha[digest] = fresh
+            log(f"Clip {old['id']}: “{p.name}” đã thay bằng file khác, xem lại từ đầu.")
             continue
         digest = sha1_file(p)
         if digest in known_sha:
@@ -129,24 +175,13 @@ def scan_clips(v: Video, cfg: Config, *, log: Log, probe=media.probe, transcribe
                 log(f"Bỏ qua “{p.name}”: trùng nội dung với clip {known_sha[digest]['id']}.")
             duplicates[p.name] = known_sha[digest]["id"]
             continue
-        entry = _new_entry(_next_id(clips), rel, digest)
-        named = handle_from_filename(rel)
-        if named:
-            entry["handle"], entry["handle_from"] = named, "ten-file"
-        got = fetch.source_for(v, rel)  # tải bằng DClip: có sẵn link gốc và @tên
-        if got.get("url"):
-            entry["source_url"] = got["url"]
-        if got.get("handle"):
-            entry["handle"], entry["handle_from"] = got["handle"], "link"
-        vid = sources.id_from_filename(p.name)
-        if vid and not entry["source_url"]:
-            entry["source_url"] = f"https://www.tiktok.com/@/video/{vid}"
+        entry = _entry_for(v, _next_id(clips), p, digest)
         clips.append(entry)
         known_sha[digest] = entry
         log(f"Clip mới {entry['id']}: {p.name}")
     save_index(v, index)
 
-    todo = [c for c in clips if c["status"] in ("moi", "loi")]
+    todo = [c for c in clips if c["status"] in ("moi", "loi") and (only is None or c["id"] in only)]
     for n, c in enumerate(todo, start=1):
         if stop is not None:
             stop.raise_if_set()
@@ -242,14 +277,18 @@ def _slots_text(v: Video) -> str:
 VERDICTS = ("dung", "tam", "bo")
 
 
-def review_again(v: Video) -> int:
-    """Cho AI xem lại mọi clip đã xem mà chưa bị Bỏ (ví dụ sau khi đổi dàn ý). Trả số clip sẽ xem lại."""
+def review_again(v: Video, ids: list[str] | None = None) -> int:
+    """Cho AI xem lại các clip trong `ids` (None = mọi clip chưa bị Bỏ). Trả số clip sẽ xem lại."""
     index = read_index(v)
     n = 0
     for c in index["clips"]:
-        if c["status"] == "da-xem" and not c.get("skip"):
+        if c["id"] not in ids if ids is not None else c.get("skip"):
+            continue
+        if c["status"] == "da-xem":
             c["status"] = "da-chep-loi"
-            n += 1
+        elif ids is None:
+            continue
+        n += 1
     save_index(v, index)
     return n
 
@@ -282,10 +321,11 @@ def _merge(c: dict, ans: dict) -> None:
     c["status"] = "da-xem"
 
 
-def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None) -> dict:
+def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None,
+                  only: list[str] | None = None) -> dict:
     """AI xem các clip đã chép lời mà chưa xem, theo lô `ai.inspect_batch`."""
     index = read_index(v)
-    todo = [c for c in index["clips"] if c["status"] == "da-chep-loi"]
+    todo = [c for c in index["clips"] if c["status"] == "da-chep-loi" and (only is None or c["id"] in only)]
     if not todo:
         return index
     size = max(1, int(cfg.raw["ai"].get("inspect_batch") or 4))
@@ -317,8 +357,9 @@ def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, 
 
 
 def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, transcribe=None, probe=None,
-              http=None, stop=None) -> dict:
-    """Bước Nhận clip: quét + chép lời + khung hình, lấy @tên từ link, rồi AI xem và dừng cho chủ kênh chốt."""
+              http=None, stop=None, only: list[str] | None = None) -> dict:
+    """Bước Nhận clip: quét + chép lời + khung hình, lấy @tên từ link, rồi AI xem và dừng cho chủ kênh chốt.
+    `only`: chỉ xem lại các clip này."""
     locked = (read_state(v)["steps"]["clips"]["status"] == "xong" and not waiting_files(v)
               and all(c["status"] == "da-xem" or c.get("skip") for c in read_index(v)["clips"]))
     set_step(v, "clips", "dang-chay")
@@ -328,10 +369,10 @@ def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, tran
                                              if v.auto else "Tải clip vào thư mục clips rồi bấm Nhận clip."))
         return read_index(v)
     index = scan_clips(v, cfg, log=log, probe=probe or media.probe, transcribe=transcribe or whisper.transcribe,
-                       stop=stop)
+                       stop=stop, only=only)
     _fill_handles(v, index, log=log, http=http)
     try:
-        index = inspect_clips(v, cfg, log=log, ask=ask, stop=stop)
+        index = inspect_clips(v, cfg, log=log, ask=ask, stop=stop, only=only)
     except QuotaHit as exc:
         log(str(exc))
         set_step(v, "clips", "cho-ban", why="AI hết hạn mức cả hai bộ máy. Đợi hạn mức hồi rồi bấm Nhận clip lại.")

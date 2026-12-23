@@ -30,12 +30,13 @@ def job_key(v: Video) -> str:
     return f"{v.channel.id}/{v.id}"
 
 
-def _call(step: str, v: Video, cfg: Config, job: Job, fakes: dict | None) -> None:
+def _call(step: str, v: Video, cfg: Config, job: Job, fakes: dict | None, **more) -> None:
     runner = RUNNERS[step]
     accepted = inspect.signature(runner).parameters
     extra = {k: val for k, val in (fakes or {}).items() if k in accepted}
     if "stop" in accepted:
         extra["stop"] = job.stop
+    extra.update(more)
     job.log(f"— {STEP_NAMES[step]} —")
     try:
         runner(v, cfg, log=job.log, **extra)
@@ -63,10 +64,11 @@ def _log_path(v: Video, what: str):
     return v.folder / "log" / f"{what}-{time.strftime('%Y%m%d-%H%M%S')}.log"
 
 
-def run_step(v: Video, cfg: Config, step: str, *, jobs: Jobs, fakes: dict | None = None) -> Job:
+def run_step(v: Video, cfg: Config, step: str, *, jobs: Jobs, fakes: dict | None = None, **more) -> Job:
+    """Chạy một bước; `more` là tham số riêng của bước (vd `only` của Nhận clip)."""
     if step not in RUNNERS:
         raise UserError(f"Không có bước '{step}'.")
-    return jobs.submit(v.channel.id, job_key(v), lambda job: _call(step, v, cfg, job, fakes),
+    return jobs.submit(v.channel.id, job_key(v), lambda job: _call(step, v, cfg, job, fakes, **more),
                        log_path=_log_path(v, step), title=STEP_NAMES[step])
 
 

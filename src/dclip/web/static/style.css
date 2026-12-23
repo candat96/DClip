@@ -276,3 +276,12 @@ summary { cursor: pointer; }
 .row + .card, .muted + .card, .muted + .video-list { margin-top: .8rem; }
 .card.lock { background: var(--soft-wait, var(--soft)); margin-bottom: 1rem; }
 .lock-row { display: grid; grid-template-columns: auto 1fr auto; gap: .9rem; align-items: center; padding: .7rem 0; border-top: 1px solid var(--line); }
+/* Đang chạy: nút chờ máy chủ, nhãn trạng thái, khung việc đang làm. */
+.spin.sm, button.busy::before, .badge.dang-chay::before { content: ""; display: inline-block; flex: none; width: .85em; height: .85em; margin-right: .45em; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; vertical-align: -.1em; animation: spin .8s linear infinite; }
+button.busy { cursor: progress; opacity: .8; }
+.na-title .spin { display: inline-block; margin-right: .6rem; vertical-align: -.15em; }
+.run-bar { position: relative; height: 4px; margin: .7rem 0 .4rem; border-radius: 4px; background: var(--line); overflow: hidden; }
+.run-bar::after { content: ""; position: absolute; inset: 0 65% 0 0; border-radius: 4px; background: var(--dot); animation: run-bar 1.4s ease-in-out infinite; }
+@keyframes run-bar { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.now-line { font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .spin, button.busy::before, .badge.dang-chay::before, .slot-chip.searching::after, .run-bar::after { animation-duration: 4s; } }

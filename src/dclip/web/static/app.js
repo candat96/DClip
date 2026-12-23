@@ -14,11 +14,23 @@ export const STEPS = Object.keys(STEP_NAMES);
 export const state = { channels: [], channel: null, settings: null };
 
 // ---------- DOM ----------
+// Nút nào đang chờ máy chủ trả lời thì tự quay vòng và không nhận bấm lần hai.
+function whileBusy(btn, fn, e) {
+  if (btn.classList.contains("busy")) return;
+  const out = fn(e);
+  if (!out || typeof out.finally !== "function") return;
+  btn.classList.add("busy");
+  btn.setAttribute("aria-busy", "true");
+  const done = () => { btn.classList.remove("busy"); btn.removeAttribute("aria-busy"); };
+  out.then(done, done);
+}
+
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    if (tag === "button" && k === "onclick" && typeof v === "function") el.addEventListener("click", (e) => whileBusy(el, v, e));
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
     else if (k === "class") el.className = v;
     else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
     else if (k === "value") el.value = v;

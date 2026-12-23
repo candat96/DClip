@@ -16,6 +16,9 @@ const HANDLE_FROM = { "tay": "bạn gõ", "link": "từ link gốc", "ten-file":
 export async function render(el, ctx) {
   const data = await act(() => api("GET", `${ctx.base}/clips`));
   if (!data) return;
+  const job = ctx.data.job;
+  const busy = !!job && ["cho", "chay"].includes(job.status);
+  const watching = busy && ctx.data.state.steps.clips.status === "dang-chay";
 
   const drop = h("div", { class: "drop compact", title: `Hoặc bỏ file thẳng vào thư mục: ${data.folder}` },
     h("p", {}, h("b", {}, "Kéo thả file clip vào đây"), " hoặc "),
@@ -36,16 +39,18 @@ export async function render(el, ctx) {
     if (out) { toast(`Đã thêm ${out.saved.length} file. Bấm Nhận clip.`, "ok"); ctx.refresh(); }
   }
 
-  const receive = h("button", { class: "primary", onclick: async () => {
+  const receive = h("button", { class: "primary", disabled: busy,
+    title: "Chỉ xem clip mới, clip vừa thay file hoặc clip còn dở. Clip AI đã xem thì không xem lại.", onclick: async () => {
     await act(() => api("POST", `${ctx.base}/run/clips`), "Đang nhận clip…");
     ctx.refresh();
-  } }, "⤓ Nhận clip & AI xem");
+  } }, watching ? [h("span", { class: "spin sm" }), "AI đang xem clip…"]
+    : data.unseen ? `🤖 AI xem ${data.unseen} clip chưa xem` : "⤓ Nhận clip & AI xem");
   const seen = data.clips.filter((c) => c.status === "da-xem" && !c.skip).length;
-  const review = h("button", { title: "AI xem lại mọi clip chưa Bỏ và nhận xét bằng tiếng Việt: dùng được, tạm được hay không nên dùng, hợp ô nào. Tốn token AI cho từng clip.",
+  const review = h("button", { disabled: busy, title: "AI xem lại mọi clip chưa Bỏ và nhận xét bằng tiếng Việt: dùng được, tạm được hay không nên dùng, hợp ô nào. Tốn token AI cho từng clip.",
     onclick: async () => {
       const out = await act(() => api("POST", `${ctx.base}/clips/review`), "AI đang xem lại clip… xem tiến độ ở Nhật ký phía trên.");
       if (out) ctx.refresh();
-    } }, `🤖 AI xem lại ${seen} clip`);
+    } }, `↻ AI xem lại cả ${seen} clip`);
 
   if (data.lock.ready) add(el, lockPanel(data, ctx));
   add(el,
@@ -69,9 +74,9 @@ export async function render(el, ctx) {
       n("bo") && !data.lock.ready ? h("div", { class: "small" }, "Clip ✗: tích Bỏ rồi tải clip khác cho ô đó.") : null));
   }
   if (data.clips.some((c) => c.status === "da-xem" && !c.skip && !c.verdict))
-    add(el, h("p", { class: "small muted" }, "Một số clip được xem trước khi có nhận xét tiếng Việt. Bấm 🤖 AI xem lại để có nhận xét."));
+    add(el, h("p", { class: "small muted" }, "Một số clip được xem trước khi có nhận xét tiếng Việt. Bấm ↻ AI xem lại để có nhận xét."));
   if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
-  else add(el, clipTable(data.clips, ctx));
+  else add(el, clipTable(data.clips, ctx, { busy, watching, fresh: new Set(data.new_files) }));
 
 }
 
@@ -121,7 +126,7 @@ function replaceClip(c, ctx) {
   toast(`Đang tìm clip thay cho ô ${slot}.`, "ok");
 }
 
-function clipTable(list, ctx) {
+function clipTable(list, ctx, { busy, watching, fresh }) {
   const put = (c, body) => act(() => api("PUT", `${ctx.base}/clips/${c.id}`, body));
   const rows = list.map((c) => {
     const sheet = h("img", { class: "sheet", src: `${ctx.base}/sheet/${c.id}`, alt: `Khung hình clip ${c.id}`, loading: "lazy",
@@ -147,13 +152,23 @@ function clipTable(list, ctx) {
       watch.after(player);
       player.play().catch(() => {});
     } }, "▶ Xem");
+    const again = h("button", { class: "small", disabled: busy, title: "AI chỉ xem lại đúng clip này. Dùng khi bạn vừa thay file hoặc không đồng ý với nhận xét.",
+      onclick: async () => {
+        const out = await act(() => api("POST", `${ctx.base}/clips/review`, { ids: [c.id] }), `AI đang xem lại ${c.id}…`);
+        if (out) ctx.refresh();
+      } }, "🤖 AI xem lại clip này");
+    const pending = ["moi", "da-chep-loi"].includes(c.status);
+    const swapped = fresh.has(c.file.replace(/^clips\//, ""));
     return h("tr", { style: c.skip ? { opacity: ".5" } : {} },
       h("td", {}, sheet, watch),
       h("td", {}, h("b", {}, c.id), h("div", { class: "small muted" }, c.file.replace(/^clips\//, "")),
         h("div", { class: "handle-box" }, handle,
           h("div", { class: "small muted" }, c.handle_from ? `@tên ${HANDLE_FROM[c.handle_from] || c.handle_from}` : "")),
         h("div", { class: "small" }, `${fmtNum(c.duration)} giây · ${c.width}×${c.height}${c.has_audio ? "" : " · không tiếng"}`),
-        h("span", { class: `badge ${c.status === "da-xem" ? "xong" : c.status === "loi" ? "loi" : ""}` }, CLIP_STATUS[c.status] || c.status)),
+        swapped ? h("span", { class: "badge cho-ban" }, "File vừa thay, AI chưa xem")
+          : watching && pending ? h("span", { class: "badge dang-chay" }, "AI đang xem…")
+            : h("span", { class: `badge ${c.status === "da-xem" ? "xong" : c.status === "loi" ? "loi" : ""}` }, CLIP_STATUS[c.status] || c.status),
+        h("div", { style: { marginTop: ".4rem" } }, again)),
       h("td", { style: { minWidth: "19rem", maxWidth: "26rem" } }, c.error ? h("p", { class: "small", style: { color: "var(--err)" } }, c.error) : null,
         verdictOf(c) ? h("span", { class: `badge ${VERDICT[verdictOf(c)][0]}` }, VERDICT[verdictOf(c)][1]) : null,
         c.vi_why ? h("div", { class: "vi-why" }, c.vi_why) : null,
