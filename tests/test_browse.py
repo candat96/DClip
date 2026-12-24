@@ -373,3 +373,85 @@ def test_collect_survives_a_page_that_freezes_while_loading(monkeypatch):
 
     monkeypatch.setattr(cdp, "call", call)
     assert len(cdp.collect("https://x", sleep=lambda s: None)) == 1
+
+
+def _verify_conn(evaluate, open_tabs=()):
+    made = []
+
+    def create(params):
+        made.append(params)
+        return {"targetId": f"T{len(made)}"}
+
+    conn = ScriptedConn({"Target.createTarget": create, "Target.attachToTarget": {"sessionId": "SB"},
+                         "Target.getTargets": lambda p: {"targetInfos": [{"targetId": t, "type": "other"} for t in open_tabs]},
+                         "Runtime.evaluate": evaluate})
+    cdp = browse.Cdp(conn, lambda u, s, *_: "", slot="")
+    conn.cdp = cdp
+    return conn, cdp, made
+
+
+def _collect(cdp):
+    clock = {"t": 0.0}
+    return cdp.collect("https://www.tiktok.com/search/video?q=x", sleep=lambda s: clock.update(t=clock["t"] + s),
+                       clock=lambda: clock["t"])
+
+
+def test_collect_says_verify_and_shows_the_page_when_tiktok_asks_for_a_slider():
+    def evaluate(params):
+        if params["expression"] == browse.VERIFY:
+            return {"result": {"value": True}}
+        return {"result": {"value": []}}
+    conn, cdp, made = _verify_conn(evaluate)
+    with pytest.raises(browse.UserError, match="thanh trượt"):
+        _collect(cdp)
+    assert [bool(m.get("background")) for m in made] == [True, False]  # tab thứ hai hiện ra cho chủ kênh kéo
+
+
+def test_collect_says_verify_when_the_hidden_page_freezes_and_opens_only_one_page(monkeypatch):
+    conn, cdp, made = _verify_conn(lambda p: {"result": {"value": []}}, open_tabs=("T2",))
+    real = cdp.call
+
+    def call(method, params=None, **kw):
+        if method == "Runtime.evaluate":
+            raise browse.UserError("không trả lời")
+        return real(method, params, **kw)
+    monkeypatch.setattr(cdp, "call", call)
+    for _ in range(2):
+        with pytest.raises(browse.UserError, match="thanh trượt") as err:
+            _collect(cdp)
+        assert "Đừng đóng" in str(err.value)
+    assert [bool(m.get("background")) for m in made] == [True, False, True]  # lần hai dùng lại trang đã mở
+
+
+def test_window_keeps_working_when_other_windows_cover_it():
+    args = browse.launch_args("chrome.exe", browse.Path("p"), "https://www.tiktok.com/")
+    assert "--disable-backgrounding-occluded-windows" in args
+    assert "--disable-renderer-backgrounding" in args
+    assert "--disable-background-timer-throttling" in args
+
+
+def _freezing(monkeypatch, frozen):
+    """Tab trả lời theo `frozen(biểu thức, đã đưa ra trước chưa)` → True thì treo."""
+    conn, cdp, made = _verify_conn(lambda p: {"result": {"value": []}})
+    real = cdp.call
+    video = [{"url": "https://www.tiktok.com/@a/video/1", "text": "a", "thumb": ""}]
+
+    def call(method, params=None, **kw):
+        if method != "Runtime.evaluate":
+            return real(method, params, **kw)
+        if frozen(params["expression"], bool(_by(conn, "Target.activateTarget"))):
+            raise browse.UserError("không trả lời")
+        return {"result": {"value": video}}
+    monkeypatch.setattr(cdp, "call", call)
+    return conn, cdp
+
+
+def test_collect_brings_a_frozen_tab_forward_and_reads_it(monkeypatch):
+    conn, cdp = _freezing(monkeypatch, lambda expr, front: not front)
+    assert len(_collect(cdp)) == 1
+    assert _by(conn, "Target.activateTarget")[0]["params"] == {"targetId": "T1"}
+
+
+def test_collect_keeps_videos_already_read_when_scrolling_freezes(monkeypatch):
+    conn, cdp = _freezing(monkeypatch, lambda expr, front: "scrollBy" in expr)
+    assert len(_collect(cdp)) == 1

@@ -134,6 +134,15 @@ COLLECT = r"""
 """
 
 
+# TikTok đang che trang bằng ô "kéo thanh trượt cho khớp hình"?
+VERIFY = r"""
+(() => !!document.querySelector('#captcha-verify-container-main-page, [class*="captcha" i], [id*="captcha" i]')
+  || /drag the slider|verify to continue|kéo thanh trượt/i.test((document.body && document.body.innerText) || ""))()
+"""
+VERIFY_MSG = ("TikTok chưa cho xem kết quả, thường là do bắt kéo thanh trượt để xác minh. Trang đó đã mở trong cửa sổ TikTok "
+              "của DClip: kéo thanh trượt cho khớp hình, thấy video hiện ra rồi bấm tìm lại. Đừng đóng cửa sổ đó.")
+
+
 def find_browser(candidates: list[Path] | None = None) -> Path | None:
     for p in candidates if candidates is not None else CANDIDATES:
         if Path(p).is_file():
@@ -143,7 +152,10 @@ def find_browser(candidates: list[Path] | None = None) -> Path | None:
 
 def launch_args(exe: str | Path, profile: Path, url: str) -> list[str]:
     return [str(exe), f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
-            "--no-default-browser-check", "--disable-sync", "--new-window", "--window-size=1300,950", url]
+            "--no-default-browser-check", "--disable-sync",
+            # Cửa sổ khác che lên thì Chrome cho trang "ngủ", DClip tìm ở tab nền không đọc được: giữ trang luôn chạy.
+            "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling", "--new-window", "--window-size=1300,950", url]
 
 
 def read_port(profile: Path) -> str | None:
@@ -174,6 +186,7 @@ class Cdp:
         self.slot_of_target: dict[str, str] = {}
         self.pick_of_target: dict[str, Callable[[str, str], str]] = {}  # tab → video (kênh) đã mở nó
         self.target_of_session: dict[str, str] = {}
+        self.verify_tab = ""  # trang đã mở cho chủ kênh kéo thanh trượt
         self.closed = False
 
     def send(self, method: str, params: dict | None = None, *, session: str | None = None,
@@ -215,22 +228,32 @@ class Cdp:
                 r = self.call("Runtime.evaluate", {"expression": COLLECT, "returnByValue": True}, session=sid)
                 return (r.get("result") or {}).get("value") or []
 
-            end, froze = clock() + first_wait, None
+            end, froze, front = clock() + first_wait, None, False
             while not items and clock() < end:  # chờ video đầu tiên hiện
                 sleep(1.0)
                 try:
                     items, froze = read(), None
-                except UserError as exc:  # trang đang tải nặng, máy chậm: chờ tiếp trong hạn
+                except UserError as exc:  # máy chậm hoặc Chrome cho tab nền ngủ: đưa tab ra trước rồi chờ thêm
+                    if froze is None and not front:
+                        front, end = True, max(end, clock() + first_wait / 2)
+                        self.send("Target.activateTarget", {"targetId": tid})
                     froze = exc
-            if froze:
-                raise froze
+            if froze:  # tab nền bị ô xác minh làm treo thì không đọc được gì: cho chủ kênh nhìn trang
+                logger.info("Trang tìm TikTok không trả lời: %s", froze)
+                self.ask_verify(url)
+            if not items and (self.call("Runtime.evaluate", {"expression": VERIFY, "returnByValue": True}, session=sid)
+                              .get("result") or {}).get("value"):
+                self.ask_verify(url)
             last, stable = len(items), 0
             for _ in range(rounds if items else 0):  # có video rồi thì cuộn lấy thêm
                 if len(items) >= max_items:
                     break
-                self.call("Runtime.evaluate", {"expression": "window.scrollBy(0, 2500)"}, session=sid)
-                sleep(pause)
-                items = read()
+                try:
+                    self.call("Runtime.evaluate", {"expression": "window.scrollBy(0, 2500)"}, session=sid)
+                    sleep(pause)
+                    items = read() or items
+                except UserError:  # đang cuộn thì trang đứng: dùng những video đã đọc được
+                    break
                 stable = stable + 1 if len(items) == last else 0
                 if stable >= 2:
                     break
@@ -238,6 +261,15 @@ class Cdp:
         finally:
             self.send("Target.closeTarget", {"targetId": tid})
         return items[:max_items]
+
+    def ask_verify(self, url: str) -> None:
+        """Mở `url` ở tab nhìn thấy được (đã mở rồi thì đưa tab đó lên) và báo chủ kênh kéo thanh trượt."""
+        tabs = {t.get("targetId") for t in self.call("Target.getTargets").get("targetInfos", [])}
+        if self.verify_tab in tabs:
+            self.send("Target.activateTarget", {"targetId": self.verify_tab})
+        else:
+            self.verify_tab = self.call("Target.createTarget", {"url": url}).get("targetId") or ""
+        raise UserError(VERIFY_MSG)
 
     def start(self) -> None:
         self.send("Target.setDiscoverTargets", {"discover": True})
