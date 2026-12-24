@@ -84,3 +84,24 @@ def test_a_number_is_never_split_between_two_captions():
     from dclip.captions import text_cues
     cues = [c.text for c in text_cues(_heard("The company said it paid them $365 ,000 to settle, and 72 .9 % agreed."))]
     assert any("$365,000" in c for c in cues) and not any(c[0] in ",.%-" for c in cues)
+
+
+def test_a_fix_works_when_the_phrase_falls_across_two_captions():
+    words = _words("it is more like about three hundred dollars maybe all sudden done, if you are lucky.")
+    cues = clip_cues(words, 0.0, 10.0, [{"from": "all sudden done", "to": "all said and done"}])
+    text = " ".join(c.text for c in cues)
+    assert "all said and done, if" in text and "sudden" not in text
+    assert all(a.end <= b.start + 1e-6 for a, b in zip(cues, cues[1:]))
+
+
+def test_a_fix_matches_a_number_whisper_split_in_two():
+    words = [Word("a", 0.0, 0.2), Word("bill", 0.2, 0.5), Word("of", 0.5, 0.6), Word("$5", 0.6, 0.9),
+             Word(".27.", 0.9, 1.4)]
+    cues = clip_cues(words, 0.0, 2.0, [{"from": "$5 .27", "to": "$527"}])
+    assert [c.text for c in cues] == ["a bill of $527."]
+
+
+def test_a_fix_is_applied_to_every_place_and_can_remove_words():
+    words = _words("the prong table was a Prong table you know yes")
+    cues = clip_cues(words, 0.0, 9.0, [{"from": "prong", "to": "prom"}, {"from": "you know", "to": ""}])
+    assert " ".join(c.text for c in cues) == "the prom table was a prom table yes"

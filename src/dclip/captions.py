@@ -24,14 +24,19 @@ class Cue:
 
 def join_words(words: list[str]) -> str:
     """Ghép chữ Whisper thành câu: "non" + "-renewal" → "non-renewal", "don" + "'t" → "don't"."""
-    out = ""
+    return _layout(words)[0]
+
+
+def _layout(words: list[str]) -> tuple[str, list[tuple[int, int]]]:
+    """Câu ghép từ các chữ, kèm vị trí (đầu, cuối) của từng chữ trong câu."""
+    out, spans = "", []
     for w in words:
         w = str(w).strip()
-        if not w:
-            continue
-        glue = not out or out.endswith("-") or w.startswith(("-", "'", "’")) or w[0] in ",.!?;:%"
-        out += w if glue else f" {w}"
-    return out
+        if w:
+            glue = not out or out.endswith("-") or w.startswith(("-", "'", "’")) or w[0] in ",.!?;:%"
+            out += w if glue else f" {w}"
+        spans.append((len(out) - len(w), len(out)))
+    return out, spans
 
 
 def sentence_lines(cues: list[Cue]) -> list[tuple[float, str]]:
@@ -54,12 +59,32 @@ def _bare(word: str) -> str:
     return re.sub(r"[^\w']", "", word.lower())
 
 
-def _apply_fixes(text: str, fixes: list[dict]) -> str:
+def _apply_fixes(words: list[Word], fixes: list[dict]) -> list[Word]:
+    """Sửa chữ nghe nhầm trước khi chia cụm, để cụm từ nằm vắt qua hai phụ đề vẫn sửa được."""
     for f in fixes or []:
-        src, dst = str(f.get("from") or "").strip(), str(f.get("to") or "")
-        if src:
-            text = re.sub(rf"(?<!\w){re.escape(src)}(?!\w)", dst, text, flags=re.I)
-    return text
+        src, dst = join_words(str(f.get("from") or "").split()), str(f.get("to") or "").strip()
+        if not src:
+            continue
+        pattern = re.compile(rf"(?<!\w){re.escape(src)}(?!\w)", re.I)
+        pos = 0
+        while True:
+            text, spans = _layout([w.w for w in words])
+            m = pattern.search(text, pos)
+            if m is None:
+                break
+            hit = [i for i, (a, b) in enumerate(spans) if a < m.end() and b > m.start()]
+            i, j = hit[0], hit[-1]
+            new = (text[spans[i][0]:m.start()] + dst + text[m.end():spans[j][1]]).split()
+            old = words[i:j + 1]
+            if len(new) == len(old):
+                put = [Word(w, o.s, o.e) for w, o in zip(new, old)]
+            else:  # số chữ đổi: chia đều khoảng thời gian cũ
+                t0, t1 = old[0].s, old[-1].e
+                step = (t1 - t0) / max(1, len(new))
+                put = [Word(w, round(t0 + k * step, 3), round(t0 + (k + 1) * step, 3)) for k, w in enumerate(new)]
+            words = [*words[:i], *put, *words[j + 1:]]
+            pos = m.start() + len(dst)
+    return words
 
 
 def _group(words: list[Word], offset: float, limit: float | None) -> list[Cue]:
@@ -89,9 +114,7 @@ def _group(words: list[Word], offset: float, limit: float | None) -> list[Cue]:
 def clip_cues(words: list[Word], t_in: float, t_out: float, fixes: list[dict]) -> list[Cue]:
     """Phụ đề của đoạn clip [t_in, t_out], giờ tính từ đầu đoạn."""
     inside = [w for w in words if w.s >= t_in - 0.05 and w.e <= t_out + 0.05 and _bare(w.w) not in FILLERS]
-    cues = _group(inside, t_in, t_out - t_in)
-    for c in cues:
-        c.text = _apply_fixes(c.text, fixes)
+    cues = _group(_apply_fixes(inside, fixes), t_in, t_out - t_in)
     return [c for c in cues if c.text.strip()]
 
 
