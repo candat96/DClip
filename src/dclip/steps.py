@@ -100,6 +100,47 @@ def approve(v: Video, step: str, drop: list[str] | None = None) -> None:
     set_step(v, step, "xong")
 
 
+def mark_step(v: Video, step: str, status: str) -> None:
+    """Chủ kênh tự đổi trạng thái: `xong` = giữ kết quả đang có, không làm lại; `can-chay-lai` = cho làm lại.
+    Chỉ nhận `xong` khi kết quả của bước thật sự có và dùng được."""
+    if step not in RUNNERS:
+        raise UserError(f"Không có bước '{step}'.")
+    name = STEP_NAMES[step]
+    if status == "can-chay-lai":
+        if read_state(v)["steps"][step]["status"] == "chua-chay":
+            raise UserError(f"Bước {name} chưa làm lần nào nên chưa có gì để làm lại.")
+        set_step(v, step, "can-chay-lai", why="Bạn đánh dấu bước này cần làm lại.")
+        mark_later_stale(v, step)
+        return
+    if status != "xong":
+        raise UserError("Chỉ đổi được sang Xong hoặc Cần chạy lại.")
+    if step == "outline" and not v.path("outline.json").is_file():
+        raise UserError("Chưa có dàn ý nào để giữ. Bấm Chạy lại để AI viết dàn ý.")
+    if step == "clips":
+        from dclip.clips import read_index, unseen_count
+
+        left = unseen_count(v)
+        if left:
+            raise UserError(f"Còn {left} clip AI chưa xem. Bấm Chạy lại để AI xem, hoặc tích Bỏ các clip đó.")
+        if lock_info(v)["ready"]:
+            raise UserError("Clip đang chờ bạn chốt. Bấm Chốt clip ở thẻ Clip.")
+        if not any(c["status"] == "da-xem" and not c.get("skip") for c in read_index(v)["clips"]):
+            raise UserError("Chưa có clip nào dùng được nên chưa đánh dấu xong được. Tải clip trước.")
+    if step == "edit":
+        approve(v, "edit")
+        return
+    if step == "voice":
+        from dclip.voice import voice_gaps
+
+        gaps = voice_gaps(v)
+        if gaps:
+            raise UserError(f"Đoạn {', '.join(gaps)} chưa có giọng đúng với lời hiện tại. Bấm Chạy lại: "
+                            "DClip chỉ đọc các đoạn này.")
+    if step == "capcut" and not v.path("capcut.json").is_file():
+        raise UserError("Chưa xuất bản nháp CapCut lần nào. Bấm Chạy lại để xuất.")
+    set_step(v, step, "xong")
+
+
 def next_step(v: Video) -> str | None:
     """Bước đầu tiên chưa xong. Thư mục clip có file mới chưa nhận thì quay về Nhận clip (và các bước sau
     thành cần chạy lại), để ▶ Chạy tiếp không bỏ qua clip vừa tải."""

@@ -80,7 +80,9 @@ export async function render(root) {
             await save();
             drawMachine();
           } }, "Dùng Claude cho mọi việc") : null))),
-      h("button", { class: "ghost", onclick: drawMachine }, "↻ Kiểm lại"));
+      h("div", { class: "row" }, h("button", { class: "ghost", onclick: drawMachine }, "↻ Kiểm lại"),
+        h("button", { class: "ghost", onclick: () => act(() => api("POST", "/api/report", {}), "Đã gói xong và mở thư mục. Gửi file DClip-bao-loi mới nhất cho người hỗ trợ.") }, "📦 Gói báo lỗi"),
+        h("span", { class: "small muted" }, "Gồm nhật ký và thông tin máy. Không có khoá dịch vụ.")));
   }
   drawMachine();
 

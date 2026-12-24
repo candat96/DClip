@@ -140,6 +140,67 @@ def loudness(path: Path) -> float | None:
     return None if value <= SILENT_LUFS else round(value, 1)
 
 
+QUIET = "silencedetect=n=-45dB:d={d}"
+
+
+def _spans(stderr: str, kind: str, end: float) -> list[tuple[float, float]]:
+    """Các quãng (đầu, cuối) trong chữ blackdetect / silencedetect; quãng chưa đóng kéo tới `end`."""
+    if kind == "black":
+        return [(float(a), float(b)) for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", stderr)]
+    out: list[tuple[float, float]] = []
+    start: float | None = None
+    for word, value in re.findall(r"silence_(start|end): (-?[\d.]+)", stderr):
+        if word == "start":
+            start = max(0.0, float(value))
+        elif start is not None:
+            out.append((start, float(value)))
+            start = None
+    if start is not None:
+        out.append((start, end))
+    return out
+
+
+def black_spans(path: Path, least: float) -> list[tuple[float, float]]:
+    p = run_tool(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-an", "-vf",
+                  f"scale=320:-2,blackdetect=d={least}:pix_th=0.06", "-f", "null", "-"], timeout=900)
+    return _spans(p.stderr or "", "black", 0.0)
+
+
+def silent_spans(path: Path, least: float) -> list[tuple[float, float]]:
+    p = run_tool(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", QUIET.format(d=least), "-f", "null",
+                  "-"], timeout=900)
+    return _spans(p.stderr or "", "silence", probe(path).duration)
+
+
+DEAD_SILENCE = 2.0  # giây im hẳn ở đầu hay cuối đoạn thì cắt
+EDGE = 0.2
+
+
+def dead_ends(path: Path, start: float, end: float) -> tuple[float, float]:
+    """Số giây nên cắt ở (đầu, cuối) đoạn [start, end] của clip: màn đen, hoặc im hẳn từ DEAD_SILENCE giây.
+    Clip không có tiếng, hay im cả đoạn, thì không coi im lặng là hỏng."""
+    length = end - start
+    info = probe(path)
+    args = ["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(path),
+            "-vf", "scale=320:-2,blackdetect=d=0.1:pix_th=0.06"]
+    args += ["-af", QUIET.format(d=DEAD_SILENCE)] if info.has_audio else ["-an"]
+    err = run_tool([*args, "-f", "null", "-"], timeout=300).stderr or ""
+    head = tail = 0.0
+    for a, b in _spans(err, "black", length):
+        if a <= EDGE:
+            head = max(head, b)
+        if b >= length - EDGE:
+            tail = max(tail, length - a)
+    for a, b in _spans(err, "silence", length) if info.has_audio else []:
+        if a <= EDGE and b >= length - EDGE:
+            continue
+        if a <= EDGE:
+            head = max(head, b - 0.15)
+        if b >= length - EDGE:
+            tail = max(tail, length - a - 0.3)
+    return round(max(0.0, head), 2), round(max(0.0, tail), 2)
+
+
 FREEZE_STYLES = ("dim", "mono", "none")
 
 

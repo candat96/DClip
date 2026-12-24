@@ -17,20 +17,25 @@ export async function render(el, ctx) {
     const out = await act(() => api("POST", `${ctx.base}/publish`), "Đã viết xong thẻ Đăng.");
     btn.disabled = false;
     if (out) ctx.refresh();
-    else btn.textContent = pub ? "⟳ Viết lại" : "✍ AI viết tiêu đề, thumbnail, mô tả";
+    else btn.textContent = pub ? "⟳ Viết lại" : "✍ AI viết tiêu đề, mô tả, thẻ";
   };
-  const btn = h("button", { class: pub ? "" : "primary", onclick: write }, pub ? "⟳ Viết lại" : "✍ AI viết tiêu đề, thumbnail, mô tả");
+  const btn = h("button", { class: pub ? "" : "primary", onclick: write }, pub ? "⟳ Viết lại" : "✍ AI viết tiêu đề, mô tả, thẻ");
   add(el, h("div", { class: "row" },
     h("p", { class: "muted grow" }, "Dùng khi đăng lên YouTube. Video AI làm từ A–Z có sẵn mục này sau bước CapCut."), btn));
+  if (pub && ctx.data.publish && ctx.data.publish.stale) add(el, h("div", { class: "why" }, "Lời bình đã đổi sau khi viết mục này. Bấm ⟳ Viết lại để tiêu đề và mô tả khớp video. Mốc chương thì app tự cập nhật."));
   if (!pub) { add(el, h("p", { class: "muted" }, "Chưa có. Cần bảng dựng xong trước.")); return; }
   add(el,
     h("h3", {}, "Tiêu đề (chọn một)"),
-    h("ol", { class: "publish" }, pub.titles.map((t) => h("li", {}, h("span", { class: "grow" }, t), copyBtn(t)))),
+    h("ol", { class: "publish" }, pub.titles.map((t, i) => h("li", {}, h("span", { class: "grow" }, t,
+      (pub.titles_vi || [])[i] ? h("div", { class: "small muted" }, pub.titles_vi[i]) : null), copyBtn(t)))),
     h("h3", {}, "Chữ trên thumbnail"),
     h("ul", { class: "publish" }, (pub.thumbnail.texts || []).map((t) => h("li", {}, h("b", { class: "grow" }, t), copyBtn(t)))),
     h("h3", {}, "Gợi ý ảnh thumbnail (dán vào công cụ tạo ảnh)"),
     h("div", { class: "row" }, h("p", { class: "grow" }, pub.thumbnail.image_prompt || "—"), copyBtn(pub.thumbnail.image_prompt || "")),
     h("h3", {}, "Mô tả YouTube"),
-    h("div", { class: "row" }, h("span", { class: "grow small muted" }, "Đã kèm nguồn của số liệu dùng trong video và câu miễn trừ của kênh."), copyBtn(pub.description)),
-    h("textarea", { rows: 12, readonly: true, class: "mono" }, pub.description));
+    h("div", { class: "row" }, h("span", { class: "grow small muted" }, "Đã kèm mốc chương, nguồn số liệu, tên người quay clip và câu miễn trừ. Cắt thêm hay bớt trong CapCut thì sửa lại mốc chương cho khớp."), copyBtn(pub.description)),
+    h("textarea", { rows: 16, readonly: true, class: "mono", "aria-label": "Mô tả YouTube" }, pub.description),
+    pub.description_vi ? h("details", {}, h("summary", {}, "Nghĩa tiếng Việt của mô tả"), h("p", { style: { whiteSpace: "pre-wrap" } }, pub.description_vi)) : null,
+    (pub.tags || []).length ? h("h3", {}, "Thẻ (dán vào ô Thẻ / Tags)") : null,
+    (pub.tags || []).length ? h("div", { class: "row" }, h("p", { class: "grow" }, pub.tags.join(", ")), copyBtn(pub.tags.join(", "))) : null);
 }

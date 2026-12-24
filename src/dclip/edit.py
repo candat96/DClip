@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
-from dclip import prompts
+from dclip import media, prompts, sources
 from dclip.ai import AskFn, ask_step
 from dclip.clips import read_index, read_words, transcript_text
 from dclip.config import Config
@@ -111,9 +114,11 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
     out: list[dict] = []
     last_clip: tuple[str, float] | None = None  # (clip, giây ra) của đoạn clip gần nhất phía trước
     used: set[int] = set()  # câu kịch bản đã có đoạn lời bình
-    for raw in edit.get("segments") or []:
+    for n, raw in enumerate(edit.get("segments") or [], start=1):
         seg = copy.deepcopy(raw) if isinstance(raw, dict) else {}
-        sid = str(seg.get("id") or "?")
+        # Bảng AI vừa viết sẽ đánh số lại: dùng mã tạm riêng cho từng đoạn để câu báo đổi theo số cuối cùng.
+        sid = f"tam{n}" if renumber else str(seg.get("id") or "?")
+        seg["id"] = sid
         kind = seg.get("kind")
         if kind not in KINDS:
             warnings.append(f"Bỏ đoạn {sid}: loại “{kind}” không có.")
@@ -216,7 +221,11 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
         used = {i for s in out if s["kind"] == "narration" and s.get("lines")
                 for i in range(s["lines"]["from"], s["lines"]["to"] + 1)}
         _script_gaps(out, script, used, warnings, fill=fill_gaps)
+    before = [s["id"] for s in out]
     _fix_ids(out, renumber)
+    if renumber:
+        final = {a: s["id"] for a, s in zip(before, out) if a}
+        warnings = [re.sub(r"\btam(\d+)\b", lambda m: final.get(m.group(0), f"thứ {m.group(1)} của AI"), w) for w in warnings]
     return {**{k: v for k, v in edit.items() if k not in ("segments", "warnings")}, "version": 1, "segments": out}, warnings
 
 
@@ -348,6 +357,66 @@ def segment_seconds(seg: dict, voice_index: dict) -> float:
     return len(seg.get("text", "").split()) / WORDS_PER_SECOND
 
 
+def starts(edit: dict, voice_index: dict) -> dict[str, float]:
+    """Giây bắt đầu của từng đoạn trong video, và "end" là độ dài video."""
+    out, t = {}, 0.0
+    for seg in edit.get("segments", []):
+        out.setdefault(seg["id"], round(t, 3))
+        t += segment_seconds(seg, voice_index)
+    out["end"] = round(t, 3)
+    return out
+
+
+LEAST_CLIP = 1.5  # giây: cắt xong ngắn hơn mức này thì để nguyên
+
+
+def trim_dead(v: Video, edit: dict, clips: dict) -> list[str]:
+    """Cắt đầu và cuối các đoạn clip bị đen màn hình hoặc im hẳn (sửa ngay trong `edit`). Trả các câu báo."""
+    by_id = {c["id"]: c for c in clips.get("clips", [])}
+    segs = [s for s in edit.get("segments", []) if s["kind"] == "clip" and s["clip"] in by_id
+            and (v.folder / by_id[s["clip"]]["file"]).is_file()]
+
+    def look(s: dict) -> tuple[float, float]:
+        try:
+            return media.dead_ends(v.folder / by_id[s["clip"]]["file"], s["in"], s["out"])
+        except UserError:
+            return 0.0, 0.0
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        found = list(pool.map(look, segs))
+    notes = []
+    for s, (head, tail) in zip(segs, found):
+        a, b = s["in"] + head, s["out"] - tail
+        if head + tail < 0.1 or b - a < LEAST_CLIP:
+            continue
+        old_out = s["out"]
+        s["in"], s["out"] = round(a, 2), round(b, 2)
+        pq = s.get("pull_quote")
+        if pq:
+            pq["start"], pq["end"] = max(pq["start"], s["in"]), min(pq["end"], s["out"])
+            if pq["start"] >= pq["end"]:
+                del s["pull_quote"]
+        for f in edit["segments"]:
+            fr = f.get("freeze") if f["kind"] == "narration" else None
+            if fr and fr["clip"] == s["clip"] and s["out"] - 0.3 < fr["at"] <= old_out:
+                fr["at"] = round(max(s["in"], s["out"] - 0.3), 2)
+        c = by_id[s["clip"]]
+        notes.append(f"Đoạn {s['id']} (clip {c['id']} {c.get('handle') or ''}".rstrip() + f"): đã tự cắt "
+                     + " và ".join(x for x in (f"{head:.1f} giây đầu" if head else "", f"{tail:.1f} giây cuối" if tail else "") if x)
+                     + " vì màn hình đen hoặc im hẳn.")
+    return notes
+
+
+def trim_board(v: Video) -> dict:
+    """Nút ✂ Tự cắt chỗ đen, chỗ im: cắt rồi lưu; các bước sau cần chạy lại (giọng cũ vẫn dùng được)."""
+    edit = read_edit(v)
+    notes = trim_dead(v, edit, read_index(v))
+    if notes:
+        write_json_atomic(v.path("edit.json"), edit)
+        mark_later_stale(v, "edit")
+    return {"notes": notes}
+
+
 def stats(edit: dict, clips: dict, voice_index: dict, outline: dict | None = None) -> dict:
     by_clip = {c["id"]: c for c in clips.get("clips", [])}
     facts = {f["id"]: f for f in all_facts(outline or {})}
@@ -388,7 +457,9 @@ def _clips_text(v: Video, ok: dict[str, dict]) -> str:
     blocks = []
     for c in ok.values():
         best = "; ".join(f"[{b['start']:.1f}-{b['end']:.1f}] {b['text']}" for b in c.get("best_lines", []))
+        posted = sources.posted_on(c)
         blocks.append(f"### {c['id']} ({c['duration']:.1f} s, {c.get('handle') or 'no handle'}"
+                      f"{posted.strftime(', posted %B %Y') if posted else ''}"
                       f"{', off topic' if not c.get('fits_topic', True) else ''}"
                       f"{', burned-in captions' if c.get('has_captions') else ''})\n"
                       f"What happens: {c.get('summary', '')} Speaker: {c.get('speaker', '')}. Place: {c.get('place', '')}."
@@ -428,7 +499,7 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     material, warnings = _material_warnings(ok, v.channel.target_minutes)
     target = "–".join(str(x) for x in v.channel.target_minutes)
     script, locked = _own(v)
-    values = dict(topic=v.topic, angle=outline.get("angle", ""), target=target, material=f"{material:.1f}",
+    values = dict(today=date.today().isoformat(), topic=v.topic, angle=outline.get("angle", ""), target=target, material=f"{material:.1f}",
                   chapters=_chapters_text(outline), facts=_facts_text(outline), clips=_clips_text(v, ok))
     if script is not None:
         system, task = prompts.load("edit-own")
@@ -440,7 +511,8 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     raw = ask_step(cfg, "edit", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
                    schema=EDIT_SCHEMA)
     edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
-    edit["warnings"] = warnings + problems
+    log("Dò chỗ đen màn hình, chỗ im ở đầu và cuối từng clip…")
+    edit["warnings"] = warnings + problems + trim_dead(v, edit, clips)
     write_json_atomic(v.path("edit.json"), edit)
     if v.auto:
         edit = review_board(v, cfg, log=log, ask=ask)

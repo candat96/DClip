@@ -300,7 +300,9 @@ def _fingerprint(v) -> str:
 def read_preview(v) -> dict:
     meta = read_json(v.path(META)) or {}
     ready = v.path(FILE).is_file() and bool(meta)
-    return {"ready": ready, "made_at": meta.get("made_at"), "seconds": meta.get("seconds"),
+    from dclip.checkup import read_checkup
+
+    return {"checkup": read_checkup(v) if ready else None, "ready": ready, "made_at": meta.get("made_at"), "seconds": meta.get("seconds"),
             "stale": bool(ready and meta.get("fingerprint") != _fingerprint(v))}
 
 
@@ -322,5 +324,8 @@ def run_preview(v, cfg: Config, *, log: Log, stop=None) -> dict:
     seconds = round(max(c.start + c.duration for c in tl.clips), 1)
     meta = {"made_at": datetime.now().isoformat(timespec="seconds"), "fingerprint": print_before, "seconds": seconds}
     write_json_atomic(v.path(META), meta)
+    from dclip.checkup import after_preview
+
+    after_preview(v, v.path(FILE), log=log)
     log(f"Xong bản xem thử ({int(seconds // 60)} phút {int(seconds % 60)} giây). Bấm ▶ để xem ở thẻ Xem thử.")
     return meta

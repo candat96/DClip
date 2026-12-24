@@ -30,8 +30,9 @@ from dclip.log import get_logger
 from dclip.media import VIDEO_EXTS
 from dclip.outline import all_facts, all_slots
 from dclip import preview
-from dclip.guide import next_action
-from dclip.steps import RUNNERS, approve, continue_video, job_key, next_step, run_preview_job, run_step
+from dclip.guide import next_action, step_info
+from dclip.publish import publish_state
+from dclip.steps import RUNNERS, approve, continue_video, job_key, mark_step, next_step, run_preview_job, run_step
 from dclip.codestamp import code_stamp
 from dclip.store import read_json, write_json_atomic, write_text_atomic
 from dclip.timeline import freeze_png
@@ -149,6 +150,12 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     async def _user_error(_request: Request, exc: UserError) -> JSONResponse:
         return JSONResponse({"error": str(exc)}, status_code=400)
 
+    @app.exception_handler(Exception)
+    async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
+        _log.error("Lỗi lạ ở %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse({"error": "DClip gặp lỗi lạ khi làm việc này. Thử lại một lần; vẫn lỗi thì vào Cài đặt, "
+                             "bấm 📦 Gói báo lỗi rồi gửi file đó cho người hỗ trợ."}, status_code=500)
+
     # ---------- helpers ----------
 
     def channel(cid: str) -> Channel:
@@ -191,6 +198,16 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         from dclip import machine
 
         return machine.check(st.cfg)
+
+    @app.post("/api/report")
+    def post_report(body: dict | None = None) -> dict:
+        """📦 Gói nhật ký và trạng thái thành file zip (không có khoá) rồi mở thư mục chứa nó."""
+        from dclip.report import make_report
+
+        body = body or {}
+        path = make_report(st.cfg, video(body["cid"], body["vid"]) if body.get("vid") else None)
+        open_path(path.parent)
+        return {"file": str(path)}
 
     @app.post("/api/settings/key")
     def post_key(body: dict) -> dict:
@@ -358,10 +375,12 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     def get_video(cid: str, vid: str) -> dict:
         v = video(cid, vid)
         job = st.jobs.get(job_key(v))
+        running = bool(job and job.status in ("cho", "chay"))
         return {"video": v.to_json(), "state": read_state(v), "job": job.to_json() if job else None,
                 "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
                 "next": next_step(v), "vi": vi.read(v),
-                "action": next_action(v, running=bool(job and job.status in ("cho", "chay"))),
+                "action": next_action(v, running=running), "publish": publish_state(v),
+                "steps_info": {s: step_info(v, s, running=running) for s in STEPS},
                 "preview": preview.read_preview(v),
                 "clips_seen": sum(c["status"] == "da-xem" for c in read_index(v)["clips"])}
 
@@ -418,6 +437,14 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         if step not in RUNNERS:
             raise UserError(f"Không có bước '{step}'.")
         return run_step(video(cid, vid), st.cfg, step, jobs=st.jobs, fakes=st.fakes).to_json()
+
+    @app.post("/api/channels/{cid}/videos/{vid}/status/{step}")
+    def post_status(cid: str, vid: str, step: str, body: dict) -> dict:
+        """Chủ kênh tự đổi trạng thái một bước (giữ kết quả cũ, hoặc cho làm lại)."""
+        v = video(cid, vid)
+        idle(v)
+        mark_step(v, step, str(body.get("status") or ""))
+        return step_info(v, step)
 
     @app.post("/api/channels/{cid}/videos/{vid}/continue")
     def post_continue(cid: str, vid: str, body: dict | None = None) -> dict:
@@ -496,7 +523,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         vi_slots = (vi.read(v) or {}).get("slots") or {}
         slots = [{"id": s["id"], "describe": s.get("describe", ""), "describe_vi": vi_slots.get(s["id"], ""),
                   "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]
-        return {"clips": index["clips"], "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
+        posted = {c["id"]: d.isoformat() for c in index["clips"] if (d := sources.posted_on(c))}
+        return {"clips": index["clips"], "posted": posted, "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
                 "slots": slots, "lock": lock_info(v), "unseen": unseen_count(v)}
 
     # ---------- tìm & tải clip ----------
@@ -716,6 +744,14 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         from dclip.publish import run_publish
 
         return run_publish(video(cid, vid), st.cfg, log=lambda m: None, ask=st.fakes.get("ask"))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/edit/trim")
+    def post_trim(cid: str, vid: str) -> dict:
+        from dclip.edit import trim_board
+
+        v = video(cid, vid)
+        idle(v)
+        return trim_board(v)
 
     @app.get("/api/channels/{cid}/videos/{vid}/edit/stats")
     def get_edit_stats(cid: str, vid: str) -> dict:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
@@ -16,6 +17,17 @@ _YT_HANDLE = re.compile(r"youtube\.com/(@[\w.\-]+)")
 def id_from_filename(name: str) -> str | None:
     m = _ID.search(name)
     return m.group(1) if m else None
+
+
+def posted_on(clip: dict) -> date | None:
+    """Ngày đăng của clip TikTok, tính từ mã video (32 bit đầu của mã là giờ đăng). None khi không biết."""
+    for text in (str(clip.get("source_url") or ""), str(clip.get("file") or "")):
+        m = re.search(r"(?<!\d)(\d{19})(?!\d)", text)
+        if m:
+            day = datetime.fromtimestamp(int(m.group(1)) >> 32, tz=timezone.utc).date()
+            if date(2016, 1, 1) <= day <= date.today() + timedelta(days=1):
+                return day
+    return None
 
 
 def handle_from_url(url: str, *, http: httpx.Client) -> tuple[str, str]:

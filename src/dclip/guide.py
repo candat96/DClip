@@ -2,7 +2,7 @@
 
 Giao diện chỉ vẽ theo kết quả ở đây, để mỗi lúc chủ kênh biết đúng một việc phải làm và bấm nút nào.
 `do` của nút: continue (▶ chạy tiếp), approve (duyệt bảng dựng rồi chạy tiếp),
-lock (chốt clip theo gợi ý của AI rồi chạy tiếp), stop, open-capcut, tab:<thẻ>.
+lock (chốt clip theo gợi ý của AI rồi chạy tiếp), stop, report (gói báo lỗi), open-capcut, tab:<thẻ>.
 """
 
 from __future__ import annotations
@@ -23,6 +23,64 @@ def _act(tone: str, step: str | None, title: str, detail: str, primary: dict, *s
 
 def _label(step: str) -> str:
     return f"Bước {NUMBER[step]} · {STEP_NAMES[step]}"
+
+
+WHAT = {
+    "outline": "AI chọn hướng kể, chia chương, kiểm số liệu và ghi các ô clip cần tìm.",
+    "clips": "DClip nhận clip bạn tải về, AI xem từng clip rồi bạn chốt clip nào dùng.",
+    "edit": "AI xếp thứ tự clip và viết lời bình.",
+    "voice": "DClip đọc lời bình thành giọng và nghe lại xem có đọc sai không.",
+    "capcut": "DClip ghi bản nháp để bạn mở, chỉnh và xuất trong CapCut.",
+}
+RERUN_NOTE = {
+    "outline": "AI viết dàn ý mới thay dàn ý này. Clip đã tải vẫn giữ. Tốn lượt AI.",
+    "clips": "DClip nhận clip mới và cho AI xem các clip chưa xem. Clip AI đã xem thì không xem lại.",
+    "edit": "AI viết lại toàn bộ bảng dựng và lời bình. Những chỗ bạn đã sửa tay trong bảng dựng sẽ mất. Tốn lượt AI.",
+    "voice": "Chỉ đọc lại đoạn có lời vừa đổi hoặc chưa có giọng. Đoạn cũ giữ nguyên, không tính tiền lại.",
+    "capcut": "Ghi bản nháp mới thay bản cũ của DClip (bản cũ vào thùng rác của kênh). Những gì bạn đã chỉnh trong bản "
+              "nháp cũ sẽ phải chỉnh lại. Đóng CapCut trước.",
+}
+
+
+def _when(at: str) -> str:
+    return f"lúc {at[11:16]} ngày {at[8:10]}/{at[5:7]}" if len(at) >= 16 else ""
+
+
+def step_info(v: Video, step: str, *, running: bool = False) -> dict:
+    """Khung trạng thái của một bước: đang thế nào, vì sao, và các nút đổi trạng thái hoặc chạy lại.
+    `do` của nút: rerun (chạy lại từ bước này), mark:xong, mark:can-chay-lai, report."""
+    st = read_state(v)["steps"][step]
+    status, why, when = st["status"], str(st.get("why") or ""), _when(str(st.get("at") or ""))
+    before = STEP_NAMES[STEPS[STEPS.index(step) - 1]] if step != STEPS[0] else ""
+    rerun = {**_btn("↻ Chạy lại từ bước này", "rerun"), "note": RERUN_NOTE[step]}
+    keep = {**_btn("✓ Giữ kết quả này, đánh dấu Xong", "mark:xong"),
+            "note": "DClip không làm lại bước này nữa mà dùng kết quả đang có để đi tiếp."}
+    redo = {**_btn("Đánh dấu cần làm lại", "mark:can-chay-lai"),
+            "note": "Chưa chạy gì ngay. Lần bấm chạy tiếp sau, DClip sẽ làm lại bước này và các bước sau nó."}
+    if status == "xong":
+        label, detail, acts = "Xong", f"Đã xong {when}. Kết quả đang dùng cho các bước sau.", [rerun, redo]
+    elif status == "dang-chay" and running:
+        label, detail, acts = "Đang chạy", f"Bắt đầu {when}. Bạn không cần bấm gì, xem tiến độ ở Nhật ký.", []
+    elif status == "dang-chay":
+        label, acts = "Chạy dở", [rerun]
+        detail = f"Bước này đang chạy {when} thì DClip bị tắt nên chưa xong. Bấm Chạy lại để làm tiếp."
+    elif status == "loi":
+        label, acts = "Lỗi", [{**rerun, "label": "↻ Thử lại"}, keep, _btn("📦 Gói báo lỗi", "report")]
+        detail = f"Lỗi {when}: {st.get('error') or 'không rõ lỗi.'}"
+    elif status == "can-chay-lai":
+        label, acts = "Cần chạy lại", [rerun, keep]
+        reason = why or (f"Bước {before} hoặc bước trước nó đã đổi sau lần làm này." if before else "Dữ liệu đã đổi.")
+        detail = f"{reason} Kết quả cũ vẫn còn: chạy lại để cập nhật, hoặc giữ nguyên nếu bạn thấy vẫn đúng."
+    elif status == "da-dung":
+        label, acts = "Đã dừng", [rerun, keep]
+        detail = f"Bạn đã bấm Tạm dừng {when}. Phần làm được đến lúc đó vẫn còn. Chạy lại để làm nốt."
+    elif status == "cho-ban":
+        label, acts = "Chờ bạn", [rerun]
+        detail = why or "Bước này cần bạn xem rồi bấm. Việc cần làm ghi ở khung đầu trang."
+    else:
+        label, acts = "Chưa chạy", []
+        detail = f"Chưa tới lượt. DClip làm bước này sau khi xong bước {before}." if before else "Chưa làm. Bấm nút ở khung đầu trang để bắt đầu."
+    return {"status": status, "label": label, "detail": detail, "what": WHAT[step], "actions": [] if running else acts}
 
 
 def _own_script(v) -> bool:
@@ -56,6 +114,13 @@ def next_action(v: Video, *, running: bool = False) -> dict:
                         "hoặc mở thẳng CapCut.",
                         _btn("🎬 Ghép bản xem thử mới", "preview"),
                         _btn("Mở CapCut", "open-capcut"), _btn("Đăng: tiêu đề & mô tả", "tab:publish"))
+        bad = (pv.get("checkup") or {}).get("bad") or 0
+        if bad:
+            return _act("wait", None, f"⚠ Video xong, nhưng máy soát thấy {bad} chỗ nên sửa",
+                        "Mở thẻ Xem thử: từng chỗ ghi rõ ở giây nào, hỏng gì và bấm nút nào để sửa. "
+                        "Thấy không sao thì cứ mở CapCut làm tiếp.",
+                        _btn("Xem chỗ cần sửa", "tab:preview"), _btn("Mở CapCut", "open-capcut"),
+                        _btn("Đăng: tiêu đề & mô tả", "tab:publish"))
         return _act("done", None, "✅ Xong cả 5 bước: bản nháp đã nằm trong CapCut",
                     f"Mở CapCut, chọn bản nháp “{v.id}-dclip”, xem lại, chỉnh nếu cần rồi xuất video. "
                     "Tiêu đề, mô tả, thẻ để đăng YouTube nằm ở thẻ Đăng.",
@@ -67,7 +132,8 @@ def next_action(v: Video, *, running: bool = False) -> dict:
     if status == "loi":
         return _act("error", step, f"⚠ {_label(step)} bị lỗi",
                     (st.get("error") or "Không rõ lỗi.") + " Sửa theo hướng dẫn trong lỗi (nếu có) rồi bấm thử lại.",
-                    _btn(f"↻ Thử lại bước {STEP_NAMES[step]}", "continue"), _btn("Xem thẻ này", f"tab:{step}"))
+                    _btn(f"↻ Thử lại bước {STEP_NAMES[step]}", "continue"), _btn("Xem thẻ này", f"tab:{step}"),
+                    _btn("📦 Gói báo lỗi", "report"))
     stopped = "Lần trước bạn đã dừng ở bước này. " if status == "da-dung" else ""
     redo = "Dữ liệu bước trước vừa đổi nên bước này cần làm lại. " if status == "can-chay-lai" else ""
     lead = stopped + redo

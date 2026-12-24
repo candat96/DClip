@@ -33,6 +33,7 @@ Rules:
 - After every clip, at most about 30 seconds of narration (about 75 words, chapter cards not counted) before the next clip. If there are not enough clips, write less narration and make the video shorter rather than talk longer.
 - Clips take 65–75% of the runtime. Use each clip at most once, except a short hook line that returns later.
 - Use `freeze` for most narration that comments on the clip just shown (lead-out and closing lines). Use `kinetic` for the thesis, chapter openings and lines not tied to one clip, `article`/`quote` for every sourced number, `broll` sparingly.
+- Today is {{today}}. Each clip shows the month it was posted when known. When a clip is more than six months old and talks about prices, pay, laws or how things are, make its date clear: say it in the lead-in line ("In December 2024, …") or put it in the clip `label` ("Miami · December 2024"). Never let an old clip sound like this week.
 - Inside each chapter follow the loop: lead-in line → clip → sharp closing line → sourced number → transition.
 - Include at least one segment from the opposing view. When the topic involves rumours, say once what is proven and what is not.
 - End by returning to the person from the opening and one judgement. No call to like or subscribe.

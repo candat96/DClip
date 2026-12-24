@@ -170,7 +170,9 @@ def _publish(prompt: str) -> dict:
     topic = m.group(1) if m else "This story"
     return {"titles": [f"{topic}: What Nobody Tells You", f"{topic} (Chế độ giả)", f"Why {topic} Matters"],
             "thumbnail": {"texts": ["THEY SAID NO", "IT'S BACK"], "image_prompt": "A homeowner on a porch reading a letter."},
-            "description": f"A look at {topic}, through the people living it."}
+            "titles_vi": ["Điều không ai nói với bạn (giả)", "Chế độ giả", "Vì sao chuyện này đáng nói (giả)"],
+            "description": f"A look at {topic}, through the people living it.",
+            "description_vi": "Nhìn chuyện này qua người trong cuộc (chế độ giả).", "tags": ["home costs", "insurance", "America"]}
 
 
 def _segment_text(path: Path) -> list[str]:

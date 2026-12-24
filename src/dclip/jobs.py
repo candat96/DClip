@@ -13,7 +13,8 @@ from dclip.errors import Stopped, UserError
 from dclip.log import RunLog, get_logger
 
 _log = get_logger("jobs")
-UNEXPECTED = "Lỗi không mong đợi, xem nhật ký."
+UNEXPECTED = ("Lỗi không mong đợi trong DClip. Bấm thử lại một lần. Vẫn lỗi thì bấm 📦 Gói báo lỗi "
+              "rồi gửi file đó cho người hỗ trợ.")
 
 
 class StopFlag:

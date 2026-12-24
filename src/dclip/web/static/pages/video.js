@@ -84,7 +84,8 @@ export async function render(root, vid, tab) {
         !data.preview || !data.preview.ready ? "chưa ghép" : data.preview.stale ? "↻ bản cũ" : "✓ mới nhất")),
     h("button", { class: `step extra${current === "publish" ? " on" : ""}`, onclick: () => showTab("publish") },
       h("span", { class: "n" }, "Sau cùng"), h("span", { class: "name" }, "Đăng"),
-      h("span", { class: "badge" }, "tiêu đề · mô tả")));
+      h("span", { class: `badge${data.publish && data.publish.stale ? " can-chay-lai" : data.publish && data.publish.ready ? " xong" : ""}` },
+        !data.publish || !data.publish.ready ? "chưa viết" : data.publish.stale ? "↻ nên viết lại" : "✓ đã viết")));
     title.textContent = topicText(data.video);
     drawAz();
     drawVi();
@@ -126,6 +127,10 @@ export async function render(root, vid, tab) {
       }
       actionSig = null;
       poll(true);
+      return;
+    }
+    if (what === "report") {
+      await act(() => api("POST", "/api/report", { cid, vid }), "Đã gói xong và mở thư mục. Gửi file DClip-bao-loi mới nhất cho người hỗ trợ.");
       return;
     }
     if (what === "open-capcut") { await act(() => api("POST", "/api/open-capcut"), "Đang mở CapCut…"); return; }
@@ -214,15 +219,40 @@ export async function render(root, vid, tab) {
   function drawTab() {
     tabBox.replaceChildren();
     const el = h("section", { class: "card" }, h("h2", {}, TAB_TITLES[current]));
+    const info = data.steps_info && data.steps_info[current];
+    if (info) el.append(statusPanel(current, info));
     tabBox.append(el);
     TABS[current].render(el, ctx);
+  }
+
+  // Khung trạng thái đầu mỗi thẻ: bước này đang thế nào, vì sao, đổi trạng thái hoặc chạy lại ở đâu.
+  function statusPanel(step, info) {
+    const run = async (a) => {
+      if (a.do === "report") return doAction("report");
+      if (tabState.dirty) { toast("Thẻ này có thay đổi chưa lưu. Bấm 💾 Lưu trước.", "err"); return; }
+      if (a.do === "rerun") {
+        if (!await confirmBox(`Chạy lại từ bước ${STEP_NAMES[step]}`, `${a.note} Các bước sau cũng chạy lại theo.`, "Chạy lại")) return;
+        await act(() => api("POST", `${base}/continue`, { from: step }), "Đang chạy lại…");
+      } else {
+        const to = a.do.slice(5);
+        if (!await confirmBox("Đổi trạng thái", `${STEP_NAMES[step]}: ${info.label} → ${STATUS[to]}. ${a.note}`, "Đổi")) return;
+        await act(() => api("POST", `${base}/status/${step}`, { status: to }), `Đã đổi ${STEP_NAMES[step]} sang ${STATUS[to]}.`);
+      }
+      poll(true);
+    };
+    return h("div", { class: `step-status ${info.status}` },
+      h("div", { class: "row" }, h("span", { class: `badge ${info.status}` }, STATUS_ICON[info.status] || "", " ", info.label),
+        h("span", { class: "small muted grow" }, info.what)),
+      h("p", {}, info.detail),
+      info.actions.length ? h("div", { class: "row" }, info.actions.map((a) =>
+        h("button", { class: "small", title: a.note || "", onclick: () => run(a) }, a.label))) : null);
   }
 
   async function poll(force = false) {
     const fresh = await api("GET", base).catch(() => null);
     if (!alive || !fresh) return;
     data = fresh;
-    const sig = JSON.stringify([data.state.steps, data.job && data.job.status, data.clips_seen]);
+    const sig = JSON.stringify([data.state.steps, data.job && data.job.status, data.clips_seen, data.publish]);
     drawStrip();
     drawLog();
     const typing = tabBox.contains(document.activeElement) && document.activeElement.matches("textarea, input:not([type=checkbox])");
@@ -340,7 +370,7 @@ export async function render(root, vid, tab) {
   drawStrip();
   drawOwn();
   drawTab();
-  lastSig = JSON.stringify([data.state.steps, data.job && data.job.status, data.clips_seen]);
+  lastSig = JSON.stringify([data.state.steps, data.job && data.job.status, data.clips_seen, data.publish]);
   drawLog();
   timer = setInterval(() => poll(), POLL_MS);
 }

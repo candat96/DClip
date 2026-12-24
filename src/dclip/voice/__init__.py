@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,6 +22,7 @@ Log = Callable[[str], None]
 PROVIDERS = ("ai33", "minimax", "upload")
 UPLOAD_TYPES = (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+BUSY_WAITS = (60, 120, 240)  # dịch vụ giọng báo bận hay rớt mạng: chờ chừng này giây rồi tự thử lại
 RETAKES = 2  # giọng AI đọc lỗi: đọc lại tối đa chừng này lần (mỗi lần tính tiền)
 MIN_MATCH = 0.85  # tỉ lệ chữ của lời bình nghe thấy trong lời chép
 SLOW, FAST = 0.75, 0.2  # giây mỗi chữ: chậm hơn hay nhanh hơn mức này là bất thường
@@ -146,6 +148,26 @@ def _narrations(v: Video) -> list[dict]:
     return [s for s in edit.get("segments", []) if s.get("kind") == "narration"]
 
 
+def voice_gaps(v: Video) -> list[str]:
+    """Mã các đoạn lời bình chưa có file giọng, hoặc file giọng đọc chữ cũ."""
+    items = read_voice_index(v)["items"]
+    voice = v.channel.voice
+    speed = float(voice.get("speed") or 1.0)
+    out = []
+    for s in _narrations(v):
+        item = items.get(s["id"])
+        ok = item is not None and (v.folder / item["file"]).is_file()
+        h = str((item or {}).get("hash") or "")
+        if ok and (h.startswith("upload|") or len(h) == 40):  # hash của giọng cả bài có cách tính riêng: chỉ xét file
+            tts = {sha1_text(f"{p}|{str(voice.get('voice_id') or '').strip()}|{speed:g}|{s['text']}") for p in ("ai33", "minimax")}
+            ok = h == _upload_hash(s["text"]) or h in tts
+            if not ok and provider_for(v) == "own":
+                ok = True
+        if not ok:
+            out.append(s["id"])
+    return out
+
+
 def make_client(cfg: Config, provider: str):
     if provider == "ai33":
         from dclip.voice.ai33 import Ai33Client
@@ -203,6 +225,32 @@ def _tts_take(v: Video, cfg: Config, s: dict, h: str, client, voice_id: str, spe
         else:
             log(f"Đoạn {s['id']}: {item['check']} Đã đọc lại {RETAKES} lần vẫn chưa ổn, bạn nghe thử ở thẻ Giọng.")
     return item
+
+
+def _pause(seconds: float, stop) -> None:
+    """Chờ, nhưng dừng ngay khi chủ kênh bấm Tạm dừng."""
+    end = time.monotonic() + seconds
+    while True:
+        if stop is not None:
+            stop.raise_if_set()
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(1.0, left))
+
+
+def _patient(read: Callable[[], dict], *, log: Log, stop) -> dict:
+    """Đọc một đoạn; dịch vụ báo gọi quá nhanh, quá tải hay rớt mạng thì chờ rồi tự thử lại, không bắt chủ kênh bấm."""
+    for wait in BUSY_WAITS:
+        try:
+            return read()
+        except VoiceError as exc:
+            kind = getattr(exc, "kind", "")
+            if not (kind == "network" or kind == "busy" and getattr(exc, "code", None) is not None):
+                raise
+            log(f"{str(exc).split('. ')[0].rstrip('.')}. DClip chờ {wait // 60} phút rồi tự thử lại, bạn không cần bấm gì.")
+            _pause(wait, stop)
+    return read()
 
 
 def _drop_removed(v: Video, items: dict, wanted: set[str]) -> None:
@@ -307,7 +355,8 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
                 if stop is not None:
                     stop.raise_if_set()
                 log(f"[{n}/{len(todo)}] Đọc giọng đoạn {s['id']}…")
-                items[s["id"]] = _tts_take(v, cfg, s, h, client, voice_id, speed, transcribe, log)
+                items[s["id"]] = _patient(lambda s=s, h=h: _tts_take(v, cfg, s, h, client, voice_id, speed, transcribe, log),
+                                          log=log, stop=stop)
                 write_json_atomic(folder / "index.json", index)
         finally:
             if own and hasattr(client, "close"):

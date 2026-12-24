@@ -36,4 +36,5 @@ Rules:
 - Put each clip right after the script line that introduces it, or right before the line that comments on it. The video always opens on a cold open of 1–3 `clip` segments with `hook: true` before L1: never on narration or text.
 - Use `freeze` for lines that comment on the clip just shown, `article`/`quote` for lines that state a number from the list above, `kinetic` for the rest, `broll` sparingly.
 - Clips should take 50–70% of the runtime when the material allows. Use each clip at most once.
+- Today is {{today}}. Each clip shows the month it was posted when known. When a clip is more than six months old and talks about prices, pay, laws or how things are, make its date clear in the clip `label` ("Miami · December 2024"). Never let an old clip sound like this week.
 - Add a `chapter` card where the script clearly moves to a new part.

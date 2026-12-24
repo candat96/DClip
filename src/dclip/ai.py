@@ -49,6 +49,20 @@ class AiError(UserError):
     """AI CLI lỗi (không phải hết hạn mức)."""
 
 
+class AiTimeout(AiError):
+    """AI không trả lời trong thời gian chờ."""
+
+
+class AiUnavailable(AiError):
+    """AI chưa cài hoặc chưa đăng nhập trên máy này: thử lại không ích gì."""
+
+
+LOGIN_PATTERNS = ("not logged in", "run /login", "invalid api key", "authentication_error", "oauth token",
+                  "unauthenticated", "not authenticated", "please log in", "please sign in", "login required")
+NETWORK_PATTERNS = ("unable to connect", "econnrefused", "enotfound", "econnreset", "etimedout", "fetch failed",
+                    "network error", "getaddrinfo", "no such host")
+
+
 def clean_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     """Bỏ biến phiên Claude lồng nhau để tiến trình con chạy độc lập sạch sẽ."""
     base = dict(os.environ) if environ is None else dict(environ)
@@ -106,10 +120,10 @@ def _exec(run: Runner | None, args: list[str], *, input: str | None, env: dict[s
         p = run(args, input=input, capture_output=True, encoding="utf-8", errors="replace", env=env,
                 cwd=str(cwd), timeout=timeout, creationflags=NO_WINDOW)
     except FileNotFoundError:
-        raise AiError(f"Không tìm thấy lệnh `{ENGINE_BIN[engine]}` trên máy này. Cài CLI đó hoặc đổi "
-                      "bộ máy AI ở trang Cài đặt.") from None
+        raise AiUnavailable(f"Máy này chưa cài {engine} (lệnh `{ENGINE_BIN[engine]}`). Mở trang Cài đặt, mục Kiểm tra máy "
+                            "để xem cách cài, hoặc đổi sang bộ máy AI kia.") from None
     except subprocess.TimeoutExpired:
-        raise AiError(f"{engine} không trả lời trong {max(1, round(timeout / 60))} phút.") from None
+        raise AiTimeout(f"{engine} không trả lời trong {max(1, round(timeout / 60))} phút.") from None
     return p.returncode, p.stdout or "", p.stderr or ""
 
 
@@ -117,6 +131,12 @@ def _fail(engine: str, detail: str, *, code: int | None = None) -> UserError:
     detail = str(detail or "").strip()[:300]
     if is_quota(detail):
         return QuotaHit(f"{engine} hết hạn mức: {detail}")
+    low = detail.lower()
+    if any(p in low for p in LOGIN_PATTERNS):
+        return AiUnavailable(f"{engine} chưa đăng nhập trên máy này, hoặc đăng nhập đã hết hạn. Mở PowerShell, gõ "
+                             f"{ENGINE_BIN[engine]} rồi Enter, đăng nhập theo hướng dẫn hiện ra, xong quay lại đây bấm thử lại.")
+    if any(p in low for p in NETWORK_PATTERNS):
+        return AiError(f"Không nối được mạng tới {engine}. Kiểm tra Internet rồi bấm thử lại.")
     where = f" (mã {code})" if code is not None else ""
     return AiError(f"Lệnh {engine} lỗi{where}. {detail}")
 
@@ -253,8 +273,13 @@ def _other(engine: str) -> str:
     return "antigravity" if engine == "claude" else "claude"
 
 
+def _installed(engine: str) -> bool:
+    return shutil.which(ENGINE_BIN[engine]) is not None
+
+
 def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn | None = None, **kwargs: Any) -> dict:
-    """Hỏi engine của bước `step`; hết hạn mức và `ai.fallback_on_quota` thì thử engine kia một lần."""
+    """Hỏi engine của bước `step`. Trả lời hỏng thì hỏi lại một lần. Hết hạn mức, chưa cài hay chưa đăng nhập mà
+    `ai.fallback_on_quota` bật thì chuyển sang engine kia."""
     ai_cfg = cfg.raw.get("ai") or {}
     ask = ask or ask_json
     engine = cfg.engine_for(step)
@@ -266,12 +291,30 @@ def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn |
         prompt = extra.pop("prompt")
         return ask(prompt, engine=eng, **extra)
 
+    def steady(eng: str) -> dict:
+        try:
+            return call(eng)
+        except (AiUnavailable, AiTimeout):
+            raise
+        except AiError as exc:
+            log(f"{exc} DClip tự thử lại một lần…")
+            return call(eng)
+
     try:
-        return call(engine)
+        return steady(engine)
+    except AiUnavailable as exc:
+        other = _other(engine)
+        if not ai_cfg.get("fallback_on_quota", True) or not _installed(other):
+            raise
+        log(f"{exc} Tạm dùng {other} cho bước này.")
+        try:
+            return steady(other)
+        except AiUnavailable:
+            raise exc from None
     except QuotaHit:
         if not ai_cfg.get("fallback_on_quota", True):
             raise
         other = _other(engine)
         log(f"{engine} hết hạn mức ở bước {step}, chuyển sang {other}.")
         _log.warning("%s hết hạn mức ở bước %s, chuyển sang %s", engine, step, other)
-        return call(other)
+        return steady(other)
