@@ -340,3 +340,14 @@ def test_capcut_draft_has_prop_on_its_own_layer(video, tmp_path):
              if tl.media[card.media].path.name in str(mats.get(s["material_id"], {}).get("path", ""))]
     assert spots and spots[0]["start"] == pytest.approx(card.start * 1e6, abs=40000)
     assert spots[0]["duration"] == pytest.approx(1e6, abs=40000)
+
+
+def test_price_split_by_the_transcriber_is_still_heard():
+    """Whisper hay tách "$73.19" thành "$73" + ".19": vẫn phải nhận ra con số người đó nói."""
+    from dclip.props import number_time
+    from dclip.whisper import Word
+
+    words = [Word(w="is", s=75.8, e=76.0), Word(w="$73", s=76.0, e=76.5), Word(w=".19.", s=76.5, e=77.2),
+             Word(w="We", s=77.4, e=77.6)]
+    assert number_time("$73.19", words, near=76.0) == 76.0
+    assert number_time("$73", words, near=76.0) is None

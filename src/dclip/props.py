@@ -31,10 +31,10 @@ def _digit_values(text: str) -> list[float]:
 
 
 def spoken_numbers(words: list[Word]) -> list[tuple[float, float]]:
-    """(giây, giá trị) của các con số trong lời nói: "30%", "$2 ,000", "74 thousand", "seventy four thousand"."""
+    """(giây, giá trị) của các con số trong lời nói: "30%", "$2 ,000", "$73 .19", "74 thousand", "seventy four thousand"."""
     tokens: list[tuple[float, str]] = []
     for w in words:
-        if tokens and re.match(r"^,\d{3}", w.w) and tokens[-1][1][-1:].isdigit():
+        if tokens and re.match(r"^(,\d{3}|\.\d)", w.w) and tokens[-1][1][-1:].isdigit():
             tokens[-1] = (tokens[-1][0], tokens[-1][1] + w.w)
         else:
             tokens += [(w.s, part) for part in w.w.split("-") if part]
