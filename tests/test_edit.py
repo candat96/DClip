@@ -198,3 +198,21 @@ def test_save_edit_marks_later_steps_stale(cfg, video):
     state = read_state(video)["steps"]
     assert state["voice"]["status"] == "can-chay-lai"
     assert state["edit"]["status"] == "xong"
+
+
+def test_run_edit_sends_owner_notes_and_strongest_first(cfg, video):
+    """Ghi chú của chủ kênh tới được người viết kịch bản, và clip mạnh được lên trước."""
+    video.notes = "Open with the woman from Ohio."
+    ask = Ask(AI_EDIT)
+    run_edit(video, cfg, log=lambda m: None, ask=ask)
+    prompt = ask.calls[0][0]
+    assert "Open with the woman from Ohio." in prompt
+    assert "strongest clips first" in prompt.lower()
+
+
+def test_run_edit_without_notes_says_none(cfg, video):
+    video.notes = ""
+    ask = Ask(AI_EDIT)
+    run_edit(video, cfg, log=lambda m: None, ask=ask)
+    prompt = ask.calls[0][0]
+    assert "Owner's notes (follow them): (none)" in prompt

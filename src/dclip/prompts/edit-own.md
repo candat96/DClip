@@ -10,6 +10,7 @@ Build the cut list for this video around the owner's own script. The script is t
 
 Topic: {{topic}}
 Angle: {{angle}}
+Owner's notes (follow them): {{notes}}
 Target length: {{target}} minutes. Clip material available: {{material}} minutes.
 
 The owner's script, one sentence per line, numbered:

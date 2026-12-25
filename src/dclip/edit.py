@@ -510,7 +510,7 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     material, warnings = _material_warnings(ok, v.channel.target_minutes)
     target = "–".join(str(x) for x in v.channel.target_minutes)
     script, locked = _own(v)
-    values = dict(today=date.today().isoformat(), topic=v.topic, angle=outline.get("angle", ""), target=target, material=f"{material:.1f}",
+    values = dict(today=date.today().isoformat(), topic=v.topic, notes=v.notes.strip() or "(none)", angle=outline.get("angle", ""), target=target, material=f"{material:.1f}",
                   chapters=_chapters_text(outline), facts=_facts_text(outline), clips=_clips_text(v, ok))
     if script is not None:
         system, task = prompts.load("edit-own")

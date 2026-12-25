@@ -10,6 +10,7 @@ Write the cut list for this video.
 
 Topic: {{topic}}
 Angle: {{angle}}
+Owner's notes (follow them): {{notes}}
 Thesis: {{thesis}}
 Target length: {{target}} minutes. Clip material available: {{material}} minutes.
 
@@ -30,6 +31,8 @@ Return `segments` in playback order. Each segment has an `id` (g01, g02, …) an
 
 Rules:
 - The very first segment is always a `clip`: the video opens on a real person, never on narration or text. Start with 2–4 `clip` segments with `hook: true` (the strongest lines; if no clip fits a hook slot, use the most striking moment of the best on-topic clip), then the thesis as narration, then chapters.
+- Put the strongest clips first. Before writing, rank the clips by how strong they are for a viewer who knows nothing yet: a real event that happened to the speaker, a concrete number or loss, visible emotion, clear sound. The best one opens the video, the first two chapters get the next best, and inside each chapter the strongest clip plays first. Weak or general clips go late, get trimmed to their best sentences, or are left out. You may reorder the planned chapters for this, as long as the story still makes sense; number the chapter cards in playback order.
+- Leave out a planned chapter that has no clip of its own, or fold its number into a neighbouring chapter, and make sure no chapter title promises something the clips do not show.
 - After every clip, at most about 30 seconds of narration (about 75 words, chapter cards not counted) before the next clip. If there are not enough clips, write less narration and make the video shorter rather than talk longer.
 - Clips take 65–75% of the runtime. Use each clip at most once, except a short hook line that returns later.
 - Use `freeze` for most narration that comments on the clip just shown (lead-out and closing lines). Use `kinetic` for the thesis, chapter openings and lines not tied to one clip, `article`/`quote` for every sourced number, `broll` sparingly.
