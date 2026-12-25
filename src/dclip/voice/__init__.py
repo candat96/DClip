@@ -25,6 +25,7 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BUSY_WAITS = (60, 120, 240)  # dịch vụ giọng báo bận hay rớt mạng: chờ chừng này giây rồi tự thử lại
 RETAKES = 2  # giọng AI đọc lỗi: đọc lại tối đa chừng này lần (mỗi lần tính tiền)
 MIN_MATCH = 0.85  # tỉ lệ chữ của lời bình nghe thấy trong lời chép
+ALIKE = 0.6  # cụm chữ chép khác đi nhưng giống từ mức này trở lên thì tính một phần
 SLOW, FAST = 0.75, 0.2  # giây mỗi chữ: chậm hơn hay nhanh hơn mức này là bất thường
 LONG_SILENCE = 1.5  # giây im lặng giữa đoạn
 
@@ -141,7 +142,13 @@ def check_take(text: str, words: list[dict], duration: float) -> str:
     if not words:
         return "Không nghe thấy chữ nào trong file giọng."
     heard = _comparable(" ".join(str(w.get("w", "")) for w in words))
-    same = sum(b.size for b in SequenceMatcher(None, want, heard, autojunk=False).get_matching_blocks())
+    same = 0.0
+    for op, a, b, c, d in SequenceMatcher(None, want, heard, autojunk=False).get_opcodes():
+        if op == "equal":
+            same += b - a
+        elif op == "replace":  # máy chép viết khác ("co worker", "to fit it") mà chữ cái gần giống: không phải đọc sai
+            alike = SequenceMatcher(None, "".join(want[a:b]), "".join(heard[c:d]), autojunk=False).ratio()
+            same += (b - a) * alike if alike >= ALIKE else 0
     if same / len(want) < MIN_MATCH:
         return f"Giọng đọc thiếu hay sai chữ: chỉ khớp {same / len(want):.0%} lời bình."
     per = duration / len(want)

@@ -454,3 +454,21 @@ def test_topic_prompt_follows_each_channels_own_niche(cfg):
     assert "home insurance" in seen["Kênh nhà"][1] and "thú y" not in seen["Kênh nhà"][1]
     assert "thú y" in seen["Kênh thú cưng"][1] and "home insurance" not in seen["Kênh thú cưng"][1]
     assert "households" not in seen["Kênh thú cưng"][0]  # hướng "toàn cảnh" là của riêng kênh tài chính
+
+
+def test_check_take_forgives_words_the_transcriber_spells_its_own_way():
+    def heard(text):
+        return _words(text)
+
+    assert check_take("A third woman built a thirty-dollar basket from her coworker's answers.",
+                      heard("A third woman built a $30 basket from her co -worker's answers."), 4.0) == ""
+    assert check_take("Another woman filmed a Fitbit, lotion and cocoa for her coworker.",
+                      heard("Another woman filmed to fit it, lotion and cocoa for her co -worker."), 4.0) == ""
+    assert check_take("In October 2026, the résumé company Zety surveyed 1,040 U.S. workers.",
+                      heard("In October 2026, the resume company ZD surveyed 1 ,040 U .S. workers."), 5.0) == ""
+
+
+def test_check_take_still_catches_a_dropped_or_changed_phrase():
+    text = "Another woman filmed a Fitbit, lotion and cocoa for her coworker."
+    assert "khớp" in check_take(text, _words("Another woman filmed a Fitbit for her coworker."), 3.5)
+    assert "khớp" in check_take(text, _words("Another woman filmed a guitar, a hat and soup for her coworker."), 4.0)
