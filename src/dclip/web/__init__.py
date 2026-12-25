@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import threading
@@ -16,7 +17,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from dclip import brand, browse, fetch, graphics, sources, vi
+from dclip import brand, browse, fetch, graphics, photos, props, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
 from dclip.clips import lock_info, read_index, save_index, unseen_count, waiting_files, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
@@ -791,6 +792,65 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             path = graphics.kinetic_card(seg.get("label", ""), lines, shown=len(lines) or 1, chapter=chapter,
                                          accent=accent, out_dir=out)
         return FileResponse(path, media_type="image/png")
+
+    # ---------- hình minh hoạ cạnh clip ----------
+
+    def _pixabay(run):
+        """Gọi `run(http)` bằng kết nối thật, hoặc kết nối giả khi test."""
+        if st.fakes.get("http") is not None:
+            return run(st.fakes["http"])
+        with httpx.Client() as http:
+            return run(http)
+
+    def _photos_for(q: str) -> list[dict]:
+        key = st.cfg.secret(photos.KEY)
+        return _pixabay(lambda http: photos.search(q, key=key, cache=photos.cache_dir(st.cfg), http=http))
+
+    @app.get("/api/channels/{cid}/videos/{vid}/prop.png")
+    def get_prop_png(cid: str, vid: str, icon: str = "", text: str = "", note: str = "", image: str = "") -> FileResponse:
+        v = video(cid, vid)
+        p = props.shape({"icon": icon, "text": text, "note": note, "image": image})
+        path = graphics.prop_card(p["icon"], p["text"], p["note"], image=props.photo_path(v.folder, p),
+                                  out_dir=v.folder / "graphics")
+        return FileResponse(path, media_type="image/png")
+
+    @app.get("/api/channels/{cid}/videos/{vid}/photos")
+    def get_photos(cid: str, vid: str, q: str = "") -> list[dict]:
+        video(cid, vid)
+        return _photos_for(q)
+
+    @app.post("/api/channels/{cid}/videos/{vid}/photos")
+    def post_photo(cid: str, vid: str, body: dict) -> dict:
+        v = video(cid, vid)
+        hit = next((x for x in _photos_for(str(body.get("q") or "")) if x["id"] == str(body.get("id"))), None)
+        if hit is None:
+            raise UserError("Ảnh này không còn trong kết quả. Tìm lại rồi chọn.")
+        return _pixabay(lambda http: photos.fetch(hit, v.folder / props.FOLDER, http=http))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/photos/upload")
+    async def post_photo_upload(cid: str, vid: str, file: UploadFile = File(...)) -> dict:
+        v = video(cid, vid)
+        data = await file.read(photos.BIGGEST + 1)
+        if len(data) > photos.BIGGEST:
+            raise UserError("Ảnh nặng quá 15 MB. Chọn ảnh nhỏ hơn.")
+        ext = photos.check_image(data)
+        folder = v.folder / props.FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"may-{hashlib.sha1(data).hexdigest()[:12]}.{ext}"
+        (folder / name).write_bytes(data)
+        return {"image": name, "credit": ""}
+
+    @app.post("/api/channels/{cid}/videos/{vid}/photos/fill")
+    def post_photos_fill(cid: str, vid: str) -> dict:
+        v = video(cid, vid)
+        idle(v)
+        edit = read_edit(v)
+        st.cfg.secret(photos.KEY)
+        notes = _pixabay(lambda http: photos.fill(v, st.cfg, edit["segments"], http=http))
+        edit["warnings"] = [w for w in edit.get("warnings") or [] if "hình vẽ" not in w] + notes
+        write_json_atomic(v.path("edit.json"), edit)
+        mark_later_stale(v, "voice")
+        return {"edit": edit, "notes": notes}
 
     # ---------- giọng ----------
 

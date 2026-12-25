@@ -295,3 +295,13 @@ button.busy { cursor: progress; opacity: .8; }
 main .grow { min-width: 0; }
 main p, main h1 { overflow-wrap: anywhere; }
 @media (max-width: 860px) { main audio { width: 100%; min-width: 7rem; } main .card { overflow-x: auto; } }
+.prop-card { display: grid; grid-template-columns: 170px 1fr; gap: .8rem; padding: .6rem; border: 1px solid var(--line); border-radius: 10px; }
+.prop-look { width: 170px; height: 280px; overflow: hidden; border-radius: 8px; background: #26303c; }
+.prop-look img { height: 100%; max-width: none; }
+.photo-grid { display: flex; flex-wrap: wrap; gap: .4rem; }
+.photo-grid p { width: 100%; margin: 0; }
+.photo-grid .photo { padding: 2px; line-height: 0; }
+.photo-grid .photo img { height: 80px; border-radius: 6px; }
+.seg .body { min-width: 0; }
+.seg-cols > * { min-width: 0; }
+.seg select { max-width: 100%; }

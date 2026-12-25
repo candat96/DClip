@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from dclip import graphics, media as ffmedia
+from dclip import graphics, media as ffmedia, props
 from dclip.captions import clip_cues, script_words, sentence_lines, text_cues
 from dclip.channels import Channel
 from dclip.edit import CHAPTER_SECONDS, NARRATION_PAD
@@ -71,14 +71,15 @@ def _enter(duration: float, *, slide: bool) -> dict[str, list]:
     return keys
 
 
-def _layers(tl: Timeline, gid: str, start: float, end: float, images: list[tuple[float, str]], *, slide: bool) -> None:
+def _layers(tl: Timeline, gid: str, start: float, end: float, images: list[tuple[float, str]], *, slide: bool,
+            name: str = "") -> None:
     """Các ảnh thẻ trên track `the`, mỗi ảnh tới khi ảnh sau hiện, ảnh cuối giữ tới `end`; ảnh đầu hiện dần."""
     for i, (at, mid) in enumerate(images):
         until = images[i + 1][0] if i + 1 < len(images) else end
         if until - at <= 0.01:
             continue
         keys = _enter(until - at, slide=slide) if i == 0 else {}
-        tl.clips.append(Clip(f"{gid}-the{i:02d}", "the", "media", at, until - at, media=mid, keys=keys, name=gid))
+        tl.clips.append(Clip(f"{gid}-the{i:02d}", "the", "media", at, until - at, media=mid, keys=keys, name=name or gid))
 
 
 def _zoom() -> dict[str, list]:
@@ -256,6 +257,12 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
                                                  or {"words": []})["words"]]
             if pq:
                 _pull_quote(tl, gid, t, seg, pq, words, c, accent=accent, graphics_dir=graphics_dir, image=image)
+            shown = props.space_out(seg.get("props") or [], seg)[0] if portrait else []
+            for i, p in enumerate(shown):
+                png = graphics.prop_card(p["icon"], p["text"], p["note"], image=props.photo_path(folder, p),
+                                         out_dir=graphics_dir)
+                at = t + p["at"] - seg["in"]
+                _layers(tl, f"{gid}-minh{i}", at, min(at + p["seconds"], t + dur), [(at, image(png))], slide=True, name=gid)
             if seg.get("captions", not c.get("has_captions")):  # clip đã có chữ in sẵn thì không chồng thêm
                 for cue in clip_cues(words, seg["in"], seg["out"], seg.get("fixes", [])):
                     tl.captions.append({"start": round(t + cue.start, 3), "end": round(t + cue.end, 3),

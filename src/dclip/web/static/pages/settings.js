@@ -7,6 +7,7 @@ const KEY_NAMES = {
   MINIMAX_GROUP_ID: "Group ID MiniMax",
   NINEROUTER_API_KEY: "Khoá 9router",
   YOUTUBE_API_KEY: "Khoá YouTube Data API",
+  PIXABAY_API_KEY: "Khoá Pixabay (ảnh minh hoạ, miễn phí)",
 };
 const STEP_LABELS = { outline: "Viết dàn ý", inspect: "Xem clip", edit: "Dựng bảng", rewrite: "Viết lại một đoạn",
   topic: "Chọn chủ đề (A–Z)", review: "Soát lời bình", publish: "Viết thẻ Đăng" };

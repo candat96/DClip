@@ -5,6 +5,8 @@ Câu trả lời của AI được dựng trong code (không đọc file mẫu) 
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 import tempfile
@@ -12,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+from PIL import Image
 
 from dclip.capcut.install import CapCutHome
 from dclip.clips import INSPECT_SCHEMA
@@ -88,6 +91,9 @@ def _edit(prompt: str) -> dict:
         seg = clip(kid, d)
         if n == 0:
             seg["pull_quote"] = {"text": " ".join(LINE[:6]), "start": 0.0, "end": round(min(d, 3.0), 2)}
+        else:
+            seg["props"] = [{"icon": "🧾", "photo": "store receipt", "text": LINE[0].upper(), "note": "store receipt",
+                             "said": LINE[0], "at": 0.0}]
         segs.append(seg)
     segs.append({"id": "", "kind": "chapter", "number": 2, "title": "Who pays for the mistake"})
     segs.append(say("The company says errors are rare.", "quote", fact="f3"))
@@ -237,11 +243,24 @@ class FakeVoice:
         pass
 
 
+def _fake_photo(n: int, size: tuple[int, int]) -> bytes:
+    out = io.BytesIO()
+    Image.effect_mandelbrot(size, (-2 + n / 5, -1.2, 1, 1.2), 40 + n).convert("RGB").save(out, "JPEG")
+    return out.getvalue()
+
+
 def _fake_http() -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
         if "oembed" in str(request.url):
             return httpx.Response(200, json={"author_unique_id": "nguoi_that", "author_name": "Người thật",
                                              "author_url": "https://www.youtube.com/@nguoi_that"})
+        if request.url.host == "pixabay.com":
+            return httpx.Response(200, json={"hits": [
+                {"id": n, "tags": request.url.params.get("q", ""), "user": f"fake{n}", "pageURL": f"https://pixabay.com/photos/{n}/",
+                 "previewURL": "data:image/jpeg;base64," + base64.b64encode(_fake_photo(n, (150, 100))).decode(),
+                 "webformatURL": f"https://cdn.pixabay.com/{n}.jpg"} for n in range(1, 7)]})
+        if request.url.host == "cdn.pixabay.com":
+            return httpx.Response(200, content=_fake_photo(int(Path(request.url.path).stem), (640, 430)))
         return httpx.Response(200, text=FAKE_PAGE, headers={"content-type": "text/html"})
 
     return httpx.Client(transport=httpx.MockTransport(handle))

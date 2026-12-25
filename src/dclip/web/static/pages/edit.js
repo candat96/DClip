@@ -4,6 +4,8 @@ import { act, add, api, fmtNum, fmtTime, h, toast } from "../app.js";
 const KIND_NAMES = { clip: "Clip", narration: "Lời bình", chapter: "Chương" };
 const VISUAL_NAMES = { freeze: "Dừng hình clip", kinetic: "Chữ động", article: "Thẻ bài báo", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
 const STEP = 0.5;
+const PROPS_MOST = 3;
+const ICONS = ["💵", "💳", "🧾", "🏠", "🚗", "🏥", "💡", "🛒", "🎂", "🍔", "⛽", "📱", "🎓", "⚖", "📄", "📬", "🔑", "📈", "📉", "⏰"];
 
 export async function render(el, ctx) {
   const [edit, clipData, outline, stats, own] = await Promise.all([
@@ -169,6 +171,7 @@ export async function render(el, ctx) {
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: s.captions !== false, onchange: (e) => set("captions", e.target.checked) }),
           "Thêm phụ đề", c?.has_captions ? h("span", { class: "small muted" }, " (clip đã có chữ in sẵn)") : null),
         pullQuote(s, c),
+        propsEditor(s, c),
         c ? h("p", { class: "small muted" }, `@tên: ${c.handle || "chưa có"}`) : null,
         (s.fixes || []).length ? h("p", { class: "small muted" }, "Sửa phụ đề: ", s.fixes.map((f) => `${f.from} → ${f.to}`).join("; ")) : null));
   }
@@ -193,6 +196,95 @@ export async function render(el, ctx) {
     };
     draw();
     return box;
+  }
+
+  // Hình minh hoạ chữ nổi: ảnh thật + con số, hiện đúng lúc người trong clip nói tới.
+  function propsEditor(s, c) {
+    if (c && c.height <= c.width) return null;
+    const box = h("div", { class: "stack" });
+    const draw = () => {
+      const items = s.props || [];
+      box.replaceChildren(h("div", { class: "row" },
+        h("b", {}, `Hình minh hoạ (${items.length}/${PROPS_MOST})`),
+        h("button", { class: "small", disabled: items.length >= PROPS_MOST, onclick: () => {
+          s.props = [...items, { icon: "💵", photo: "", text: "", note: "", at: Math.round((s.in + 1) * 10) / 10, seconds: 3 }];
+          markDirty(); draw();
+        } }, "+ Thêm hình")),
+      h("p", { class: "small muted" }, "Ảnh và con số hiện bên trái clip đúng lúc người ta nói tới."),
+      ...items.map((p, i) => propCard(s, p, () => {
+        s.props.splice(i, 1);
+        if (!s.props.length) delete s.props;
+        markDirty(); draw();
+      })));
+    };
+    draw();
+    return box;
+  }
+
+  function propCard(s, p, remove) {
+    const img = h("img", { alt: "Xem trước hình minh hoạ" });
+    let timer;
+    const show = () => {
+      const q = new URLSearchParams({ icon: p.icon || "", text: p.text || "", note: p.note || "", image: p.image || "" });
+      img.src = `${ctx.base}/prop.png?${q}`;
+    };
+    const changed = () => { markDirty(); clearTimeout(timer); timer = setTimeout(show, 400); };
+    const text = (key, label, max, hint) => h("label", {}, h("span", {}, label),
+      h("input", { type: "text", maxlength: max, value: p[key] || "", placeholder: hint, oninput: (e) => { p[key] = e.target.value; changed(); } }));
+    const num = (key, label, min) => h("label", {}, h("span", {}, label),
+      h("input", { type: "number", step: "0.1", min, value: p[key], style: { width: "5.5rem" },
+        onchange: (e) => { p[key] = parseFloat(e.target.value) || 0; markDirty(); } }));
+    const credit = h("p", { class: "small muted" });
+    const noPhoto = h("button", { class: "small", onclick: () => { delete p.image; delete p.credit; drawCredit(); changed(); } }, "Bỏ ảnh");
+    const drawCredit = () => { noPhoto.hidden = !p.image; credit.textContent = p.image ? (p.credit ? `Ảnh Pixabay: ${p.credit}` : "Ảnh từ máy bạn") : "Đang dùng hình vẽ, chưa có ảnh thật."; };
+    const use = (out) => { p.image = out.image; p.credit = out.credit; drawCredit(); found.replaceChildren(); changed(); };
+    const found = h("div", { class: "photo-grid" });
+    const query = h("input", { type: "text", value: p.photo || "", maxlength: 100, placeholder: "Từ khoá tiếng Anh: birthday cake", "aria-label": "Từ khoá tìm ảnh",
+      oninput: (e) => { p.photo = e.target.value; markDirty(); }, onkeydown: (e) => { if (e.key === "Enter") find(); } });
+    const btn = h("button", { class: "small", onclick: () => find() }, "🔍 Tìm ảnh");
+    const find = async () => {
+      btn.disabled = true; btn.textContent = "Đang tìm…";
+      const q = query.value;
+      const hits = await act(() => api("GET", `${ctx.base}/photos?${new URLSearchParams({ q })}`));
+      btn.disabled = false; btn.textContent = "🔍 Tìm ảnh";
+      if (!hits) return;
+      found.replaceChildren(...(hits.length ? [h("p", { class: "small muted" }, "Ảnh từ Pixabay, bấm ảnh để dùng:"),
+        ...hits.map((x) => h("button", { class: "photo", title: `Pixabay · ${x.user}`, onclick: async () => {
+          const out = await act(() => api("POST", `${ctx.base}/photos`, { q, id: x.id }));
+          if (out) use(out);
+        } }, h("img", { src: x.thumb, alt: `Ảnh Pixabay của ${x.user}` })))] : [h("p", { class: "small muted" }, "Không có ảnh nào. Thử từ khoá khác, bằng tiếng Anh.")]));
+    };
+    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true, onchange: async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const form = new FormData();
+      form.append("file", f, f.name);
+      e.target.value = "";
+      const out = await act(() => api("POST", `${ctx.base}/photos/upload`, form));
+      if (out) use(out);
+    } });
+    const icon = h("select", { "aria-label": "Hình vẽ dự phòng", onchange: (e) => { p.icon = e.target.value; changed(); } },
+      [...new Set([p.icon || "", "", ...ICONS])].map((x) => h("option", { value: x }, x || "không")));
+    icon.value = p.icon || "";
+    show(); drawCredit();
+    return h("div", { class: "prop-card" }, h("div", { class: "prop-look" }, img),
+      h("div", { class: "stack" },
+        h("div", { class: "row" }, text("text", "Chữ to", 18, "+30%"), text("note", "Dòng nhỏ", 28, "birthday cake")),
+        h("div", { class: "row" }, num("at", "Hiện ở giây (của clip)", s.in), num("seconds", "Trong mấy giây", 1), h("label", {}, h("span", {}, "Hình vẽ dự phòng"), icon)),
+        h("div", { class: "row" }, query, btn, h("label", { class: "btn small" }, "📁 Ảnh từ máy", file),
+          noPhoto,
+          h("button", { class: "small", onclick: remove }, "🗑 Xoá hình này")),
+        credit, found));
+  }
+
+  async function fillPhotos() {
+    if (dirty && !(await save())) return;
+    fillBtn.disabled = true; fillBtn.textContent = "Đang tìm ảnh…";
+    const out = await act(() => api("POST", `${ctx.base}/photos/fill`));
+    fillBtn.disabled = false; fillBtn.textContent = "🖼 Tìm ảnh thật";
+    if (!out) return;
+    load(out.edit);
+    toast(out.notes.length ? "Còn hình chưa có ảnh thật, lý do ghi ở phần cảnh báo." : "Mọi hình minh hoạ đã có ảnh thật.", out.notes.length ? "info" : "ok");
   }
 
   function preview(s) {
@@ -310,6 +402,7 @@ export async function render(el, ctx) {
     if (out) ctx.refresh();
   }
 
+  const fillBtn = h("button", { onclick: fillPhotos, title: "Tìm và tải ảnh Pixabay cho các hình minh hoạ còn đang dùng hình vẽ" }, "🖼 Tìm ảnh thật");
   const reviewBtn = h("button", { onclick: review, title: "AI đọc lại toàn bộ lời bình theo sổ phong cách: câu dài, lặp ý, giật gân, số liệu chưa kiểm, lời dẫn lệch clip" }, "🔍 AI soát lại");
   drawStats(stats);
   drawWarnings();
@@ -319,6 +412,7 @@ export async function render(el, ctx) {
       h("button", { class: "primary", onclick: save }, "💾 Lưu"),
       waiting ? h("button", { class: "primary", onclick: approve }, "✓ Duyệt & làm tiếp") : null,
       reviewBtn,
+      fillBtn,
       dirtyMark,
       h("span", { class: "grow" }),
       h("span", { class: "small muted" }, waiting ? "Bảng dựng đang chờ bạn duyệt." : "")));

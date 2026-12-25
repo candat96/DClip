@@ -225,6 +225,10 @@ Bổ sung 2026-12-18 sau khi xem lại chuyển động thật (`docs/tham-khao/
 - **Thẻ trích lời cạnh clip (`pull_quote` của đoạn clip dọc):**
   - Clip dời sang phải, bên trái là thẻ trắng trích đúng câu người trong clip đang nói.
   - Chữ đậm dần theo từng từ họ nói, từ có chữ số tô hồng, dưới có `— @tên`.
+- **Hình minh hoạ cạnh clip (`props` của đoạn clip dọc):**
+  - Khi người trong clip nói tới món đồ hay số tiền thì bên trái hiện ảnh thật kèm con số vàng viền đen, khoảng 3 giây, tối đa 3 hình mỗi clip.
+  - Con số phải có trong lời nói quanh lúc đó; hình do AI đặt mà không khớp lời thì app bỏ và báo.
+  - Ảnh lấy từ Pixabay (khoá `PIXABAY_API_KEY`, nhớ kết quả 24 giờ, tải hẳn về `hinh-minh-hoa/`) hoặc từ máy. Không có khoá, không có ảnh thì dùng hình vẽ.
 - **Chữ động (`kinetic`):** nền gradient pastel đổi màu theo chương, dòng nhãn nhỏ màu chủ, câu chính chữ đậm to hiện theo từng cụm (chữ CapCut).
 - **Khung trích dẫn (`quote`):** nền sáng, dấu ngoặc kép màu chủ, câu trích, tên nguồn dưới.
 - **Thẻ chương:** nền tối có viền đen trên dưới, "CHAPTER THREE" chữ nhỏ cách chữ, tên chương in hoa to.

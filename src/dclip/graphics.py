@@ -5,6 +5,7 @@ Tên file là 12 ký tự đầu SHA-1 của tham số, nên vẽ lại cùng th
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from dclip.store import sha1_text
 
@@ -247,6 +248,68 @@ def pull_quote_card(words: list[str], dark: int, source: str, *, accent: str, ou
             x += wlen + f.getlength(" ")
         y += step
     d.text((x0 + 70, y + 30), f"— {source}" if source else "", font=font("segoeui.ttf", 30), fill=(120, 120, 128))
+    return _save_rgba(img, path)
+
+
+PROP_CENTER, PROP_WIDTH = 328, 590  # vùng nền mờ bên trái clip dọc
+PROP_PHOTO = (540, 370)
+PROP_YELLOW = (255, 214, 10)
+_EMOJI_FONT = "seguiemj.ttf"  # có sẵn trong Windows
+
+
+def _emoji(icon: str, size: int) -> Image.Image | None:
+    try:
+        f = ImageFont.truetype(_EMOJI_FONT, size)
+    except OSError:
+        return None
+    img = Image.new("RGBA", (size * 2, size * 2), (0, 0, 0, 0))
+    ImageDraw.Draw(img).text((size // 2, size // 3), icon, font=f, embedded_color=True)
+    box = img.getchannel("A").getbbox()
+    return img.crop(box) if box else None
+
+
+def _photo(path: Path) -> Image.Image:
+    """Ảnh cắt vừa khung ngang, bo góc, viền trắng."""
+    w, h = PROP_PHOTO
+    with Image.open(path) as src:
+        pic = ImageOps.fit(ImageOps.exif_transpose(src).convert("RGB"), (w - 16, h - 16))
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(out).rounded_rectangle((0, 0, w - 1, h - 1), radius=26, fill=(255, 255, 255, 255))
+    mask = Image.new("L", pic.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, pic.width - 1, pic.height - 1), radius=20, fill=255)
+    out.paste(pic, (8, 8), mask)
+    return out
+
+
+def _prop_text(d: ImageDraw.ImageDraw, text: str, y: int, *, start: int, stroke: float, fill) -> None:
+    size = start
+    while size > 20 and font(bold("segoeui.ttf"), size).getlength(text) + 2 * size * stroke > PROP_WIDTH:
+        size -= 2
+    d.text((PROP_CENTER, y), text, font=font(bold("segoeui.ttf"), size), fill=fill, anchor="mm",
+           stroke_width=max(2, round(size * stroke)), stroke_fill=(0, 0, 0))
+
+
+def prop_card(icon: str, text: str, note: str, *, out_dir: Path, image: Path | None = None) -> Path:
+    """Hình minh hoạ bên trái clip dọc, nền trong suốt: ảnh thật (hoặc hình vẽ), con số vàng viền đen, dòng nhỏ trắng."""
+    mark = hashlib.sha1(image.read_bytes()).hexdigest() if image else ""
+    path = _out(out_dir, "prop", {"icon": icon, "text": text, "note": note, "image": mark})
+    if path.exists():
+        return path
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pic = _photo(image) if image else (_emoji(icon, 300) if icon else None)
+    if pic is not None:
+        x, y = PROP_CENTER - pic.width // 2, 395 - pic.height // 2
+        shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        dark = Image.new("RGBA", pic.size, (0, 0, 0, 0))
+        dark.putalpha(pic.getchannel("A").point(lambda a: a // 2))
+        shadow.paste(dark, (x, y + 10))
+        img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(10)))
+        img.alpha_composite(pic, (x, y))
+    d = ImageDraw.Draw(img)
+    if text:
+        _prop_text(d, text, 690, start=170, stroke=0.06, fill=PROP_YELLOW)
+    if note:
+        _prop_text(d, note, 820, start=52, stroke=0.11, fill=(255, 255, 255))
     return _save_rgba(img, path)
 
 

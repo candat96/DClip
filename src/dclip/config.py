@@ -35,6 +35,7 @@ KEY_HELP = {
     "MINIMAX_API_KEY": "Chưa có khoá MiniMax. Lấy khoá ở https://platform.minimax.io (API Keys) rồi dán vào trang Cài đặt.",
     "MINIMAX_GROUP_ID": "Chưa có Group ID của MiniMax. Xem ở https://platform.minimax.io (Account) rồi dán vào trang Cài đặt.",
     "NINEROUTER_API_KEY": "Chưa có khoá 9Router. Lấy khoá trên trang 9Router rồi dán vào trang Cài đặt.",
+    "PIXABAY_API_KEY": "Chưa có khoá Pixabay (ảnh minh hoạ miễn phí). Đăng nhập rồi chép khoá ở https://pixabay.com/api/docs, dán vào trang Cài đặt.",
     "YOUTUBE_API_KEY": "Chưa có khoá YouTube Data API. Tạo ở https://console.cloud.google.com (APIs & Services → Credentials) rồi dán vào trang Cài đặt.",
 }
 KNOWN_KEYS = tuple(KEY_HELP)

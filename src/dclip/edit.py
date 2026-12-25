@@ -9,7 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
-from dclip import media, prompts, sources
+from dclip import media, photos, prompts, props, sources
 from dclip.ai import AskFn, ask_step
 from dclip.clips import read_index, read_words, transcript_text
 from dclip.config import Config
@@ -40,6 +40,10 @@ _SEGMENT = {
         "pull_quote": {"type": "object", "properties": {
             "text": {"type": "string"}, "start": {"type": "number"}, "end": {"type": "number"}},
             "required": ["text", "start", "end"]},
+        "props": {"type": "array", "items": {"type": "object", "properties": {
+            "icon": {"type": "string"}, "photo": {"type": "string"}, "text": {"type": "string"},
+            "note": {"type": "string"}, "said": {"type": "string"}, "at": {"type": "number"}},
+            "required": ["icon", "photo", "text", "said", "at"]}},
         "label": {"type": "string"},
         "fixes": {"type": "array", "items": {"type": "object", "properties": {
             "from": {"type": "string"}, "to": {"type": "string"}}, "required": ["from", "to"]}},
@@ -149,8 +153,11 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
                     warnings.append(f"Đoạn {sid}: câu trích nằm ngoài đoạn clip, đã bỏ.")
                 else:
                     seg["pull_quote"] = {"text": str(pq["text"]).strip(), "start": round(p_in, 2), "end": round(p_out, 2)}
+            shown = props.clean(seg.pop("props", None), seg, c, sid, warnings)
             seg = {k: seg[k] for k in ("id", "kind", "clip", "in", "out", "hook", "captions", "label", "fixes", "pull_quote")
                    if k in seg}
+            if shown:
+                seg["props"] = shown
             last_clip = (c["id"], t_out)
         elif kind == "narration":
             text = str(seg.get("text") or "").strip()
@@ -324,7 +331,7 @@ def _hook_first(out: list[dict], warnings: list[str]) -> None:
         warnings.append(f"Đã đưa clip mở đầu {hook['clip']} lên đầu: video phải vào clip ngay.")
         return
     src = clips[0]
-    teaser = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("id", "pull_quote", "label")}
+    teaser = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("id", "pull_quote", "label", "props")}
     teaser.update({"id": "", "hook": True, "out": round(min(src["out"], src["in"] + TEASER_SECONDS), 2)})
     out.insert(0, teaser)
     warnings.append(f"Không có clip mở đầu: đã mở bằng {teaser['out'] - teaser['in']:.0f} giây đầu của clip "
@@ -396,6 +403,10 @@ def trim_dead(v: Video, edit: dict, clips: dict) -> list[str]:
             pq["start"], pq["end"] = max(pq["start"], s["in"]), min(pq["end"], s["out"])
             if pq["start"] >= pq["end"]:
                 del s["pull_quote"]
+        if s.get("props"):
+            s["props"], _ = props.space_out(s["props"], s)
+            if not s["props"]:
+                del s["props"]
         for f in edit["segments"]:
             fr = f.get("freeze") if f["kind"] == "narration" else None
             if fr and fr["clip"] == s["clip"] and s["out"] - 0.3 < fr["at"] <= old_out:
@@ -490,7 +501,7 @@ def _load_inputs(v: Video) -> tuple[dict, dict]:
     return outline, read_index(v)
 
 
-def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None) -> dict:
+def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None, http=None) -> dict:
     set_step(v, "edit", "dang-chay")
     outline, clips = _load_inputs(v)
     ok = usable_clips(clips)
@@ -512,7 +523,10 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
                    schema=EDIT_SCHEMA)
     edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
     log("Dò chỗ đen màn hình, chỗ im ở đầu và cuối từng clip…")
-    edit["warnings"] = warnings + problems + trim_dead(v, edit, clips)
+    edit["warnings"] = warnings + problems + trim_dead(v, edit, clips) + props.settle(v, edit["segments"], strict=True)
+    if any(s.get("props") for s in edit["segments"]):
+        log("Tìm ảnh thật cho hình minh hoạ…")
+        edit["warnings"] += photos.fill(v, cfg, edit["segments"], http=http)
     write_json_atomic(v.path("edit.json"), edit)
     if v.auto:
         edit = review_board(v, cfg, log=log, ask=ask)
@@ -547,7 +561,7 @@ def save_edit(v: Video, edit: dict) -> dict:
     outline, clips = _load_inputs(v)
     script, locked = _own(v)
     fixed, warnings = validate(edit, clips, outline, script=script, locked=locked, fill_gaps=False)
-    fixed["warnings"] = warnings
+    fixed["warnings"] = warnings + props.settle(v, fixed["segments"], strict=False)
     write_json_atomic(v.path("edit.json"), fixed)
     mark_later_stale(v, "edit")
     return fixed
@@ -581,6 +595,7 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
     one, problems = validate({"segments": [new]}, clips, outline)
     if not one["segments"]:
         raise UserError("AI viết lại đoạn này không dùng được: " + "; ".join(problems))
+    problems += props.settle(v, one["segments"], strict=True) + photos.fill(v, cfg, one["segments"])
     if script is not None and old.get("lines") and one["segments"][0].get("kind") == "narration":
         one["segments"][0]["lines"] = dict(old["lines"])
     edit["segments"][idx] = one["segments"][0]
