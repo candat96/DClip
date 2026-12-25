@@ -85,7 +85,7 @@ def pixabay(calls: list, hits=None, status=200, body=None):
 @pytest.mark.parametrize("said, text", [
     ("it went up 30% again", "+30%"), ("I owe $2,000 now", "$2,000"), ("I owe $2 ,000 now", "$2,000"),
     ("about seventy four thousand dollars", "$74K"), ("paid off 74 thousand", "$74,000"),
-    ("two hundred points gone", "-200 points"), ("no numbers here", "PAST DUE"), ("a 1.5 million bill", "$1.5M")])
+    ("two hundred points gone", "-200 points"), ("settle for a thousand dollars less", "$1,000"), ("a hundred bucks", "$100"), ("no numbers here", "PAST DUE"), ("a 1.5 million bill", "$1.5M")])
 def test_number_was_said(said, text):
     assert props.number_time(text, _words(said), near=0) is not None
 
@@ -239,6 +239,53 @@ def test_fill_photos_without_key_or_result_keeps_icon(video, cfg):
     set_secret(cfg.root, "PIXABAY_API_KEY", "K")
     notes = photos.fill(video, load_config(cfg.root), edit["segments"], http=pixabay([], hits=[]))
     assert "birthday cake" in notes[0] and "image" not in edit["segments"][1]["props"][0]
+
+
+def _busy(calls, ok):
+    """Pixabay bận: chỉ những địa chỉ chứa một chuỗi trong `ok` là tải được."""
+    real = pixabay([])
+
+    def handle(req):
+        calls.append(str(req.url))
+        if req.url.host == "pixabay.com" or any(x in str(req.url) for x in ok):
+            return real._transport.handler(req)
+        return httpx.Response(429, text="Rate limit exceeded")
+    return httpx.Client(transport=httpx.MockTransport(handle))
+
+
+def test_fill_tries_smaller_size_then_next_photo_when_busy(video, cfg, monkeypatch):
+    waits = []
+    monkeypatch.setattr(photos.time, "sleep", waits.append)
+    set_secret(cfg.root, "PIXABAY_API_KEY", "K")
+    edit = _board({**CAKE, "at": 1.2, "seconds": 1.0})
+    calls = []
+    assert photos.fill(video, load_config(cfg.root), edit["segments"], http=_busy(calls, ["2_340"])) == []
+    assert edit["segments"][1]["props"][0]["image"] == "pixabay-2.jpg"
+    edit = _board({**CAKE, "at": 1.2, "seconds": 1.0})
+    (video.folder / props.FOLDER / "pixabay-2.jpg").unlink()
+    assert photos.fill(video, load_config(cfg.root), edit["segments"], http=_busy(calls, ["1_640"])) == []
+    assert edit["segments"][1]["props"][0]["image"] == "pixabay-1.jpg" and waits
+
+
+def test_fill_one_busy_photo_does_not_stop_the_rest(video, cfg, monkeypatch):
+    monkeypatch.setattr(photos.time, "sleep", lambda s: None)
+    set_secret(cfg.root, "PIXABAY_API_KEY", "K")
+    edit = _board({**CAKE, "at": 0.6, "seconds": 1.0}, {**CAKE, "photo": "tow truck", "at": 1.8, "seconds": 1.0})
+    monkeypatch.setattr(photos, "search", lambda q, **kw: [{"id": "9" if "cake" in q else "8", "user": "", "page": "",
+                                                            "url": f"https://cdn.pixabay.com/{'bad' if 'cake' in q else 'good'}_640.jpg"}])
+    notes = photos.fill(video, load_config(cfg.root), edit["segments"], http=_busy([], ["good"]))
+    a, b = edit["segments"][1]["props"]
+    assert "image" not in a and b["image"] == "pixabay-8.jpg"
+    assert len(notes) == 1 and "1 hình" in notes[0] and "Tìm ảnh thật" in notes[0]
+
+
+def test_settle_reads_numbers_after_caption_fixes(video):
+    write_json_atomic(work_dir(video, "k01") / "words.json", {"words": [
+        {"w": "a", "s": 0.8, "e": 0.9}, {"w": "$7", "s": 1.0, "e": 1.2}, {"w": ".43", "s": 1.2, "e": 1.5}]})
+    edit = _board({**CAKE, "text": "743", "said": "$7 .43", "at": 1.0, "seconds": 1.0})
+    edit["segments"][1]["fixes"] = [{"from": "$7 .43", "to": "743"}]
+    assert props.settle(video, edit["segments"], strict=True) == []
+    assert edit["segments"][1]["props"][0]["text"] == "743"
 
 
 def test_run_edit_settles_and_fills(video, cfg):

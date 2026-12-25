@@ -40,6 +40,7 @@ def spoken_numbers(words: list[Word]) -> list[tuple[float, float]]:
             tokens += [(w.s, part) for part in w.w.split("-") if part]
     out: list[tuple[float, float]] = []
     start, total, cur = None, 0.0, 0.0
+    article: float | None = None  # giây của chữ "a" ngay trước: "a thousand" là 1.000
 
     def close() -> None:
         nonlocal start, total, cur
@@ -49,6 +50,9 @@ def spoken_numbers(words: list[Word]) -> list[tuple[float, float]]:
 
     for at, raw in tokens:
         word = re.sub(r"[^a-z0-9.,]", "", raw.lower()).strip(".,")
+        if start is None and article is not None and word in _SCALE:
+            start, cur = article, 1.0
+        article = at if word == "a" else None
         found = _digit_values(raw)
         if found:
             close()
@@ -165,6 +169,7 @@ def settle(v: Video, segments: list[dict], *, strict: bool) -> list[str]:
     `strict` (hình do AI đặt): dời giờ về đúng từ được nói, bỏ hình có con số hay từ không ai nói.
     Không `strict` (chủ kênh sửa tay): giữ nguyên, chỉ báo con số không nghe thấy trong clip.
     """
+    from dclip.captions import _apply_fixes
     from dclip.clips import read_words
 
     notes: list[str] = []
@@ -172,11 +177,15 @@ def settle(v: Video, segments: list[dict], *, strict: bool) -> list[str]:
         if seg.get("kind") != "clip" or not seg.get("props"):
             continue
         words = [w for w in read_words(v, seg["clip"]) if seg["in"] - 0.05 <= w.s < seg["out"]]
+        fixed = _apply_fixes(words, seg.get("fixes") or [])
         kept = []
         for p in seg["props"]:
             name = f"“{p['text'] or p.get('photo') or p['icon']}”"
             close = [w for w in words if abs(w.s - p["at"]) <= NEAR]
-            number = number_time(p["text"], close, near=p["at"])
+            right = [w for w in fixed if abs(w.s - p["at"]) <= NEAR]  # sau khi sửa chữ nghe nhầm
+            number = number_time(p["text"], right, near=p["at"])
+            if number is None:
+                number = number_time(p["text"], close, near=p["at"])
             if not strict:
                 if number is None:
                     notes.append(f"Đoạn {seg['id']}: hình minh hoạ ghi {name} nhưng không nghe con số đó trong clip quanh "
@@ -184,6 +193,8 @@ def settle(v: Video, segments: list[dict], *, strict: bool) -> list[str]:
                 kept.append(p)
                 continue
             at = _phrase_time(p.get("said", ""), close, p["at"])
+            if at is None:
+                at = _phrase_time(p.get("said", ""), right, p["at"])
             if number is None or (at is None and not _digit_values(p["text"])):
                 notes.append(f"Đoạn {seg['id']}: bỏ hình minh hoạ {name} vì người trong clip không nói vậy.")
                 continue

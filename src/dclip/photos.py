@@ -23,9 +23,16 @@ KEY = "PIXABAY_API_KEY"
 DAY = 24 * 3600  # Pixabay yêu cầu nhớ kết quả 24 giờ
 SHOWN = 8
 BIGGEST = 15 * 1024 * 1024
+PAUSE = 2.0  # giây nghỉ sau khi Pixabay báo bận; tải dồn dập thì bị chặn lâu hơn
+TRIES = 4  # ảnh thử cho mỗi hình
+GIVE_UP = 4  # hình liên tiếp không tải được thì thôi, để chủ kênh bấm lại sau
 _PEOPLE = {"woman", "women", "man", "men", "girl", "boy", "people", "person", "portrait", "face", "child", "children", "kid",
            "kids", "baby", "couple", "family", "model", "lady", "guy"}
 logging.getLogger("httpx").setLevel(logging.WARNING)  # nhật ký httpx ghi cả địa chỉ, trong đó có khoá
+
+
+class PhotoBusy(UserError):
+    """Pixabay đang giới hạn lượt tải ảnh."""
 
 
 def _tags(hit: dict) -> set[str]:
@@ -89,10 +96,15 @@ def fetch(hit: dict, folder: Path, *, http: httpx.Client) -> dict:
         host = url.hostname or ""
         if url.scheme != "https" or not (host == "pixabay.com" or host.endswith(".pixabay.com")):
             raise UserError("Địa chỉ ảnh không thuộc Pixabay nên không tải.")
-        try:
-            r = http.get(str(hit["url"]), timeout=30, follow_redirects=True)
-        except httpx.HTTPError:
-            raise UserError("Tải ảnh từ Pixabay không được. Kiểm tra mạng rồi thử lại.") from None
+        for address in (str(hit["url"]), str(hit["url"]).replace("_640.", "_340.")):  # cỡ nhỏ hơn, Pixabay có nêu trong hướng dẫn
+            try:
+                r = http.get(address, timeout=30, follow_redirects=True)
+            except httpx.HTTPError:
+                raise UserError("Tải ảnh từ Pixabay không được. Kiểm tra mạng rồi thử lại.") from None
+            if r.status_code != 429:
+                break
+        if r.status_code == 429:
+            raise PhotoBusy("Pixabay đang giới hạn lượt tải ảnh. Chọn ảnh khác, hoặc đợi ít phút rồi thử lại.")
         if r.status_code != 200 or len(r.content) > BIGGEST:
             raise UserError("Tải ảnh từ Pixabay không được. Chọn ảnh khác hoặc thử lại.")
         check_image(r.content)
@@ -117,19 +129,34 @@ def fill(v: Video, cfg: Config, segments: list[dict], *, http: httpx.Client | No
     own = http is None
     http = http or httpx.Client()
     notes: list[str] = []
+    busy = streak = 0
     try:
         for seg, p in todo:
+            if streak >= GIVE_UP:
+                busy += 1
+                continue
             try:
                 hits = search(p["photo"], key=cfg.secret(KEY), cache=cache_dir(cfg), http=http)
                 if not hits:
                     notes.append(f"Đoạn {seg['id']}: Pixabay không có ảnh “{p['photo']}”, đang dùng hình vẽ. "
                                  "Đổi từ khoá hoặc chọn ảnh từ máy.")
                     continue
-                p.update(fetch(hits[0], v.folder / props.FOLDER, http=http))
+                for hit in hits[:TRIES]:
+                    try:
+                        p.update(fetch(hit, v.folder / props.FOLDER, http=http))
+                        streak = 0
+                        break
+                    except PhotoBusy:
+                        time.sleep(PAUSE)
+                else:
+                    busy, streak = busy + 1, streak + 1
             except UserError as exc:
                 notes.append(f"Hình minh hoạ đang dùng hình vẽ: {exc}")
                 break  # khoá sai, mất mạng, hết lượt: thử tiếp cũng vậy
     finally:
         if own:
             http.close()
+    if busy:
+        notes.append(f"{busy} hình minh hoạ đang dùng hình vẽ vì Pixabay giới hạn lượt tải ảnh. Đợi ít phút rồi bấm "
+                     "🖼 Tìm ảnh thật ở thẻ Bảng dựng.")
     return notes
