@@ -341,3 +341,55 @@ def test_stop_cancels_queued_searches_and_the_running_one_before_ai(video, cfg):
         f.search_pool.shutdown(wait=True)
     assert asked == []                                   # không gọi AI sau khi bấm dừng
     assert all(s.get("status") != "dang-tim" for s in f.state(video)["searches"].values())
+
+
+# ---------- TikTok để riêng bài hát gắn kèm: phải lấy tiếng thật của video ----------
+
+def _music_ydl(ydl, wrong, real):
+    """yt-dlp ghép hình với file tiếng riêng của TikTok (chỉ có bài hát); bản gộp mới có tiếng người nói."""
+    class MusicYDL(ydl):
+        def extract_info(self, url, download=True):
+            combined = self.opts["format"].startswith("b[")
+            if combined and real is None:
+                raise RuntimeError("HTTP Error 403")
+            ydl.source = real if combined else wrong
+            return super().extract_info(url, download)
+    url = "https://www.tiktok.com/@chef/video/7549364159834606903"
+    ydl.info = {"id": "7549364159834606903", "extractor_key": "TikTok", "uploader": "chef", "title": "wings",
+                "webpage_url": url, "requested_formats": [{"vcodec": "h265", "acodec": "none"},
+                                                          {"vcodec": "none", "acodec": "aac"}]}
+    return MusicYDL, url
+
+
+def _wrong_sound(sample_clips, folder):
+    from dclip.media import run_tool
+
+    out = folder / "nham nhac.mp4"
+    run_tool(["ffmpeg", "-y", "-i", str(sample_clips["doc"]), "-f", "lavfi", "-i", "sine=frequency=900:duration=8",
+              "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", str(out)])
+    return out
+
+
+def _audio_seconds(path):
+    from dclip.media import run_tool
+
+    return float(run_tool(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=duration",
+                           "-of", "csv=p=0", str(path)]).stdout.strip())
+
+
+def test_download_takes_the_spoken_sound_not_the_attached_song(video, sample_clips, ydl, tmp_path):
+    wrong = _wrong_sound(sample_clips, tmp_path)
+    assert _audio_seconds(wrong) > 7
+    cls, url = _music_ydl(ydl, wrong, sample_clips["doc"])
+    out = fetch.download(url, video, slot="s1", ydl_cls=cls, log=lambda m: None)
+    got = video.folder / out["file"]
+    assert _audio_seconds(got) < 3.5  # tiếng của bản gộp (3 giây), không phải bài hát 8 giây
+    assert [p.name for p in video.clips_dir.iterdir() if p.suffix == ".mp4"] == [got.name]
+
+
+def test_download_keeps_the_clip_and_says_so_when_the_real_sound_is_unavailable(video, sample_clips, ydl, tmp_path):
+    cls, url = _music_ydl(ydl, _wrong_sound(sample_clips, tmp_path), None)
+    said = []
+    out = fetch.download(url, video, slot="s1", ydl_cls=cls, log=said.append)
+    assert (video.folder / out["file"]).is_file()
+    assert any("tiếng" in m and "nhạc" in m for m in said)

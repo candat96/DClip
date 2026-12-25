@@ -200,6 +200,27 @@ class _Stopped(Exception):
     """Người dùng bấm Dừng tìm."""
 
 
+def _with_real_sound(url: str, video: Path, folder: Path, *, ydl_cls, log: Callable[[str], None]) -> Path:
+    """File tiếng riêng của TikTok chỉ có bài hát gắn kèm, mất lời người nói: lấy tiếng từ bản gộp ghép vào hình."""
+    folder.mkdir()
+    opts = {"outtmpl": str(folder / "%(id)s.%(ext)s"), "format": "b[acodec!=none]", "format_sort": ["+res", "+tbr"],
+            "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True, "restrictfilenames": True}
+    try:
+        with (ydl_cls or _ydl_cls())(opts) as y:
+            y.extract_info(url, download=True)
+        sound = next(p for p in folder.iterdir() if p.suffix.lower() in media.VIDEO_EXTS)
+        out = folder / "ghep.mp4"
+        r = media.run_tool(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(sound), "-map", "0:v:0",
+                            "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", str(out)])
+        if r.returncode or not out.is_file():
+            raise RuntimeError(r.stderr[:200])
+        return out
+    except Exception as exc:  # noqa: BLE001 - vẫn giữ clip đã tải, báo để chủ kênh nghe lại
+        logger.info("Không lấy được tiếng thật của %s: %s", url, exc)
+        log("⚠ Chưa lấy được tiếng thật của clip này, tiếng hiện có thể chỉ là bài nhạc gắn kèm. Bỏ clip rồi tải lại nếu cần lời nói.")
+        return video
+
+
 def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[[str], None],
              progress: Callable[[float], None] | None = None) -> dict:
     """Tải một link vào clips/. Link đã tải rồi thì trả file cũ."""
@@ -230,6 +251,8 @@ def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[
                        key=lambda p: p.stat().st_size, reverse=True)
         if not files:
             raise UserError("Không tải được video từ link này (có thể video riêng tư, đã xoá hoặc bị chặn vùng).")
+        if kind == "tiktok" and any(f.get("vcodec") == "none" for f in info.get("requested_formats") or []):
+            files[0] = _with_real_sound(url, files[0], tmp / "tieng", ydl_cls=ydl_cls, log=log)
         handle = handle_of(info, url)
         vid = str(info.get("id") or vid)
         page = str(info.get("webpage_url") or url).split("?")[0] if kind == "tiktok" else str(info.get("webpage_url") or url)
