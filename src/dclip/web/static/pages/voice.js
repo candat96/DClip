@@ -1,5 +1,5 @@
 // Thẻ Giọng: mỗi đoạn lời bình có trình phát, độ dài, kết quả AI soát giọng, và nút Đọc lại / Sửa lời / Tải file lên.
-import { act, add, api, ask, fmtNum, h, state, toast } from "../app.js";
+import { act, add, api, ask, confirmBox, fmtNum, h, state, toast } from "../app.js";
 
 const MODE_TEXT = { "": "theo kênh", tts: "giọng AI", segments: "tải từng đoạn" };
 
@@ -9,7 +9,10 @@ export async function render(el, ctx) {
   if (edit === undefined || index === undefined) return;
   const ownVoice = !!own?.voice_files?.length;
   const mode = ctx.data.video.voice_mode || "";
-  const channelProvider = state.channel.voice?.provider || "ai33";
+  const channelVoice = state.channel.voice || {};
+  const voice = index?.voice || channelVoice;  // video đã đọc giữ giọng cũ khi kênh đổi giọng
+  const channelProvider = voice.provider || "ai33";
+  const oldVoice = ["provider", "voice_id", "speed"].some((k) => String(voice[k] ?? "") !== String(channelVoice[k] ?? ""));
   const provider = ownVoice ? "own" : (mode === "segments" ? "upload" : channelProvider);
   const tts = provider === "ai33" || provider === "minimax";
   const running = ctx.data.job && ["cho", "chay"].includes(ctx.data.job.status);
@@ -20,11 +23,19 @@ export async function render(el, ctx) {
       ? h("span", {}, `Giọng của bạn (${own.voice_files.length} file): mỗi đoạn được cắt theo câu kịch bản của đoạn đó.`)
       : h("span", {}, provider === "upload"
         ? `Giọng: bạn tải file lên cho từng đoạn (video này: ${MODE_TEXT[mode]}).`
-        : `Giọng AI ${provider} · mã giọng ${state.channel.voice?.voice_id || "chưa chọn"} · tốc độ ${fmtNum(state.channel.voice?.speed || 1, 2)} (video này: ${MODE_TEXT[mode]})`),
+        : `Giọng AI ${provider} · mã giọng ${voice.voice_id || "chưa chọn"} · tốc độ ${fmtNum(voice.speed || 1, 2)} (video này: ${MODE_TEXT[mode]})`),
     ownVoice ? null : h("a", { href: "#/kenh" }, "Đổi giọng ở trang Kênh"),
     h("span", { class: "grow" }),
     h("button", { class: "primary", disabled: running, onclick: async () => { await act(() => api("POST", `${ctx.base}/run/voice`), "Đang tạo giọng…"); ctx.refresh(); } },
       ownVoice ? "✂ Cắt giọng" : (provider === "upload" ? "✓ Kiểm giọng đã tải" : "🎙 Tạo giọng"))));
+  if (tts && oldVoice) {
+    add(el, h("div", { class: "why" }, `Kênh đã đổi sang giọng ${channelVoice.voice_id || "khác"}. Video này đọc từ trước nên giữ giọng cũ. `,
+      h("button", { class: "small", disabled: running, onclick: async () => {
+        if (!await confirmBox("Đổi video này sang giọng mới?", "Cả video phải đọc lại từ đầu (tính tiền đọc), và phải làm lại bản nháp CapCut.", "Đổi giọng")) return;
+        const out = await act(() => api("POST", `${ctx.base}/voice/use-channel`), "Đã đổi. Bấm 🎙 Tạo giọng để đọc lại.");
+        if (out) ctx.refresh();
+      } }, "Dùng giọng mới của kênh")));
+  }
   if (mode === "tts" && channelProvider === "upload") {
     add(el, h("div", { class: "why loi" }, "Video này đọc bằng giọng AI nhưng kênh chưa chọn giọng AI. Chọn ai33 hoặc MiniMax ở trang Kênh."));
   }

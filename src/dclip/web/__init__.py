@@ -277,7 +277,10 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
 
     @app.put("/api/channels/{cid}")
     def put_channel(cid: str, body: dict) -> dict:
+        from dclip.voice import keep_old_voice
+
         ch = channel(cid)
+        old_voice = ch.voice
         if "name" in body:
             name = str(body["name"]).strip()
             if not name:
@@ -314,6 +317,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             if bad:
                 raise UserError(f"Không có bước {', '.join(map(str, bad))}.")
             ch.stop_after = [s for s in STEPS if s in body["stop_after"]]
+        if ch.voice != old_voice:  # video đã đọc giữ giọng cũ, giọng mới chỉ dùng cho video sau
+            keep_old_voice(ch, old_voice)
         save_channel(ch)
         return ch.to_json()
 
@@ -856,7 +861,19 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
 
     @app.get("/api/channels/{cid}/videos/{vid}/voice")
     def get_voice(cid: str, vid: str) -> dict:
-        return read_voice_index(video(cid, vid))
+        from dclip.voice import voice_of
+
+        v = video(cid, vid)
+        return {**read_voice_index(v), "voice": voice_of(v)}
+
+    @app.post("/api/channels/{cid}/videos/{vid}/voice/use-channel")
+    def post_use_channel_voice(cid: str, vid: str) -> dict:
+        from dclip.voice import use_channel_voice
+
+        v = video(cid, vid)
+        idle(v)
+        use_channel_voice(v)
+        return get_voice(cid, vid)
 
     @app.post("/api/channels/{cid}/videos/{vid}/voice/{gid}/upload")
     async def post_voice_upload(cid: str, vid: str, gid: str, file: UploadFile = File(...)) -> dict:

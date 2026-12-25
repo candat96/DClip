@@ -16,7 +16,7 @@ from dclip import whisper
 from dclip.config import Config
 from dclip.errors import UserError, VoiceError, scrub
 from dclip.store import read_json, set_aside, sha1_text, write_bytes_atomic, write_json_atomic
-from dclip.videos import Video, mark_later_stale, set_step
+from dclip.videos import Video, list_videos, mark_later_stale, read_state, set_step
 
 Log = Callable[[str], None]
 PROVIDERS = ("ai33", "minimax", "upload")
@@ -29,13 +29,47 @@ SLOW, FAST = 0.75, 0.2  # giây mỗi chữ: chậm hơn hay nhanh hơn mức n�
 LONG_SILENCE = 1.5  # giây im lặng giữa đoạn
 
 
+def _kept_file(v: Video) -> Path:
+    return v.folder / "voice" / "giong.json"
+
+
+def voice_of(v: Video) -> dict:
+    """Giọng của video: video đã đọc bằng giọng cũ của kênh thì giữ giọng đó, còn lại theo kênh."""
+    return read_json(_kept_file(v)) or v.channel.voice
+
+
+def keep_old_voice(ch, old: dict) -> list[str]:
+    """Kênh vừa đổi giọng: ghi giọng `old` vào các video đã đọc giọng AI, để giọng mới chỉ dùng cho video sau.
+    Trả mã các video giữ giọng cũ."""
+    if old.get("provider") not in ("ai33", "minimax"):
+        return []
+    kept = []
+    for v in list_videos(ch):
+        items = read_voice_index(v)["items"].values()
+        if _kept_file(v).is_file() or not any(len(str(it.get("hash") or "")) == 40 for it in items):
+            continue
+        write_json_atomic(_kept_file(v), {k: old.get(k) for k in ("provider", "voice_id", "speed")})
+        kept.append(v.id)
+    return kept
+
+
+def use_channel_voice(v: Video) -> None:
+    """Chủ kênh muốn video cũ đọc lại bằng giọng hiện tại của kênh."""
+    if not _kept_file(v).is_file():
+        return
+    _kept_file(v).unlink()
+    if read_state(v)["steps"]["voice"]["status"] == "xong":
+        set_step(v, "voice", "can-chay-lai", why="Bạn đổi video này sang giọng mới của kênh.")
+    mark_later_stale(v, "voice")
+
+
 def provider_for(v: Video) -> str:
     """Cách có giọng của video: own (file cả bài), upload (tải từng đoạn), ai33 / minimax (giọng AI)."""
     from dclip import own
 
     if own.has_own_voice(v):
         return "own"
-    channel = str(v.channel.voice.get("provider") or "ai33")
+    channel = str(voice_of(v).get("provider") or "ai33")
     if v.voice_mode == "segments":
         return "upload"
     if v.voice_mode == "tts" and channel == "upload":
@@ -151,7 +185,7 @@ def _narrations(v: Video) -> list[dict]:
 def voice_gaps(v: Video) -> list[str]:
     """Mã các đoạn lời bình chưa có file giọng, hoặc file giọng đọc chữ cũ."""
     items = read_voice_index(v)["items"]
-    voice = v.channel.voice
+    voice = voice_of(v)
     speed = float(voice.get("speed") or 1.0)
     out = []
     for s in _narrations(v):
@@ -279,7 +313,7 @@ def _run(v: Video, cfg: Config, *, log: Log, client, transcribe, stop) -> dict:
     folder.mkdir(exist_ok=True)
     index = read_voice_index(v)
     items: dict = index["items"]
-    voice = v.channel.voice
+    voice = voice_of(v)
     provider = provider_for(v)
     voice_id = str(voice.get("voice_id") or "").strip()
     speed = float(voice.get("speed") or 1.0)
@@ -418,7 +452,7 @@ def redo_segment(v: Video, cfg: Config, segment_id: str, *, text: str | None = N
             return index
     elif provider == "upload":
         raise UserError("Đoạn này dùng giọng bạn tải lên: bấm Tải file lên để thay file khác.")
-    voice = v.channel.voice
+    voice = voice_of(v)
     voice_id = str(voice.get("voice_id") or "").strip()
     if not voice_id:
         raise VoiceError("Chưa chọn giọng. Điền mã giọng ở trang Kênh.")

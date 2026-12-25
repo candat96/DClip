@@ -69,7 +69,7 @@ export async function render(root) {
     h("div", { class: "card" }, h("h2", {}, "Giọng đọc"),
       h("div", { class: "grid2" },
         field("Nhà cung cấp", f.provider),
-        field("Mã giọng", f.voice_id, "Lấy ở trang giọng của ai33.pro hoặc MiniMax."),
+        field("Mã giọng", f.voice_id, "Lấy ở trang giọng của ai33.pro hoặc MiniMax. Đổi giọng chỉ áp dụng cho video sau, video đã đọc giữ giọng cũ."),
         field("Tốc độ (0,5–1,5)", f.speed))),
     h("div", { class: "card" }, h("h2", {}, "Dừng chờ bạn duyệt"),
       h("p", { class: "muted small" }, "Khi bật, ▶ Chạy tiếp sẽ dừng sau bước đó để bạn xem."),

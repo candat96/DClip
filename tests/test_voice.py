@@ -206,3 +206,51 @@ def test_numbers_spoken_with_and_or_percent_match_digits():
     assert _comparable("some seven hundred and fifty roles") == _comparable("some 750 roles")
     assert _comparable("72.9 percent of workers, 57.3 percent.") == _comparable("72 .9 % of workers, 57 .3%.")
     assert _comparable("fifty and sixty") == ["50", "and", "60"]
+
+
+def test_new_channel_voice_only_for_later_videos(cfg, video, mp3_bytes):
+    from dclip.voice import keep_old_voice, voice_gaps, voice_of
+
+    run_voice(video, cfg, log=lambda m: None, client=FakeClient(mp3_bytes), transcribe=fake_transcribe)
+    before = video.path("voice/index.json").read_bytes()
+    ch = video.channel
+    fresh = create_video(ch, "Video sau", [], "", today=date(2026, 12, 25))
+    old = dict(ch.voice)
+    ch.voice = {**ch.voice, "voice_id": "edge_en-US-BrianNeural"}
+    save_channel(ch)
+    assert keep_old_voice(ch, old) == [video.id]
+    assert video.path("voice/index.json").read_bytes() == before  # không làm bản nháp hay bản xem thử thành cũ
+    assert voice_of(video)["voice_id"] == "minimax_abc" and voice_gaps(video) == []
+    assert voice_of(fresh)["voice_id"] == "edge_en-US-BrianNeural"
+
+    edit = read_json(video.path("edit.json"))
+    edit["segments"][2]["text"] = "Second line, sharper."
+    write_json_atomic(video.path("edit.json"), edit)
+    client = FakeClient(mp3_bytes)
+    run_voice(video, cfg, log=lambda m: None, client=client, transcribe=fake_transcribe)
+    assert client.calls == [("Second line, sharper.", "minimax_abc", 1.1)]
+
+
+def test_second_voice_change_keeps_first_voice(cfg, video, mp3_bytes):
+    from dclip.voice import keep_old_voice, voice_of
+
+    run_voice(video, cfg, log=lambda m: None, client=FakeClient(mp3_bytes), transcribe=fake_transcribe)
+    ch = video.channel
+    for vid in ("edge_b", "edge_c"):
+        old = dict(ch.voice)
+        ch.voice = {**ch.voice, "voice_id": vid}
+        keep_old_voice(ch, old)
+    assert voice_of(video)["voice_id"] == "minimax_abc"
+
+
+def test_old_video_can_take_the_new_channel_voice(cfg, video, mp3_bytes):
+    from dclip.voice import keep_old_voice, use_channel_voice, voice_gaps, voice_of
+
+    run_voice(video, cfg, log=lambda m: None, client=FakeClient(mp3_bytes), transcribe=fake_transcribe)
+    ch = video.channel
+    old = dict(ch.voice)
+    ch.voice = {**ch.voice, "voice_id": "edge_b"}
+    keep_old_voice(ch, old)
+    use_channel_voice(video)
+    assert voice_of(video)["voice_id"] == "edge_b" and voice_gaps(video) == ["g02", "g03", "g04"]
+    assert read_state(video)["steps"]["voice"]["status"] == "can-chay-lai"

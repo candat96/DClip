@@ -325,6 +325,12 @@ def test_web_review_publish_redo(cfg, tmp_path):
         assert r.status_code == 200, r.text
         assert r.json()["items"]["g01"]["check"] == ""
         assert c.get(url + "/edit").json()["segments"][0]["text"] == "A new line here."
+        # kênh đổi giọng: video đã đọc giữ giọng cũ, chủ kênh bấm mới đổi
+        c.put(f"/api/channels/{ch['id']}", json={"voice": {"voice_id": "v2"}})
+        assert c.get(f"{url}/voice").json()["voice"]["voice_id"] == "v1"
+        later = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "Next topic"}).json()
+        assert c.get(f"/api/channels/{ch['id']}/videos/{later['id']}/voice").json()["voice"]["voice_id"] == "v2"
+        assert c.post(f"{url}/voice/use-channel").json()["voice"]["voice_id"] == "v2"
 
 
 def test_typing_a_handle_does_not_rebuild_the_board(cfg, client, video_url, sample_clips):
