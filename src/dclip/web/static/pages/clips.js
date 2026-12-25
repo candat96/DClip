@@ -9,7 +9,8 @@ const VERDICT = {
   tam: ["can-chay-lai", "~ Tạm được"],
   bo: ["loi", "✗ Không nên dùng"],
 };
-const PRIVACY = { child_face: "mặt trẻ em", plate: "biển số xe", address: "địa chỉ nhà", phone: "số điện thoại", name_badge: "bảng tên" };
+const PRIVACY = { child_face: "mặt trẻ em", plate: "biển số xe", address: "địa chỉ nhà", phone: "số điện thoại",
+  name_badge: "bảng tên", person_name: "tên người trên hình" };
 const verdictOf = (c) => c.verdict || (c.status !== "da-xem" ? "" : c.fits_topic === false ? "bo" : "");
 const HANDLE_FROM = { "tay": "bạn gõ", "link": "từ link gốc", "ten-file": "từ tên file", "ai": "AI đoán — kiểm lại" };
 

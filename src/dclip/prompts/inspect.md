@@ -23,7 +23,7 @@ For each clip return:
 - `emotion`: one or two words.
 - `best_lines`: 1–4 strongest moments, `start`/`end` in seconds from the transcript marks, `text` copied from the transcript.
 - `handle`: the creator's @handle only if it is clearly readable on screen (watermark or caption), including the @, else "".
-- `privacy`: list of risks visible in the frames: `child_face`, `plate`, `address`, `phone`, `name_badge`; empty if none.
+- `privacy`: list of risks visible in the frames: `child_face`, `plate`, `address`, `phone`, `name_badge`, `person_name`; empty if none. `person_name` = the real name of a private person written on screen: in a TikTok comment box, in added text, or in a screenshot of a post, message or article. Read every comment box word by word, above all the "reply to comment" box at the start of the clip, which often stays up for a long time. Do not count the name or @name of the clip's own creator, or the names of celebrities, politicians and public officials. A name printed on a badge is `name_badge`.
 - `fits_topic`: false if the clip is off topic.
 - `slot_guess`: id of the slot this clip fits best, or "".
 - `has_captions`: true if the clip already has the spoken words burned in as on-screen subtitles (TikTok-style captions that follow the speech), false otherwise. A static title or sticker is not captions.

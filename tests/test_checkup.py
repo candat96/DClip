@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import zipfile
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -18,7 +20,7 @@ from dclip.guide import next_action
 from dclip.publish import read_publish, run_publish
 from dclip.store import read_json, write_json_atomic
 from dclip.videos import set_step
-from dclip.voice import run_voice
+from dclip.voice import read_voice_index, run_voice
 from tests.capcut_helpers import make_video
 from tests.conftest import _ff
 from tests.test_auto import channel, mp3_2s, tts_video  # noqa: F401
@@ -261,6 +263,28 @@ def test_checkup_lists_what_the_owner_must_do(board):
     assert "im lặng 2.0 giây" in text and "12/2024" in text
     assert "k02" in text and "@tên" in text  # clip nền chưa có @tên
     assert [i["level"] for i in items] == sorted((i["level"] for i in items), key=checkup.LEVELS.index)
+
+
+def test_checkup_asks_to_cover_a_third_party_name_on_screen(board):
+    """Khung bình luận nêu tên thật của người khác: thành một việc che, có mốc thời gian."""
+    index = read_index(board)
+    index["clips"][0].update(privacy=["person_name"])
+    save_index(board, index)
+    at = starts(read_edit(board), read_voice_index(board))
+    todo = [i for i in _items(board) if i["level"] == "capcut"]
+    assert len(todo) == 1 and todo[0]["seg"] == "g02" and todo[0]["at"] == pytest.approx(at["g02"], abs=0.01)
+    assert "Che tên người trên hình trong clip k01" in todo[0]["text"]
+    assert f"{checkup.clock(at['g02'])} đến " in todo[0]["text"]
+
+
+def test_every_privacy_kind_the_ai_may_return_has_the_same_label_everywhere():
+    """Loại AI được phép trả (inspect.md) phải có nhãn tiếng Việt ở cả phần soát video lẫn thẻ Clip."""
+    src = Path(checkup.__file__).parent
+    asked = next(x for x in (src / "prompts" / "inspect.md").read_text(encoding="utf-8").splitlines() if x.startswith("- `privacy`"))
+    kinds = set(re.findall(r"`([a-z_]+)`", asked)) - {"privacy", "handle"}
+    line = re.search(r"const PRIVACY = \{(.*?)\};", (src / "web/static/pages/clips.js").read_text(encoding="utf-8"), re.S)
+    assert "person_name" in kinds and kinds == set(checkup.PRIVACY)
+    assert dict(re.findall(r'(\w+): "([^"]+)"', line[1])) == checkup.PRIVACY
 
 
 def test_checkup_accepts_an_old_clip_with_its_year_on_screen(board):

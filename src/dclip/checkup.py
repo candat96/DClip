@@ -23,7 +23,7 @@ BLACK_MIN = 0.3  # giây màn hình đen thì báo
 SILENCE_MIN = 2.5  # giây im hẳn thì báo (thẻ chương cố ý im, không tính)
 OLD_DAYS = 365  # clip đăng lâu hơn mức này phải nói rõ năm
 PRIVACY = {"child_face": "mặt trẻ em", "plate": "biển số xe", "address": "địa chỉ nhà", "phone": "số điện thoại",
-           "name_badge": "bảng tên"}
+           "name_badge": "bảng tên", "person_name": "tên người trên hình"}
 
 
 def clock(seconds: float) -> str:
