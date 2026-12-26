@@ -78,13 +78,18 @@ LaunchProgram=Mở %1 ngay
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Check: WantShortcuts
+Name: "skills"; Description: "Chép bộ skill YouTube (viết kịch bản, tiêu đề, cắt dựng…) cho &Claude và Antigravity"; GroupDescription: "Skill cho AI:"
 
 [InstallDelete]
+Type: filesandordirs; Name: "{app}\skill"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\tools"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Skill: chép vào chỗ Claude và Antigravity tự tìm, không đè skill máy này đã có, gỡ DClip vẫn giữ.
+Source: "{#SourceDir}\skill\*"; DestDir: "{%USERPROFILE}\.claude\skills"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall; Tasks: skills
+Source: "{#SourceDir}\skill\*"; DestDir: "{%USERPROFILE}\.gemini\config\skills"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall; Tasks: skills
 ; Thư mục "kenh" nằm cạnh file Setup (nếu có): chép vào thư mục dữ liệu, chỉ khi cài mới và máy chưa có kênh nào.
 Source: "{src}\kenh\*"; DestDir: "{code:ChannelsDir}"; Flags: external recursesubdirs createallsubdirs skipifsourcedoesntexist ignoreversion uninsneveruninstall; Check: WantChannels
 
@@ -97,6 +102,7 @@ Name: "{autodesktop}\DClip"; Filename: "{app}\python\pythonw.exe"; Parameters: "
 Filename: "{app}\python\pythonw.exe"; Parameters: "-m dclip app --root ""{app}"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,DClip}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\skill"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\tools"
 

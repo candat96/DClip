@@ -117,3 +117,26 @@ def test_channels_travel_beside_the_setup_without_trash_or_logs(tmp_path):
     assert _build().pack_channels(tmp_path / "data", out) == ["kenh-a"]
     files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert files == ["kenh/kenh-a/channel.json", "kenh/kenh-a/style.md", "kenh/kenh-a/video/v1/outline.json"]
+
+
+def test_youtube_skills_travel_whole_without_caches(tmp_path):
+    home = tmp_path / "skills"
+    for name in ("yt-a/SKILL.md", "yt-a/scripts/a.py", "yt-a/__pycache__/a.pyc", "yt-hong/ghi-chu.md", "khac/SKILL.md"):
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text("x", encoding="utf-8")
+    out = tmp_path / "ra"
+    assert _build().pack_skills(home, out) == ["yt-a"]
+    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == ["yt-a/SKILL.md", "yt-a/scripts/a.py"]
+
+
+def test_build_stops_when_there_are_no_skills(tmp_path):
+    with pytest.raises(RuntimeError, match="skill"):
+        _build().pack_skills(tmp_path / "khong-co", tmp_path / "ra")
+
+
+def test_setup_puts_skills_where_claude_and_antigravity_look():
+    text = (ROOT / "dong-goi" / "DClip.iss").read_text(encoding="utf-8-sig")
+    lines = [row for row in text.splitlines() if row.startswith("Source:") and "\\skill\\*" in row]
+    assert len(lines) == 2
+    for folder, row in zip(("\\.claude\\skills", "\\.gemini\\config\\skills"), lines):
+        assert folder in row and "onlyifdoesntexist" in row and "uninsneveruninstall" in row  # không đè skill máy đó đã có

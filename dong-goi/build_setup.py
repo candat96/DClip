@@ -3,7 +3,7 @@
     .venv\\Scripts\\python dong-goi\\build_setup.py            gom + tự kiểm + tạo bộ cài
     .venv\\Scripts\\python dong-goi\\build_setup.py --stage    chỉ gom và tự kiểm
 
-Bộ cài mang theo: Python riêng, thư viện, code DClip, ffmpeg, mô hình chép lời small.en, hướng dẫn cài.
+Bộ cài mang theo: Python riêng, thư viện, code DClip, ffmpeg, mô hình chép lời small.en, bộ skill yt-*, hướng dẫn cài.
 Không mang: .env, config.yaml, dữ liệu kênh. Phiên bản lấy ở dclip.__version__ (nâng số trước mỗi bản mới).
 Chỉ dùng thứ đã có trên máy này, không tải gì. Inno Setup: biến môi trường ISCC hoặc các chỗ trong ISCC_AT.
 """
@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HERE = Path(__file__).resolve().parent
 STAGE = ROOT / "build" / "bo-cai" / "DClip"
 OUT = ROOT / "dist"
+SKILLS = Path.home() / ".claude" / "skills"
 WHISPER = "small.en"
 ISCC_AT = [
     Path("C:/Program Files (x86)/Inno Setup 6/ISCC.exe"),
@@ -64,6 +65,18 @@ def _model_folder() -> Path:
     if not found:
         raise RuntimeError(f"Máy này chưa có mô hình chép lời {WHISPER}. Chép lời một clip trong DClip rồi chạy lại.")
     return found[-1].parent
+
+
+def pack_skills(source: Path, out: Path) -> list[str]:
+    """Chép các skill YouTube (yt-*) của Claude trên máy này; bộ cài đặt chúng vào chỗ Claude và Antigravity tìm."""
+    names = []
+    for folder in sorted(source.glob("yt-*")):
+        if (folder / "SKILL.md").is_file():
+            shutil.copytree(folder, out / folder.name, ignore=shutil.ignore_patterns("__pycache__", ".git", ".env"))
+            names.append(folder.name)
+    if not names:
+        raise RuntimeError(f"Không thấy skill yt-* nào trong {source}.")
+    return names
 
 
 def stage() -> Path:
@@ -115,6 +128,8 @@ def stage() -> Path:
     model.mkdir(parents=True)
     for item in _model_folder().iterdir():
         shutil.copy2(item.resolve(), model / item.name)
+
+    print("Kèm skill: " + ", ".join(pack_skills(SKILLS, STAGE / "skill")), flush=True)
 
     from dclip.desktop import write_icon
 

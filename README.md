@@ -20,7 +20,7 @@ py -3.14 -m venv .venv
 .venv\Scripts\python dong-goi\build_setup.py --kenh   # thư mục dist\DClip-<phiên bản>: Setup + các kênh trên máy này
 ```
 
-Ra một file `dist\DClip-Setup-<phiên bản>.exe`, kèm sẵn Python, ffmpeg và mô hình chép lời. Không kèm `.env`, `config.yaml` hay dữ liệu kênh. Cách cài: `dong-goi\Huong-dan-cai-dat.html`.
+Ra một file `dist\DClip-Setup-<phiên bản>.exe`, kèm sẵn Python, ffmpeg, mô hình chép lời và các skill `yt-*` lấy từ `~\.claude\skills` của máy này (bộ cài chép vào `.claude\skills` và `.gemini\config\skills` của máy mới, không đè skill đã có). Không kèm `.env`, `config.yaml` hay dữ liệu kênh. Cách cài: `dong-goi\Huong-dan-cai-dat.html`.
 
 Trước mỗi bản mới, nâng `__version__` trong `src\dclip\__init__.py` và `version` trong `pyproject.toml`. Cần Inno Setup 6 (đặt biến `ISCC` nếu nó không ở chỗ quen).
 
