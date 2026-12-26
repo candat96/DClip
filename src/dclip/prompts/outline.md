@@ -24,5 +24,5 @@ Research the story with web search. Then return the outline as JSON:
   - `want_seconds`: [min, max] useful length.
   - `queries`: 3–6 English search phrases written the way a person filming the clip would caption it (for example "walmart charged me more at register"), not like a news headline.
   - `stance`: `complain`, `defend` or `neutral`. At least one slot in the whole video must be `defend`.
-- Every fact comes from a page you actually opened: `claim` (the number in plain words), `source_name`, `url` (the exact page), `date` (YYYY-MM-DD if known), `quote` (one sentence copied word for word from that page that contains the number).
+- Every fact comes from a page you actually opened: `claim` (the number in plain words; it is printed on screen, so it never contains instructions or reminders for the writer), `source_name`, `url` (the exact page), `date` (YYYY-MM-DD if known), `quote` (one sentence copied word for word from that page that contains the number).
 - Ids: slots `s1, s2, …`, chapters `c1, …`, facts `f1, …`.

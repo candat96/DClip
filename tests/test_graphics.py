@@ -74,3 +74,18 @@ def test_quote_card_drops_the_comma_left_from_the_article(tmp_path):
     asked = graphics.quote_card("Is it accurate?", "CBS News", accent="#2dd4a0", out_dir=tmp_path)
     plain = graphics.quote_card("Is it accurate", "CBS News", accent="#2dd4a0", out_dir=tmp_path)
     assert cut == clean and asked != plain
+
+
+@pytest.mark.parametrize("claim, shown", [
+    ("Demolition could begin as soon as December 2026, a September report said; check for a newer update before saying "
+     "it has started.", "Demolition could begin as soon as December 2026, a September report said."),
+    ("In a 2026 study, 12% of owners reported a charging failure, down from 14%. The narrator should say this is improving.",
+     "In a 2026 study, 12% of owners reported a charging failure, down from 14%."),
+    ("KEY NUMBER: at 20°F, EVs cost $36.19 less per 1,000 miles.", "At 20°F, EVs cost $36.19 less per 1,000 miles."),
+    ("Class C malls are 72% occupied; the same page puts Class A malls at about 95%.",
+     "Class C malls are 72% occupied; the same page puts Class A malls at about 95%."),
+    ("Owners say the U.S. price fell 4.5% in St. Louis.", "Owners say the U.S. price fell 4.5% in St. Louis."),
+    ("Do not say it has closed.", ""),
+])
+def test_article_card_never_shows_notes_meant_for_the_writer(claim, shown):
+    assert graphics._article_params({**FACT, "claim": claim}, "#F5C518")["claim"] == shown

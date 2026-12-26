@@ -105,3 +105,11 @@ def test_a_fix_is_applied_to_every_place_and_can_remove_words():
     words = _words("the prong table was a Prong table you know yes")
     cues = clip_cues(words, 0.0, 9.0, [{"from": "prong", "to": "prom"}, {"from": "you know", "to": ""}])
     assert " ".join(c.text for c in cues) == "the prom table was a prom table yes"
+
+
+def test_a_short_title_like_st_does_not_end_a_sentence():
+    from dclip.captions import script_words, sentence_lines, text_cues
+    text = "In St. Louis, before that cutoff, one woman counts the stores. Is it over? No. Dr. Hill stays."
+    lines = [line for _, line in sentence_lines(text_cues(script_words(text, _heard(text))))]
+    assert lines == ["In St. Louis, before that cutoff, one woman counts the stores.", "Is it over?", "No.",
+                     "Dr. Hill stays."]

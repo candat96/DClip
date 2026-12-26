@@ -186,9 +186,10 @@ def measure_text(style: dict, frame: tuple[int, int] = FRAME) -> tuple[float, fl
 
 def _left_text(cid: str, start: float, duration: float, content: str, style: dict, *, left: float, top: float,
                name: str) -> Clip:
-    """Chữ canh trái: `left`, `top` là phần khung của góc trên trái khối chữ."""
+    """Chữ canh trái: `left`, `top` là phần khung của góc trên trái khối chữ; chữ dài thì lùi vào cho khỏi tràn mép."""
     look = {**style, "content": content}
     w, h = measure_text(look)
+    left = max(0.01, min(left, 0.985 - w))
     return Clip(cid, "chu", "title", start, duration, offset_x=left + w / 2 - 0.5, offset_y=top + h / 2 - 0.5,
                 style=look, name=name)
 

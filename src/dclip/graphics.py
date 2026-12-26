@@ -126,8 +126,26 @@ def _save(img: Image.Image, path: Path) -> Path:
     return _write(img.convert("RGB"), path)
 
 
+_FOR_WRITER = re.compile(r"\b(the narrator|narration|before saying|check (for|again|before)|re-?check|verify|do not|don't|"
+                         r"never say|must (say|be said)|should (say|be said)|(use|say) (it|this|that|only)\b)", re.I)
+
+
+def _public_claim(claim: str) -> str:
+    """Bỏ câu nhắc người viết ("check for a newer update…", "KEY NUMBER:") khỏi chữ in trên thẻ nguồn tin."""
+    text = re.sub(r"^\s*[A-Z][A-Z ]{3,}:\s*", "", claim).strip()
+    parts = re.split(r"(?<=[.!?;])\s+(?=\S)", text)
+    kept = [p for p in parts if not _FOR_WRITER.search(p)]
+    if kept == parts:
+        out = text
+    else:
+        out = " ".join(kept).rstrip("; ")
+        out += "" if not out or out.endswith((".", "!", "?")) else "."
+    return out[:1].upper() + out[1:]
+
+
 def _article_params(fact: dict, accent: str) -> dict:
-    return {k: str(fact.get(k, "")) for k in ("source_name", "url", "date", "quote", "claim")} | {"accent": accent}
+    out = {k: str(fact.get(k, "")) for k in ("source_name", "url", "date", "quote", "claim")}
+    return out | {"claim": _public_claim(out["claim"]), "accent": accent}
 
 
 def _article_bg(accent: str) -> Image.Image:

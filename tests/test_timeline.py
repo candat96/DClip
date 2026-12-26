@@ -77,3 +77,13 @@ def test_build_timeline_missing_voice(cfg, sample_clips, mp3):
         build_timeline(read_json(v.path("edit.json")), read_index(v), index, folder=v.folder, channel=v.channel,
                        graphics_dir=v.folder / "graphics", outline=read_json(v.path("outline.json")))
     assert "g04" in str(err.value) and "Giọng" in str(err.value)
+
+
+def test_a_long_label_stays_inside_the_frame():
+    from dclip.timeline import LABEL_STYLE, _left_text, measure_text
+    text = "Florida Mall and Merritt Square Mall · November 2026"
+    c = _left_text("n", 0.0, 2.0, text, LABEL_STYLE, left=0.77, top=0.05, name="g1")
+    w, _ = measure_text({**LABEL_STYLE, "content": text})
+    assert c.offset_x + 0.5 + w / 2 <= 0.99
+    short = _left_text("n", 0.0, 2.0, "Ohio", LABEL_STYLE, left=0.35, top=0.05, name="g1")
+    assert abs(short.offset_x + 0.5 - measure_text({**LABEL_STYLE, "content": "Ohio"})[0] / 2 - 0.35) < 1e-6

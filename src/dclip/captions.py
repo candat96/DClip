@@ -12,6 +12,8 @@ MAX_WORDS = 7
 MAX_SECONDS = 2.5
 GAP = 0.6
 SENTENCE_END = (".", "?", "!", '."', '?"', '!"', ".”", "?”", "!”")
+ABBREVIATIONS = {"st.", "mr.", "mrs.", "ms.", "dr.", "prof.", "gov.", "sen.", "rep.", "gen.", "mt.", "ft.", "vs.", "jan.",
+                 "feb.", "aug.", "sept.", "oct.", "nov.", "dec."}  # dấu chấm viết tắt, câu chưa hết ("St. Louis")
 SCRIPT_MATCH = 0.6  # giọng khớp kịch bản từ mức này thì chữ trên màn hình lấy theo kịch bản
 
 
@@ -39,6 +41,11 @@ def _layout(words: list[str]) -> tuple[str, list[tuple[int, int]]]:
     return out, spans
 
 
+def _ends_sentence(text: str) -> bool:
+    words = text.split()
+    return bool(words) and words[-1].endswith(SENTENCE_END) and words[-1].lower().lstrip("(\"“'‘") not in ABBREVIATIONS
+
+
 def sentence_lines(cues: list[Cue]) -> list[tuple[float, str]]:
     """Gộp cụm phụ đề thành trọn câu cho thẻ chữ động: (giây bắt đầu, câu). Câu không ngắt giữa chừng."""
     out: list[tuple[float, str]] = []
@@ -47,7 +54,7 @@ def sentence_lines(cues: list[Cue]) -> list[tuple[float, str]]:
         if not parts:
             start = c.start
         parts.append(c.text)
-        if c.text.rstrip().endswith(SENTENCE_END):
+        if _ends_sentence(c.text):
             out.append((start, join_words(parts)))
             parts = []
     if parts:
@@ -105,7 +112,7 @@ def _group(words: list[Word], offset: float, limit: float | None) -> list[Cue]:
         if cur and not tail and (len(cur) >= MAX_WORDS or w.e - cur[0].s > MAX_SECONDS or w.s - cur[-1].e > GAP):
             flush()
         cur.append(w)
-        if w.w.endswith(SENTENCE_END):
+        if _ends_sentence(w.w):
             flush()
     flush()
     return cues
