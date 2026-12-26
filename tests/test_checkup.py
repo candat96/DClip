@@ -311,6 +311,21 @@ def test_checkup_finds_black_and_silence_in_the_finished_video(cfg, board, dead_
     assert got["bad"] >= 1
 
 
+def test_black_in_the_middle_of_a_clip_does_not_offer_the_trim_button(board, monkeypatch):
+    """Chủ clip cố ý tắt màn hình giữa chừng: nút ✂ chỉ cắt đầu và cuối nên không được khuyên bấm."""
+    from dclip import media
+    from dclip.edit import read_edit, starts
+    from dclip.voice import read_voice_index
+
+    a = starts(read_edit(board), read_voice_index(board))["g02"]
+    monkeypatch.setattr(media, "silent_spans", lambda *_: [])
+    monkeypatch.setattr(media, "black_spans", lambda *_: [(a + 0.6, a + 1.0)])
+    items = checkup.run_checkup(board, log=lambda m: None, movie=board.path("xem-thu.mp4"))["items"]
+    black = next(i for i in items if "đen" in i["text"])
+    assert black["seg"] == "g02" and black["level"] == "xem" and black["do"] == ""
+    assert "✂" not in black["fix"] and "CapCut" in black["fix"]
+
+
 def test_guide_points_to_problems_found(video_done):
     a = next_action(video_done)
     assert a["primary"]["do"] == "tab:preview" and "1 chỗ" in a["title"]

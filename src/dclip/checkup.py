@@ -20,6 +20,7 @@ Log = Callable[[str], None]
 FILE = "soat.json"
 LEVELS = ["loi", "xem", "capcut"]
 BLACK_MIN = 0.3  # giây màn hình đen thì báo
+MIDDLE = 0.4  # giây: khúc đen cách cả hai đầu đoạn hơn mức này là nằm giữa clip
 SILENCE_MIN = 2.5  # giây im hẳn thì báo (thẻ chương cố ý im, không tính)
 OLD_DAYS = 365  # clip đăng lâu hơn mức này phải nói rõ năm
 PRIVACY = {"child_face": "mặt trẻ em", "plate": "biển số xe", "address": "địa chỉ nhà", "phone": "số điện thoại",
@@ -70,6 +71,11 @@ def run_checkup(v: Video, *, log: Log, movie: Path | None = None, today: date | 
             s = seg_at((a + b) / 2)
             cut = bool(s and s["kind"] == "clip")
             where = f", đoạn {s['id']}" + (f" (clip {_who(clips[s['clip']])})" if cut and s["clip"] in clips else "") if s else ""
+            if cut and a > at[s["id"]] + MIDDLE and b < ends[s["id"]] - MIDDLE:  # nút ✂ chỉ cắt được đầu và cuối
+                add("xem", f"Màn hình đen {b - a:.1f} giây ở {clock(a)}, giữa đoạn {s['id']} (clip {_who(clips.get(s['clip'], {'id': s['clip']}))}).",
+                    "Thường là chủ clip cố ý tắt màn hình, để nguyên được. Không thích thì cắt bỏ khúc đen trong CapCut.",
+                    seg=s["id"], when=a, tab="edit")
+                continue
             add("loi", f"Màn hình đen {b - a:.1f} giây ở {clock(a)}{where}.",
                 "Bấm ✂ Tự cắt chỗ đen, chỗ im rồi ghép lại bản xem thử." if cut
                 else "Sang thẻ Bảng dựng, đổi kiểu hình của đoạn này.",
