@@ -3,8 +3,6 @@ import { act, add, api, fmtNum, h, toast } from "../app.js";
 
 
 const WHERE = { edge: "Edge của bạn", chrome: "Chrome của bạn", dclip: "Cửa sổ riêng của DClip" };
-const WHERE_KEY = "dclip-mo-tiktok";
-const savedWhere = () => { const w = localStorage.getItem(WHERE_KEY); return WHERE[w] ? w : "edge"; };
 
 export function findSection(data, ctx) {
   const box = h("section", { class: "find" });
@@ -23,17 +21,12 @@ export function findSection(data, ctx) {
     if (out) { if (out.status === "loi") toast(out.error, "err"); poll(); }
   };
 
-  // Mở TikTok bằng trình duyệt nào: trình duyệt hằng ngày đã đăng nhập sẵn, hoặc cửa sổ riêng có nút ⤓.
-  const whereHelp = h("span", { class: "small muted" });
-  const where = h("select", { "aria-label": "Mở TikTok bằng", onchange: () => { localStorage.setItem(WHERE_KEY, where.value); drawWhere(); } },
-    Object.entries(WHERE).map(([k, t]) => h("option", { value: k }, t)));
-  where.value = savedWhere();
-  const drawWhere = () => {
-    whereHelp.textContent = where.value === "dclip"
-      ? "Mỗi video có sẵn nút ⤓ DClip. TikTok hay không cho đăng nhập ở cửa sổ này."
-      : "Ưng video nào thì bấm Share → Copy link (Chia sẻ → Sao chép liên kết), rồi về đây bấm 📋 Dán & tải.";
-    for (const b of box.querySelectorAll(".paste-go")) b.hidden = where.value === "dclip";
-  };
+  // Nút Mở TikTok mở bằng trình duyệt nào: chọn ở trang Cài đặt. Trình duyệt hằng ngày thì chép link rồi Dán & tải.
+  const where = WHERE[data.tiktok_browser] ? data.tiktok_browser : "edge";
+  const own = where === "dclip";
+  const whereNote = h("p", { class: "small muted" }, h("b", {}, `Mở TikTok bằng: ${WHERE[where]}. `),
+    own ? "Bấm ⤓ DClip trên video ưng ý. " : "Trên video ưng ý bấm Share → Copy link (Chia sẻ → Sao chép liên kết), rồi về đây bấm 📋 Dán & tải. ",
+    h("a", { href: "#/cai-dat" }, "Đổi trình duyệt ở Cài đặt"));
   const pasteInto = (slot) => act(async () => {
     let text = "";
     try { text = await navigator.clipboard.readText(); }
@@ -65,8 +58,7 @@ export function findSection(data, ctx) {
     for (const [k, c] of Object.entries(chips)) c.classList.toggle("on", k === id);
     panel.replaceChildren(panels[id]);
     slotPick.value = id;
-    drawWhere();
-  };
+    };
 
   const slotPanel = (s) => {
     const q = h("input", { type: "text", value: s.queries[0] || "", "aria-label": `Từ khoá tìm cho ô ${s.id}`, class: "grow" });
@@ -82,10 +74,10 @@ export function findSection(data, ctx) {
       return out;
     });
     const win = h("button", { class: "ghost", title: "Mở trang tìm TikTok với từ khoá này",
-      onclick: () => act(() => api("POST", `${ctx.base}/tiktok-window`, { slot: s.id, query: q.value, browser: where.value }),
-        where.value === "dclip" ? "Đang mở cửa sổ TikTok… bấm ⤓ DClip trên video bạn chọn."
-          : `Đang mở ${WHERE[where.value]}… chép link video rồi về đây bấm 📋 Dán & tải.`) }, "🪟 Mở TikTok");
-    const pasteBtn = h("button", { class: "paste-go", hidden: where.value === "dclip", title: `Tải link TikTok bạn vừa chép vào ô ${s.id}`,
+      onclick: () => act(() => api("POST", `${ctx.base}/tiktok-window`, { slot: s.id, query: q.value }),
+        own ? "Đang mở cửa sổ TikTok… bấm ⤓ DClip trên video bạn chọn."
+          : `Đang mở ${WHERE[where]}… chép link video rồi về đây bấm 📋 Dán & tải.`) }, "🪟 Mở TikTok");
+    const pasteBtn = own ? null : h("button", { title: `Tải link TikTok bạn vừa chép vào ô ${s.id}`,
       onclick: () => pasteInto(s.id) }, "📋 Dán & tải");
     return h("div", { class: "find-one", "data-slot": s.id },
       s.describe_vi ? h("div", { class: "vi-line" }, h("b", {}, s.id), " — ", s.describe_vi) : null,
@@ -255,13 +247,12 @@ export function findSection(data, ctx) {
   add(box,
     h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), stopAll, data.slots.length ? findAll : null),
     data.slots.length ? h("div", { class: "slot-chips" }, h("span", { class: "small muted" }, "Ô:"), Object.values(chips)) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."),
-    h("div", { class: "row" }, h("label", { class: "inline" }, "Mở TikTok bằng ", where), whereHelp),
+    whereNote,
     panel,
     h("div", { class: "row find-paste" }, paste, slotPick, pasteGo),
     downloads);
   const first = (data.slots.find((s) => !s.has_clip) || data.slots[0] || {}).id;
   if (first) select(first);
-  drawWhere();
   timer = setTimeout(poll, 50);
   return box;
 }

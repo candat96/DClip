@@ -77,6 +77,9 @@ export async function render(root) {
   model.value = cfg.whisper.model;
   const device = h("select", {}, [["auto", "Tự chọn (GPU nếu có)"], ["cuda", "GPU (CUDA)"], ["cpu", "CPU"]].map(([v, t]) => h("option", { value: v }, t)));
   device.value = cfg.whisper.device;
+  const tiktok = h("select", {}, [["edge", "Edge của bạn"], ["chrome", "Chrome của bạn"], ["dclip", "Cửa sổ riêng của DClip (có nút ⤓ trên video)"]]
+    .map(([v, t]) => h("option", { value: v }, t)));
+  tiktok.value = (cfg.tiktok || {}).browser || "edge";
   const dataDir = h("input", { type: "text", value: cfg.data_dir, style: { width: "100%" } });
   const draftRoot = h("input", { type: "text", value: cfg.capcut.draft_root || "", placeholder: "Để trống: tự tìm CapCut", style: { width: "100%" } });
 
@@ -92,6 +95,7 @@ export async function render(root) {
       },
       whisper: { model: model.value, device: device.value },
       capcut: { draft_root: draftRoot.value.trim() },
+      tiktok: { browser: tiktok.value },
     }), "Đã lưu cài đặt.");
     if (out) s = out;
   }
@@ -138,6 +142,8 @@ export async function render(root) {
         h("button", { class: "ghost", onclick: testLocal }, "Hỏi thử"))),
     h("div", { class: "card" }, h("h2", {}, "Chép lời (Whisper)"),
       h("div", { class: "grid2" }, field("Mô hình", model, "small.en đủ tốt cho clip tiếng Anh."), field("Thiết bị", device))),
+    h("div", { class: "card" }, h("h2", {}, "TikTok"),
+      field("Nút Mở TikTok mở bằng", tiktok, "Chọn trình duyệt bạn đã đăng nhập TikTok: chép link video rồi bấm Dán & tải trong DClip. Cửa sổ riêng thì TikTok hay không cho đăng nhập.")),
     h("div", { class: "card" }, h("h2", {}, "Thư mục"),
       h("div", { class: "stack" },
         field("Thư mục dữ liệu (kênh, video, clip)", dataDir, "Đổi thư mục không chuyển dữ liệu cũ sang."),

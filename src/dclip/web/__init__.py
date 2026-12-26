@@ -565,7 +565,11 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                   "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]
         posted = {c["id"]: d.isoformat() for c in index["clips"] if (d := sources.posted_on(c))}
         return {"clips": index["clips"], "posted": posted, "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
-                "slots": slots, "lock": lock_info(v), "unseen": unseen_count(v)}
+                "slots": slots, "lock": lock_info(v), "unseen": unseen_count(v), "tiktok_browser": tiktok_browser()}
+
+    def tiktok_browser() -> str:
+        which = str((st.cfg.raw.get("tiktok") or {}).get("browser") or "")
+        return which if which in (*browse.EVERYDAY, "dclip") else "edge"
 
     # ---------- tìm & tải clip ----------
 
@@ -671,8 +675,9 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         query = str(body.get("query") or "").strip()
         url = f"https://www.tiktok.com/search/video?{urlencode({'q': query})}" if query else "https://www.tiktok.com/"
 
-        if body.get("browser") in ("edge", "chrome"):
-            browse.open_everyday(url, body["browser"])
+        which = tiktok_browser()
+        if which != "dclip":
+            (st.fakes.get("open_everyday") or browse.open_everyday)(url, which)
             return {"ok": True, "url": url}
         opener = st.fakes.get("open_window") or browse.open_window
         opener(url, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", slot=str(body.get("slot") or ""),

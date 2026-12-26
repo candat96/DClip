@@ -29,6 +29,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "whisper": {"model": "small.en", "device": "auto"},
     "capcut": {"draft_root": ""},
+    "tiktok": {"browser": "edge"},  # edge, chrome: trình duyệt hằng ngày; dclip: cửa sổ riêng có nút ⤓
 }
 
 KEY_HELP = {

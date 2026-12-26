@@ -161,7 +161,7 @@ def open_everyday(url: str, which: str, *, candidates: list[Path] | None = None,
     name, label = EVERYDAY[which]
     exe = find_browser([p for p in (candidates if candidates is not None else CANDIDATES) if Path(p).name.lower() == name])
     if not exe:
-        raise UserError(f"Không thấy {label} trên máy này. Chọn trình duyệt khác ở ô “Mở TikTok bằng”.")
+        raise UserError(f"Không thấy {label} trên máy này. Chọn trình duyệt khác ở trang Cài đặt, mục TikTok.")
     popen([str(exe), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

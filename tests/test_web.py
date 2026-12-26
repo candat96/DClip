@@ -400,16 +400,21 @@ def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips, monk
         ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
         v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
         base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        everyday = []  # mặc định và khi chọn Chrome: mở trình duyệt hằng ngày đã đăng nhập, không mở cửa sổ riêng
+        monkeypatch.setattr("dclip.browse.open_everyday", lambda url, which: everyday.append((url, which)))
+        assert c.get(f"{base}/clips").json()["tiktok_browser"] == "edge"
+        assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": "a b"}).status_code == 200
+        c.post("/api/settings", json={"tiktok": {"browser": "chrome"}})
+        assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": ""}).status_code == 200
+        assert everyday == [("https://www.tiktok.com/search/video?q=a+b", "edge"), ("https://www.tiktok.com/", "chrome")]
+        assert not opened
+        c.post("/api/settings", json={"tiktok": {"browser": "dclip"}})
+        assert c.get(f"{base}/clips").json()["tiktok_browser"] == "dclip"
         assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": "non renewal letter"}).status_code == 200
         assert opened["url"] == "https://www.tiktok.com/search/video?q=non+renewal+letter"
         assert opened["slot"] == "s2" and opened["profile"] == cfg.data_dir() / "trinh-duyet-tiktok-chrome"
         text = opened["on_pick"]("https://www.tiktok.com/@maria.k/video/7412345678901234567", "s2")
         assert "DClip" in text
-        everyday = []
-        monkeypatch.setattr("dclip.browse.open_everyday", lambda url, which: everyday.append((url, which)))
-        opened.clear()
-        assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": "a b", "browser": "edge"}).status_code == 200
-        assert everyday == [("https://www.tiktok.com/search/video?q=a+b", "edge")] and not opened
         assert c.get(f"{base}/fetch").json()["downloads"][0]["file"] == "clips/@maria.k s2 7412345678901234567.mp4"
 
 
