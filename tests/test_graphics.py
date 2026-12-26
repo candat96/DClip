@@ -86,6 +86,12 @@ def test_quote_card_drops_the_comma_left_from_the_article(tmp_path):
      "Class C malls are 72% occupied; the same page puts Class A malls at about 95%."),
     ("Owners say the U.S. price fell 4.5% in St. Louis.", "Owners say the U.S. price fell 4.5% in St. Louis."),
     ("Do not say it has closed.", ""),
+    ("A post had 640,500 likes. The outlet could not independently verify her account.",
+     "A post had 640,500 likes. The outlet could not independently verify her account."),
+    ("Returned items do not make their way to another consumer.", "Returned items do not make their way to another consumer."),
+    ("Owners say that prices fell in May. Critics say it is early.", "Owners say that prices fell in May. Critics say it is early."),
+    ("iSeeCars puts it at 57.2% in 2026.", "iSeeCars puts it at 57.2% in 2026."),
+    ("Mailing costs $9.99. Recheck the store's own page on the day of the edit.", "Mailing costs $9.99."),
 ])
 def test_article_card_never_shows_notes_meant_for_the_writer(claim, shown):
     assert graphics._article_params({**FACT, "claim": claim}, "#F5C518")["claim"] == shown
