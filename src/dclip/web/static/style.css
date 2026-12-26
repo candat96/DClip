@@ -81,6 +81,9 @@ label.inline { flex-direction: row; align-items: center; gap: .45rem; }
 
 .badge { display: inline-block; padding: .08rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; background: var(--soft); color: var(--muted); white-space: nowrap; }
 .badge.xong { background: var(--soft-ok); color: var(--ok); }
+.badge.da-dang { background: var(--ok); color: var(--card, #fff); }
+.video-card.posted h3 { color: var(--muted); }
+.posted-note { margin: .6rem 0; padding: .7rem 1rem; border-radius: .8rem; background: var(--soft-ok); color: var(--ok); font-weight: 600; }
 .badge.loi { background: var(--soft-err); color: var(--err); }
 .badge.cho-ban { background: var(--soft-wait); color: var(--wait); }
 .badge.dang-chay { background: var(--soft-run); color: var(--ink); }

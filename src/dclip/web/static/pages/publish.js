@@ -1,5 +1,5 @@
 // Thẻ Đăng: tiêu đề, chữ thumbnail, gợi ý ảnh thumbnail, mô tả YouTube — mỗi mục có nút chép.
-import { act, add, api, h, toast } from "../app.js";
+import { act, add, api, h, postedBadge, toast } from "../app.js";
 
 function copyBtn(text) {
   return h("button", { class: "small ghost", onclick: async () => {
@@ -22,6 +22,10 @@ export async function render(el, ctx) {
   const btn = h("button", { class: pub ? "" : "primary", onclick: write }, pub ? "⟳ Viết lại" : "✍ AI viết tiêu đề, mô tả, thẻ");
   add(el, h("div", { class: "row" },
     h("p", { class: "muted grow" }, "Dùng khi đăng lên YouTube. Video AI làm từ A–Z có sẵn mục này sau bước CapCut."), btn));
+  const at = ctx.data.video.posted;
+  add(el, h("div", { class: "row" }, at ? h("div", { class: "posted-note grow" }, postedBadge(at), " Đừng đăng lại video này.")
+    : h("p", { class: "grow" }, "Đăng lên YouTube xong thì bấm nút này để khỏi đăng nhầm lần nữa."),
+    h("button", { class: at ? "ghost" : "primary", onclick: () => ctx.markPosted() }, at ? "Bỏ dấu đã đăng" : "📤 Đánh dấu đã đăng")));
   if (pub && ctx.data.publish && ctx.data.publish.stale) add(el, h("div", { class: "why" }, "Lời bình đã đổi sau khi viết mục này. Bấm ⟳ Viết lại để tiêu đề và mô tả khớp video. Mốc chương thì app tự cập nhật."));
   if (!pub) { add(el, h("p", { class: "muted" }, "Chưa có. Cần bảng dựng xong trước.")); return; }
   add(el,

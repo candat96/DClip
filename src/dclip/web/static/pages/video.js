@@ -1,5 +1,5 @@
 // Trang một video: dải 5 bước, nút chạy, nhật ký, và một thẻ cho từng bước.
-import { act, add, api, ask, confirmBox, guardLeave, h, onLeave, state, STATUS, STEP_NAMES, STEPS, toast } from "../app.js";
+import { act, add, api, ask, confirmBox, guardLeave, h, onLeave, postedBadge, state, STATUS, STEP_NAMES, STEPS, toast, togglePosted } from "../app.js";
 import * as outline from "./outline.js";
 import * as clips from "./clips.js";
 import * as edit from "./edit.js";
@@ -33,6 +33,8 @@ export async function render(root, vid, tab) {
   const viBox = h("div", { class: "vi-box" });
   const azBox = h("div");
   const strip = h("div", { class: "steps" });
+  const postedBtn = h("button", { class: "ghost", onclick: () => markPosted() });
+  const postedBox = h("div");
   const actionBox = h("div");
   const logBox = h("div", { class: "log", tabindex: "0", "aria-label": "Nhật ký" });
   const logCard = h("details", { class: "card" }, h("summary", {}, "Nhật ký (DClip đang làm gì)"), logBox);
@@ -50,8 +52,10 @@ export async function render(root, vid, tab) {
     h("div", { class: "row between" }, h("div", { class: "grow" }, viBox, title,
       h("p", { class: "muted small" }, `${data.video.id} · thư mục: ${data.folder}`)),
       data.video.auto ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
+      postedBtn,
       h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề"),
       h("button", { class: "ghost danger", onclick: () => removeVideo() }, "🗑 Xoá video")),
+    postedBox,
     actionBox,
     strip,
     azBox,
@@ -87,10 +91,26 @@ export async function render(root, vid, tab) {
       h("span", { class: `badge${data.publish && data.publish.stale ? " can-chay-lai" : data.publish && data.publish.ready ? " xong" : ""}` },
         !data.publish || !data.publish.ready ? "chưa viết" : data.publish.stale ? "↻ nên viết lại" : "✓ đã viết")));
     title.textContent = topicText(data.video);
+    drawPosted();
     drawAz();
     drawVi();
     drawAction();
   }
+
+  function drawPosted() {
+    const at = data.video.posted;
+    postedBtn.textContent = at ? "Bỏ dấu đã đăng" : "📤 Đánh dấu đã đăng";
+    postedBox.replaceChildren(...(at ? [h("div", { class: "posted-note" }, postedBadge(at), " Video này đã lên YouTube, đừng đăng lại.")] : []));
+  }
+
+  async function markPosted() {
+    const out = await togglePosted(base, data.video);
+    if (!out) return;
+    data.video = out;
+    drawPosted();
+    if (current === "publish") drawTab();
+  }
+  ctx.markPosted = markPosted;
 
   // Khung "Việc của bạn bây giờ": máy chủ nói việc cần làm, ở đây chỉ vẽ và bấm đúng nút.
   let actionSig = null;

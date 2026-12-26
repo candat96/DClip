@@ -7,7 +7,7 @@ import os
 import re
 import threading
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -457,6 +457,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             v.title = str(body["title"] or "").strip()
         if "notes" in body:
             v.notes = str(body["notes"])
+        if "posted" in body:
+            v.posted = (v.posted or datetime.now().isoformat(timespec="seconds")) if body["posted"] else ""
         if "links" in body:
             links = body["links"]
             v.links = [s.strip() for s in (links.splitlines() if isinstance(links, str) else links) if str(s).strip()]

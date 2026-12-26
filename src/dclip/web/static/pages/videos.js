@@ -1,5 +1,5 @@
 // Trang danh sách video của kênh đang chọn.
-import { act, add, api, h, state, STATUS, STEP_NAMES, toast } from "../app.js";
+import { act, add, api, h, postedBadge, state, STATUS, STEP_NAMES, toast, togglePosted } from "../app.js";
 
 export async function render(root) {
   const ch = state.channel;
@@ -23,11 +23,15 @@ export async function render(root) {
   }
   list.replaceChildren(...items.map((v) => {
     const label = v.step ? `${STEP_NAMES[v.step]}: ${STATUS[v.step_status] || v.step_status}` : "Xong cả 5 bước";
-    return h("a", { class: "card video-card", href: `#/video/${encodeURIComponent(v.id)}` },
+    const mark = !v.step || v.posted ? h("button", { class: "small ghost", onclick: async (e) => {
+      e.preventDefault();  // thẻ là một đường link: bấm nút thì không mở video
+      if (await togglePosted(`/api/channels/${ch.id}/videos/${encodeURIComponent(v.id)}`, v)) { root.replaceChildren(); render(root); }
+    } }, v.posted ? "Bỏ dấu đã đăng" : "Đánh dấu đã đăng") : null;
+    return h("a", { class: `card video-card${v.posted ? " posted" : ""}`, href: `#/video/${encodeURIComponent(v.id)}` },
       h("h3", {}, v.auto ? "✨ " : "", v.topic || "AI đang chọn chủ đề…"),
       h("div", { class: "row between" },
         h("span", { class: "muted small" }, (v.created || "").slice(0, 10)),
-        h("span", { class: `badge ${v.step ? v.step_status : "xong"}` }, label)));
+        h("span", { class: "row" }, mark, postedBadge(v.posted) || h("span", { class: `badge ${v.step ? v.step_status : "xong"}` }, label))));
   }));
 }
 

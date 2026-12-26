@@ -149,6 +149,19 @@ export function confirmBox(title, text, okLabel = "Đồng ý") {
   });
 }
 
+// ---------- dấu "đã đăng" ----------
+const postedDay = (at) => `${at.slice(8, 10)}/${at.slice(5, 7)}/${at.slice(0, 4)}`;
+
+export function postedBadge(at) {
+  return at ? h("span", { class: "badge da-dang" }, `📤 Đã đăng ${postedDay(at)}`) : null;
+}
+
+// Đổi dấu đã đăng của một video; trả video mới, hoặc undefined khi lỗi hay bấm Huỷ.
+export async function togglePosted(base, video) {
+  if (video.posted && !(await confirmBox("Bỏ dấu đã đăng", "Video này đang ghi là đã đăng. Bỏ dấu thì dễ đăng nhầm lần nữa. Bỏ thật chứ?", "Bỏ dấu"))) return undefined;
+  return act(() => api("PUT", base, { posted: !video.posted }), video.posted ? "Đã bỏ dấu đã đăng." : "Đã đánh dấu là đã đăng.");
+}
+
 // ---------- kênh ----------
 export async function loadChannels() {
   state.channels = (await act(() => api("GET", "/api/channels"))) || [];

@@ -35,6 +35,7 @@ class Video:
     voice_mode: str = ""
     hint: str = ""  # hướng chủ đề chủ kênh gợi ý cho AI (video tự động)
     title: str = ""  # tiêu đề YouTube chủ kênh đã có (giữ làm tiêu đề số 1 ở thẻ Đăng)
+    posted: str = ""  # lúc chủ kênh đánh dấu đã đăng lên YouTube; rỗng là chưa đăng
 
     @property
     def clips_dir(self) -> Path:
@@ -46,7 +47,7 @@ class Video:
     def to_json(self) -> dict:
         return {"id": self.id, "channel": self.channel.id, "topic": self.topic, "links": self.links,
                 "notes": self.notes, "created": self.created, "auto": self.auto, "voice_mode": self.voice_mode,
-                "hint": self.hint, "title": self.title}
+                "hint": self.hint, "title": self.title, "posted": self.posted}
 
 
 def _videos_dir(ch: Channel) -> Path:
@@ -87,7 +88,8 @@ def _load(ch: Channel, folder: Path) -> Video:
     return Video(id=folder.name, channel=ch, folder=folder, topic=data.get("topic", ""),
                  links=list(data.get("links") or []), notes=data.get("notes", ""), created=data.get("created", ""),
                  auto=bool(data.get("auto", False)), voice_mode=str(data.get("voice_mode") or ""),
-                 hint=str(data.get("hint") or ""), title=str(data.get("title") or ""))
+                 hint=str(data.get("hint") or ""), title=str(data.get("title") or ""),
+                 posted=str(data.get("posted") or ""))
 
 
 def list_videos(ch: Channel) -> list[Video]:

@@ -603,3 +603,15 @@ def test_delete_channel_moves_it_to_the_recycle_bin(cfg):
         searching[(str(folder / "video" / vid), "s1")] = {"status": "loi"}  # tìm hỏng từ trước thì không cản xoá
         assert c.delete(f"/api/channels/{ch['id']}").json() == {"ok": True, "trash": True}
         assert not folder.exists() and [x["id"] for x in c.get("/api/channels").json()] == [keep["id"]]
+
+
+def test_mark_a_video_as_posted_and_undo(client, video_url):
+    channel_videos = video_url.rsplit("/", 1)[0]
+    assert client.get(video_url).json()["video"]["posted"] == ""
+    out = client.put(video_url, json={"posted": True}).json()
+    assert out["posted"][:4].isdigit()
+    first = out["posted"]
+    assert client.put(video_url, json={"posted": True, "notes": "n"}).json()["posted"] == first  # bấm lại không đổi ngày
+    assert client.put(video_url, json={"notes": "khác"}).json()["posted"] == first  # sửa thứ khác không mất dấu
+    assert client.get(channel_videos).json()[0]["posted"] == first
+    assert client.put(video_url, json={"posted": False}).json()["posted"] == ""
