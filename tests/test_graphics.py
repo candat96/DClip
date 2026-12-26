@@ -65,3 +65,12 @@ def test_unicode_and_missing_font(tmp_path):
 def test_bad_accent_falls_back(tmp_path):
     assert kinetic_card("", ["A line."], shown=1, chapter=1, accent="nope", out_dir=tmp_path).is_file()
     assert graphics.hex_rgb("not a colour") == graphics.hex_rgb(graphics.DEFAULT_ACCENT)
+
+
+def test_quote_card_drops_the_comma_left_from_the_article(tmp_path):
+    """Câu trích giữa bài báo hay dính dấu phẩy cuối: trên thẻ đứng riêng thì thừa."""
+    cut = graphics.quote_card("Our goal is accuracy in every store,", "CBS News", accent="#2dd4a0", out_dir=tmp_path)
+    clean = graphics.quote_card("Our goal is accuracy in every store", "CBS News", accent="#2dd4a0", out_dir=tmp_path)
+    asked = graphics.quote_card("Is it accurate?", "CBS News", accent="#2dd4a0", out_dir=tmp_path)
+    plain = graphics.quote_card("Is it accurate", "CBS News", accent="#2dd4a0", out_dir=tmp_path)
+    assert cut == clean and asked != plain

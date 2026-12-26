@@ -314,6 +314,7 @@ def prop_card(icon: str, text: str, note: str, *, out_dir: Path, image: Path | N
 
 
 def quote_card(text: str, source: str, *, accent: str, out_dir: Path) -> Path:
+    text = text.strip().rstrip(",;:–— ")  # câu trích giữa bài báo hay dính dấu phẩy cuối
     path = _out(out_dir, "quote", {"text": text, "source": source, "accent": accent})
     if path.exists():
         return path
