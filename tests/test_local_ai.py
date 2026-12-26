@@ -336,7 +336,7 @@ def test_whole_writing_flow_on_local_ai_only(cfg, monkeypatch, net, sample_clips
 
     def answer(request):
         body = json.loads(request.content)
-        schema = next((s for s in known if s == body["format"]), None)
+        schema = next((s for s in known if s == body["format"] or list(s["properties"]) == list(body["format"]["properties"])), None)
         used.append(body["model"])
         out = fake.fake_ask(body["messages"][1]["content"], schema=schema) if schema else {"queries": ["egg prices"]}
         return httpx.Response(200, json={"message": {"content": json.dumps(out)}, "done_reason": "stop"})

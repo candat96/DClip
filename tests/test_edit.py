@@ -216,3 +216,39 @@ def test_run_edit_without_notes_says_none(cfg, video):
     run_edit(video, cfg, log=lambda m: None, ask=ask)
     prompt = ask.calls[0][0]
     assert "Owner's notes (follow them): (none)" in prompt
+
+
+def test_run_edit_refuses_a_board_without_any_clip(cfg, video):
+    """Mô hình nhỏ quên ghi mã clip: bảng toàn chữ thì phải báo lỗi, không được ghi là xong."""
+    from dclip.ai import AiError
+
+    def ask(prompt, *, schema, **kw):
+        return {"segments": [{"id": "g01", "kind": "clip"}, {"id": "g02", "kind": "narration", "text": "A.", "visual": "kinetic"}]}
+
+    with pytest.raises(AiError, match="không ghép clip nào"):
+        run_edit(video, cfg, log=lambda m: None, ask=ask)
+    assert not video.path("edit.json").exists()
+
+
+def test_local_ai_gets_a_board_shape_that_forces_real_clip_ids(cfg, video, monkeypatch):
+    from dclip import ai, edit, fake
+
+    seen = {}
+    monkeypatch.setattr(ai, "ready", lambda c, e: e == "local")
+
+    def ask(prompt, *, schema, engine, **kw):
+        seen[engine] = schema
+        return fake.fake_ask(prompt, schema=edit.EDIT_SCHEMA)
+
+    run_edit(video, cfg, log=lambda m: None, ask=ask)
+    shapes = {s["properties"]["kind"]["enum"][0]: s for s in seen["local"]["properties"]["segments"]["items"]["anyOf"]}
+    clip = shapes["clip"]
+    assert clip["properties"]["clip"]["enum"] == ["k01", "k02"] and {"clip", "in", "out"} <= set(clip["required"])
+    assert {"text", "visual"} <= set(shapes["narration"]["required"]) and "text" not in clip["properties"]
+    assert shapes["narration"]["properties"]["fact"]["enum"] == ["f1", "f4"]
+    rewrite_segment(video, cfg, "g01", "", log=lambda m: None, ask=lambda p, *, schema, engine, **kw: (
+        seen.update(rewrite=schema), fake.fake_ask(p, schema=edit.REWRITE_SCHEMA))[1])
+    assert seen["rewrite"]["properties"]["segment"]["anyOf"][0]["properties"]["clip"]["enum"] == ["k01", "k02"]
+    monkeypatch.setattr(ai, "ready", lambda c, e: e == "claude")
+    run_edit(video, cfg, log=lambda m: None, ask=ask)
+    assert seen["claude"] is edit.EDIT_SCHEMA

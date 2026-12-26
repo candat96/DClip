@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 from dclip import media, photos, prompts, props, sources
-from dclip.ai import AskFn, ask_step
+from dclip.ai import AiError, AskFn, ask_step
 from dclip.clips import read_index, read_words, transcript_text
 from dclip.config import Config
 from dclip.errors import UserError
@@ -63,6 +63,33 @@ _SEGMENT = {
 }
 EDIT_SCHEMA = {"type": "object", "properties": {"segments": {"type": "array", "items": _SEGMENT}},
                "required": ["segments"]}
+_BY_KIND = {  # loại đoạn: (mục bắt buộc, mục có thể bỏ)
+    "clip": (("clip", "in", "out"), ("hook", "label", "captions", "pull_quote", "props")),
+    "narration": (("text", "visual"), ("lines", "fact", "label", "freeze", "broll")),
+    "chapter": (("number", "title"), ()),
+}
+
+
+def _local_segment(ok: dict[str, dict], outline: dict, *, own_script: bool = False) -> dict:
+    """Khuôn một đoạn cho AI nội bộ: mỗi loại đoạn đủ mục của nó, mã clip và mã số liệu chỉ chọn trong danh sách."""
+    clip_ids, fact_ids = list(ok), [f["id"] for f in all_facts(outline) if usable_fact(f)]
+    props_ = dict(_SEGMENT["properties"])
+    one = {"type": "string", "enum": clip_ids}
+    props_["clip"] = one
+    for name in ("broll", "freeze"):
+        props_[name] = {**props_[name], "properties": {**props_[name]["properties"], "clip": one}}
+    if fact_ids:
+        props_["fact"] = {"type": "string", "enum": fact_ids}
+    shapes = []
+    for kind, (need, may) in _BY_KIND.items():
+        if kind == "narration" and own_script:  # chữ lấy từ kịch bản của chủ kênh
+            need, may = ("lines", "visual"), tuple(m for m in may if m != "lines")
+        keys = [k for k in (*need, *may) if k != "fact" or fact_ids]
+        shapes.append({"type": "object", "required": ["id", "kind", *need], "properties": {
+            "id": props_["id"], "kind": {"type": "string", "enum": [kind]}, **{k: props_[k] for k in keys}}})
+    return {"anyOf": shapes}
+
+
 REWRITE_SCHEMA = {"type": "object", "properties": {"segment": _SEGMENT}, "required": ["segment"]}
 REVIEW_SCHEMA = {
     "type": "object",
@@ -520,8 +547,12 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
         prompt = prompts.fill(task, thesis=" ".join(outline.get("thesis", [])), **values)
     log(f"AI đang viết bảng dựng từ {len(ok)} clip ({material:.1f} phút)…")
     raw = ask_step(cfg, "edit", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
-                   schema=EDIT_SCHEMA)
+                   schema=EDIT_SCHEMA, local_schema={"type": "object", "required": ["segments"], "properties": {
+                       "segments": {"type": "array", "items": _local_segment(ok, outline, own_script=script is not None)}}})
     edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
+    if not any(s["kind"] == "clip" for s in edit["segments"]):
+        raise AiError("AI viết bảng dựng mà không ghép clip nào, nên DClip không dùng bảng này. Bấm chạy lại bước Bảng dựng; "
+                      "vẫn vậy thì chọn mô hình lớn hơn hoặc bộ máy AI khác ở trang Cài đặt.")
     log("Dò chỗ đen màn hình, chỗ im ở đầu và cuối từng clip…")
     edit["warnings"] = warnings + problems + trim_dead(v, edit, clips) + props.settle(v, edit["segments"], strict=True)
     if any(s.get("props") for s in edit["segments"]):
@@ -586,7 +617,8 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
                           note=note.strip() or "(no note — just make it better)")
     log(f"AI viết lại đoạn {segment_id}…")
     raw = ask_step(cfg, "rewrite", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
-                   schema=REWRITE_SCHEMA)
+                   schema=REWRITE_SCHEMA, local_schema={"type": "object", "required": ["segment"],
+                                                        "properties": {"segment": _local_segment(ok, outline)}})
     new = dict(raw.get("segment") or {})
     new["id"] = segment_id
     if script is not None and old.get("lines") and new.get("kind") == "narration":

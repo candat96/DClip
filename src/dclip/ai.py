@@ -289,11 +289,13 @@ def ready(cfg: Config, engine: str) -> bool:
 
 
 def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn | None = None,
-             material: Callable[[Callable[[str, dict], dict]], str] | None = None, **kwargs: Any) -> dict:
+             material: Callable[[Callable[[str, dict], dict]], str] | None = None, local_schema: dict | None = None,
+             **kwargs: Any) -> dict:
     """Hỏi engine của bước `step`. Trả lời hỏng thì hỏi lại một lần. Hết hạn mức, chưa cài hay chưa đăng nhập mà
     `ai.fallback_on_quota` bật thì chuyển sang engine khác có trên máy.
     `material`: tài liệu đọc sẵn, chỉ gắn vào đề bài khi bộ máy không tự vào web (AI nội bộ);
-    nó nhận một hàm hỏi nhanh `(đề bài, khuôn)` để nhờ chính AI đó chọn từ khoá tìm báo."""
+    nó nhận một hàm hỏi nhanh `(đề bài, khuôn)` để nhờ chính AI đó chọn từ khoá tìm báo.
+    `local_schema`: khuôn chặt hơn cho AI nội bộ, vì mô hình nhỏ hay bỏ sót mục nào khuôn không bắt buộc."""
     ai_cfg = cfg.raw.get("ai") or {}
     ask = ask or ask_json
     first = cfg.engine_for(step)
@@ -306,6 +308,8 @@ def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn |
         prompt = extra.pop("prompt")
         if eng == "local":
             extra["local"] = cfg.local_ai()
+            if local_schema is not None:
+                extra["schema"] = local_schema
             if material is not None:
                 prompt += material(lambda text, shape: ask(text, engine=eng, system="You help a news researcher.", schema=shape,
                                                            model=extra["model"], timeout=timeout, local=extra["local"]))
