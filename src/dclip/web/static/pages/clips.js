@@ -77,7 +77,7 @@ export async function render(el, ctx) {
   if (data.clips.some((c) => c.status === "da-xem" && !c.skip && !c.verdict))
     add(el, h("p", { class: "small muted" }, "Một số clip được xem trước khi có nhận xét tiếng Việt. Bấm ↻ AI xem lại để có nhận xét."));
   if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
-  else add(el, clipTable(data.clips, ctx, { busy, watching, posted: data.posted || {}, fresh: new Set(data.new_files) }));
+  else add(el, clipTable(data.clips, ctx, { busy, watching, posted: data.posted || {}, songs: data.songs || {}, fresh: new Set(data.new_files) }));
 
 }
 
@@ -127,7 +127,7 @@ function replaceClip(c, ctx) {
   toast(`Đang tìm clip thay cho ô ${slot}.`, "ok");
 }
 
-function clipTable(list, ctx, { busy, watching, fresh, posted }) {
+function clipTable(list, ctx, { busy, watching, fresh, posted, songs }) {
   const put = (c, body) => act(() => api("PUT", `${ctx.base}/clips/${c.id}`, body));
   const rows = list.map((c) => {
     const sheet = h("img", { class: "sheet", src: `${ctx.base}/sheet/${c.id}`, alt: `Khung hình clip ${c.id}`, loading: "lazy",
@@ -168,6 +168,8 @@ function clipTable(list, ctx, { busy, watching, fresh, posted }) {
         h("div", { class: "small" }, `${fmtNum(c.duration)} giây · ${c.width}×${c.height}${c.has_audio ? "" : " · không tiếng"}`),
         posted[c.id] ? h("div", { class: "small muted" }, `Đăng ngày ${posted[c.id].split("-").reverse().join("/")}`,
           Date.now() - new Date(posted[c.id]) > 365 * 864e5 ? h("b", { class: "check-bad" }, " · clip cũ hơn 1 năm") : null) : null,
+        songs[c.id] ? h("div", { class: "small", style: { color: "var(--warn)" } },
+          `♪ Có nhạc nền: ${songs[c.id]}. Dễ bị báo bản quyền: trong CapCut bật Tách giọng cho đoạn này.`) : null,
         swapped ? h("span", { class: "badge cho-ban" }, "File vừa thay, AI chưa xem")
           : watching && pending ? h("span", { class: "badge dang-chay" }, "AI đang xem…")
             : h("span", { class: `badge ${c.status === "da-xem" ? "xong" : c.status === "loi" ? "loi" : ""}` }, CLIP_STATUS[c.status] || c.status),

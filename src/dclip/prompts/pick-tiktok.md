@@ -12,7 +12,7 @@ Judge two things separately.
 
 If at least one video is on topic and could plausibly serve the slot, pick it; return no picks only when nothing qualifies. Put "dung" before "gan". Leave out a video whose text contradicts the slot, for example a seller bragging about profit when the slot wants a seller who lost money.
 
-Prefer, among videos that fit: one person telling their own story to camera or filming what happened to them; ordinary people over news stations, insurance agents, lawyers or brands selling something; different creators.
+Leave out dance, lip-sync, slideshow and mood videos set to a song: the owner needs people who speak. Prefer, among videos that fit: one person telling their own story to camera or filming what happened to them; ordinary people over news stations, insurance agents, lawyers or brands selling something; different creators.
 
 ## task
 
@@ -25,4 +25,4 @@ TikTok searches: {{query}}
 Results:
 {{videos}}
 
-Return the numbers of up to 3 videos that fit, best fit first. For each, "fit" is "dung" or "gan", and "why" is one short sentence (in Vietnamese) on what in its text fits the slot and, for "gan", what differs or is unclear.
+Return the numbers of up to {{count}} videos that fit, best fit first. The extra ones are spares: some videos turn out to have only music and are dropped. For each, "fit" is "dung" or "gan", and "why" is one short sentence (in Vietnamese) on what in its text fits the slot and, for "gan", what differs or is unclear.

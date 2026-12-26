@@ -315,7 +315,7 @@ def test_find_tiktok_keeps_at_most_three_and_sends_ai_a_short_list(cfg):
     listed = [l for l in seen["prompt"].splitlines() if l[:1].isdigit() and ". @" in l]
     assert len(listed) == 30                                 # 3 từ khoá × 10 video, từ khoá thứ 4 không tìm
     assert "@a0" in seen["prompt"] and "@b0" in seen["prompt"] and "@c0" in seen["prompt"] and "@d0" not in seen["prompt"]
-    assert "up to 3" in seen["prompt"]
+    assert "up to 6" in seen["prompt"]                      # xin dư để bù video chỉ có nhạc
     assert steps[0].startswith("Đang tìm “q1” trên TikTok (1/3)") and any(s.startswith("AI đang chọn") for s in steps)
 
 
@@ -424,3 +424,79 @@ def test_find_tiktok_marks_near_matches_so_the_owner_watches_them_first(cfg):
         out = fetch.find_tiktok("letter", cfg, log=logs.append, ask=ask, http=http, collect=lambda q: _many("a", 5))
     assert "AI chọn 2 video, trong đó 1 video chỉ gần đúng ô" in logs[-1]
     assert [r["why"] for r in out] == ["đọc thư", "Gần đúng ô, xem thử trước khi tải: cùng chủ đề"]
+
+
+# ---------------- clip chỉ có nhạc, không ai nói ----------------
+
+def _capped(ydl, track, subs):
+    ydl.info = {"id": "7412345678901234567", "track": track, "artist": "Daddy Yankee" if track else None,
+                "duration": 21, "subtitles": subs}
+
+
+@pytest.mark.parametrize(("track", "subs", "want"), [
+    ("Gasolina", {}, {"song": "Gasolina của Daddy Yankee", "speech": False}),
+    ("Gasolina", {"eng-US": [{}]}, {"song": "Gasolina của Daddy Yankee", "speech": True}),
+    (None, {}, {"song": "", "speech": False}),
+])
+def test_hear_tells_song_and_speech_without_downloading(ydl, track, subs, want):
+    _capped(ydl, track, subs)
+    assert fetch.hear(GOOD, ydl_cls=ydl) == want
+    _, downloaded, opts = ydl.calls[0]
+    assert downloaded is False and opts["writesubtitles"] is True  # yt-dlp chỉ đọc phụ đề TikTok khi bật cờ này
+
+
+def _find_hearing(cfg, sounds, picks):
+    logs, heard = [], []
+
+    def hear(url):
+        heard.append(url)
+        got = sounds[int(url[-2:])]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    with _tiktok_http() as http:
+        out = fetch.find_tiktok("letter", cfg, log=logs.append, http=http, collect=lambda q: _many("a", 9), hear=hear,
+                                ask=lambda p, **k: {"picks": [{"n": n, "why": "đúng ý"} for n in picks]})
+    return out, logs[-1], heard
+
+
+TALK, DANCE = {"song": "", "speech": True}, {"song": "Gasolina của Daddy Yankee", "speech": False}
+
+
+def test_find_tiktok_drops_music_only_videos_and_takes_the_next_pick(cfg):
+    out, note, heard = _find_hearing(cfg, [DANCE, TALK, DANCE, TALK, TALK, TALK], [1, 2, 3, 4, 5, 6])
+    assert [r["id"][-1] for r in out] == ["1", "3", "4"]
+    assert "bỏ 2 video chỉ có nhạc, không có lời nói" in note
+    assert len(heard) == 5  # đủ 3 thì thôi, không hỏi thêm
+
+
+def test_find_tiktok_says_when_every_pick_is_music_only(cfg):
+    out, note, _ = _find_hearing(cfg, [DANCE], [1])
+    assert out == [] and "chỉ có nhạc" in note and "từ khoá khác" in note
+
+
+def test_find_tiktok_warns_about_background_songs_and_unclear_sound(cfg):
+    sounds = [{"song": "Goodies của Ciara", "speech": True}, {"song": "", "speech": False}, RuntimeError("HTTP Error 403")]
+    out, _, _ = _find_hearing(cfg, sounds, [1, 2, 3])
+    assert "Goodies của Ciara" in out[0]["why"] and "bản quyền" in out[0]["why"]
+    assert "chưa chắc có lời nói" in out[2]["why"]  # xếp cuối
+    assert out[1]["why"] == "đúng ý"  # không kiểm được thì giữ, không đoán
+
+
+def test_find_tiktok_asks_ai_for_spares_to_replace_music_only_videos(cfg):
+    seen = {}
+
+    def ask(prompt, **kw):
+        seen["p"] = prompt
+        return {"picks": []}
+
+    with _tiktok_http() as http:
+        fetch.find_tiktok("letter", cfg, log=lambda m: None, ask=ask, http=http, collect=lambda q: _many("a", 9))
+    assert f"up to {fetch.ASK_PICKS} videos" in seen["p"] and fetch.ASK_PICKS > fetch.MAX_PICKS
+
+
+def test_find_tiktok_puts_videos_with_speech_before_unclear_ones(cfg):
+    unclear = {"song": "", "speech": False}
+    out, _, _ = _find_hearing(cfg, [unclear, TALK, TALK, unclear], [1, 2, 3, 4])
+    assert [r["id"][-1] for r in out] == ["1", "2", "0"]

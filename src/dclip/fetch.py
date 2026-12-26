@@ -54,7 +54,9 @@ PICK_SCHEMA = {
 }
 MAX_CANDIDATES = 30  # video đưa AI chọn (gộp mọi từ khoá, chia đều) — ít video, ít token
 MAX_QUERIES = 3      # số từ khoá tìm mỗi lần bấm
-MAX_PICKS = 3        # ứng viên AI giữ lại cho một ô
+MAX_PICKS = 3        # ứng viên giữ lại cho một ô
+ASK_PICKS = 6        # xin AI dư ra, để bù các video chỉ có nhạc bị loại
+UNCLEAR = " Tiếng gốc nhưng chưa chắc có lời nói, bấm ▶ nghe thử."
 NEAR = "Gần đúng ô, xem thử trước khi tải: "  # đúng chủ đề nhưng chú thích chưa chắc khớp ô
 
 
@@ -113,12 +115,14 @@ def _result(platform: str, url: str, vid: str, *, title: str = "", author: str =
 
 
 Collect = Callable[[str], list[dict]]  # từ khoá → [{url, text, thumb}] lấy từ trang tìm TikTok thật
+Hear = Callable[[str], dict]           # link → {song, speech}, xem `hear`
 
 
 def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topic: str = "", log: Callable[[str], None],
                 ask: AskFn | None = None, http: httpx.Client, collect: Collect,
-                step: Callable[[str], None] | None = None) -> list[dict]:
-    """Tìm trên TikTok thật (cửa sổ TikTok của DClip), rồi AI đọc chú thích và chỉ chọn video đúng chủ đề, đúng ô."""
+                step: Callable[[str], None] | None = None, hear: Hear | None = None) -> list[dict]:
+    """Tìm trên TikTok thật (cửa sổ TikTok của DClip), rồi AI đọc chú thích và chỉ chọn video đúng chủ đề, đúng ô.
+    `hear`: kiểm tiếng của video được chọn, bỏ video chỉ có bài hát mà không ai nói."""
     queries = []
     for q in [query] if isinstance(query, str) else query:
         q = " ".join(str(q).split())
@@ -147,8 +151,8 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
     system, task = prompts.load("pick-tiktok")
     raw = ask_step(cfg, "outline", log=log, ask=ask, system=system, schema=PICK_SCHEMA,
                    prompt=prompts.fill(task, topic=topic or "-", describe=describe or "-", query=" · ".join(queries),
-                                       videos=listing))
-    out, refused, used = [], 0, set()
+                                       videos=listing, count=ASK_PICKS))
+    out, unclear, refused, songs, used = [], [], 0, 0, set()
     for p in raw.get("picks") or []:
         try:
             n = int(p.get("n"))
@@ -159,7 +163,7 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
         if not 1 <= n <= len(found) or n in used:
             continue
         if not used:
-            say("Đang kiểm video AI chọn trên TikTok…")
+            say("Đang kiểm video AI chọn: còn xem được không, có lời nói không…")
         used.add(n)
         c = found[n - 1]
         try:
@@ -170,21 +174,30 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
             logger.warning("TikTok không xác nhận %s: %s", c["url"], exc)
             refused += 1
             continue
+        sound = _sound_note(c["url"], hear)
+        if sound is None:
+            songs += 1
+            continue
         uid = str(data.get("author_unique_id") or "")
         caption = " ".join(str(c.get("text") or "").split())[:200]
         thumb = str(data.get("thumbnail_url") or c.get("thumb") or "")
-        out.append(_result("TikTok", c["url"], c["id"], title=str(data.get("title") or caption),
+        (unclear if sound == UNCLEAR else out).append(_result("TikTok", c["url"], c["id"], title=str(data.get("title") or caption),
                            author=str(data.get("author_name") or ""),
                            handle=f"@{uid}" if uid else handle_of({}, c["url"]),
                            thumb="" if thumb.startswith("data:") else thumb,  # ảnh giữ chỗ của TikTok, không phải ảnh thật
-                           why=(NEAR if p.get("fit") == "gan" else "") + str(p.get("why") or "")))
-    if not out and not refused:
+                           why=(NEAR if p.get("fit") == "gan" else "") + str(p.get("why") or "") + sound))
+    out = (out + unclear)[:MAX_PICKS]  # video chắc có lời nói đứng trước
+    if not out and songs:
+        log(f"TikTok trả {len(found)} video, {songs} video AI chọn đều chỉ có nhạc, không có lời nói nên DClip bỏ. "
+            "Thử từ khoá khác, kiểu câu người ta hay nói.")
+    elif not out and not refused:
         log(f"TikTok trả {len(found)} video, AI thấy không video nào dùng được cho ô này.")
     else:
         near = sum(r["why"].startswith(NEAR) for r in out)
         log(f"TikTok trả {len(found)} video, AI chọn {len(out)} video"
             + (f", trong đó {near} video chỉ gần đúng ô" if near else " đúng ô")
-            + (f" (bỏ {refused} video TikTok không cho xem)" if refused else "") + ".")
+            + (f" (bỏ {refused} video TikTok không cho xem)" if refused else "")
+            + (f" (bỏ {songs} video chỉ có nhạc, không có lời nói)" if songs else "") + ".")
     return out
 
 
@@ -214,6 +227,28 @@ def song_of(info: dict) -> str:
         return ""
     artist = str(info.get("artist") or ", ".join(info.get("artists") or [])).strip()
     return f"{track} của {artist}" if artist else track
+
+
+def hear(url: str, *, ydl_cls=None) -> dict:
+    """Tiếng của một video TikTok, không tải video: `song` = bài hát gắn kèm, `speech` = TikTok có chép lời người nói."""
+    opts = {"writesubtitles": True, "noplaylist": True, "quiet": True, "no_warnings": True, "socket_timeout": 15}
+    with (ydl_cls or _ydl_cls())(opts) as y:
+        info = y.extract_info(url, download=False) or {}
+    return {"song": song_of(info), "speech": bool(info.get("subtitles"))}
+
+
+def _sound_note(url: str, hear: Hear | None) -> str | None:
+    """Câu thêm vào lý do chọn; None = chỉ có bài hát, không ai nói (không dùng được, YouTube còn báo bản quyền)."""
+    if hear is None:
+        return ""
+    try:
+        got = hear(url)
+    except Exception as exc:  # noqa: BLE001 - không kiểm được thì giữ, khâu AI xem clip sẽ kiểm lại
+        logger.info("Không kiểm được tiếng của %s: %s", url, exc)
+        return ""
+    if got["song"]:
+        return f" ♪ Có nhạc nền “{got['song']}”, dễ bị báo bản quyền: cần tách giọng." if got["speech"] else None
+    return "" if got["speech"] else UNCLEAR
 
 
 def _with_real_sound(url: str, video: Path, folder: Path, *, ydl_cls, log: Callable[[str], None]) -> Path:
@@ -449,7 +484,7 @@ class Fetcher:
         return n
 
     def search(self, v: Video, *, cfg: Config, slot: str, query: str, collect: Collect, describe: str = "",
-               more: list[str] | None = None,
+               more: list[str] | None = None, hear: Hear | None = None,
                ask: AskFn | None = None, http: httpx.Client | None = None) -> dict:
         key = (self._key(v), slot)
         entry = {"status": "dang-tim", "query": query, "platform": "tiktok", "results": [], "error": "",
@@ -476,7 +511,7 @@ class Fetcher:
                 client = http or httpx.Client()
                 try:
                     results = find_tiktok([query, *(more or [])], cfg, describe=describe, topic=v.topic, log=notes.append,
-                                          ask=ask, http=client, collect=collect, step=step)
+                                          ask=ask, http=client, collect=collect, step=step, hear=hear)
                 finally:
                     if own:
                         client.close()

@@ -680,3 +680,35 @@ def test_search_window_and_login_use_the_browser_chosen_in_settings(cfg, tmp_pat
         c.post("/api/tiktok-login")
     want = [("trinh-duyet-tiktok-edge", edge), ("trinh-duyet-tiktok-chrome", chrome)]
     assert searched == want and logins == want
+
+
+def test_clip_table_gets_the_attached_song_of_each_clip(client, video_url, sample_clips):
+    from dclip.fetch import SOURCES
+    from dclip.store import write_json_atomic
+
+    for name, key in (("a.mp4", "doc"), ("b.mp4", "ngang")):
+        if key in sample_clips:
+            client.post(f"{video_url}/clips/upload", files=[("files", (name, sample_clips[key].read_bytes(), "video/mp4"))])
+    folder = Path(client.get(video_url).json()["folder"])
+    write_json_atomic(folder / SOURCES, {"clips/a.mp4": {"music": "Goodies của Ciara"}, "clips/b.mp4": {"music": ""}})
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    got = client.get(f"{video_url}/clips").json()
+    kid = next(c["id"] for c in got["clips"] if c["file"] == "clips/a.mp4")
+    assert got["songs"] == {kid: "Goodies của Ciara"}
+
+
+def test_find_checks_the_sound_of_the_picks(cfg):
+    import httpx
+
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"title": "t"})))
+    url = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
+    app = create_app(cfg, fakes={"inline_fetch": True, "http": http, "collect": lambda q: [{"url": url, "text": "dance", "thumb": ""}],
+                                 "ask": lambda p, **k: {"picks": [{"n": 1, "why": "x"}]},
+                                 "hear": lambda u: {"song": "Gasolina", "speech": False}})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        out = c.post(f"/api/channels/{ch['id']}/videos/{v['id']}/find", json={"slot": "s1", "query": "letter"}).json()
+        assert out["results"] == [] and "chỉ có nhạc" in out["note"]
+    http.close()

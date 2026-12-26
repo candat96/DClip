@@ -199,3 +199,38 @@ def test_review_again_makes_ai_watch_every_kept_clip(cfg, video):
     again = Ask()
     inspect_clips(video, cfg, log=lambda m: None, ask=again)
     assert sorted(label.split()[0] for _, kw in again.calls for label, _ in kw["images"]) == ["k01", "k02"]
+
+
+def _with_song(v, words):
+    """Một clip tải bằng DClip có gắn bài hát, kèm lời chép cho sẵn."""
+    from dclip.fetch import SOURCES
+
+    c = _ready_clips(v, 1)["clips"][0]
+    write_json_atomic(v.folder / SOURCES, {c["file"]: {"music": "Gasolina của Daddy Yankee"}})
+    write_json_atomic(work_dir(v, "k01") / "words.json", {"words": [w.to_dict() for w in words]})
+
+
+@pytest.mark.parametrize("words", [[], [Word("Hey", 0.5, 0.8), Word("y'all", 0.8, 1.0)]])  # nhạc hay bị chép thành vài từ lẻ
+def test_inspect_rejects_a_clip_with_a_song_and_no_words_even_if_ai_likes_it(cfg, video, words):
+    _with_song(video, words)
+    inspect_clips(video, cfg, log=lambda m: None, ask=Ask(lambda p, kw: _answer(["k01"], verdict="dung", vi_why="Hợp ô s2")))
+    c = read_index(video)["clips"][0]
+    assert c["verdict"] == "bo"
+    assert "không có lời nói" in c["vi_why"] and "Gasolina của Daddy Yankee" in c["vi_why"]
+
+
+def test_inspect_tells_ai_the_song_so_lyrics_are_not_taken_for_speech(cfg, video):
+    _with_song(video, [Word(w, i, i + 0.5) for i, w in enumerate("a ella le gusta la gasolina dame más gasolina".split())])
+    ask = Ask(lambda p, kw: _answer(["k01"], verdict="dung"))
+    inspect_clips(video, cfg, log=lambda m: None, ask=ask)
+    prompt = ask.calls[0][0]
+    assert "attached song: Gasolina của Daddy Yankee" in prompt and "lyrics" in prompt
+    assert read_index(video)["clips"][0]["verdict"] == "dung"  # có lời chép thì để AI phân biệt
+
+
+def test_inspect_keeps_a_silent_clip_without_song_as_weak(cfg, video):
+    _ready_clips(video, 1)
+    write_json_atomic(work_dir(video, "k01") / "words.json", {"words": []})
+    inspect_clips(video, cfg, log=lambda m: None, ask=Ask(lambda p, kw: _answer(["k01"], verdict="dung", vi_why="Hợp ô s2")))
+    c = read_index(video)["clips"][0]
+    assert c["verdict"] == "tam" and "không có lời nói" in c["vi_why"] and "Hợp ô s2" in c["vi_why"]

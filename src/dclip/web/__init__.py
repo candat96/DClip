@@ -575,7 +575,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         slots = [{"id": s["id"], "describe": s.get("describe", ""), "describe_vi": vi_slots.get(s["id"], ""),
                   "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]
         posted = {c["id"]: d.isoformat() for c in index["clips"] if (d := sources.posted_on(c))}
-        return {"clips": index["clips"], "posted": posted, "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
+        songs = {c["id"]: m for c in index["clips"] if (m := fetch.source_for(v, c["file"]).get("music"))}
+        return {"clips": index["clips"], "posted": posted, "songs": songs, "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
                 "slots": slots, "lock": lock_info(v), "unseen": unseen_count(v), "tiktok_browser": tiktok_browser()}
 
     def tiktok_browser() -> str:
@@ -615,10 +616,13 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         describe = found.get("describe", "")
         more = [] if body.get("only") else list(found.get("queries", []))  # tìm cả các từ khoá khác của ô
         return st.fetcher.search(v, cfg=st.cfg, slot=slot, query=query, describe=describe, collect=collector(v),
-                                 more=more, ask=st.fakes.get("ask"), http=st.fakes.get("http"))
+                                 more=more, hear=hearer(), ask=st.fakes.get("ask"), http=st.fakes.get("http"))
 
     def collector(v):
         return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(q, on_pick=pick_for(v), **own_window()))
+
+    def hearer():
+        return st.fakes.get("hear") if "collect" in st.fakes else fetch.hear
 
     def own_window() -> dict:
         return browse.own_browser(str((st.cfg.raw.get("tiktok") or {}).get("search") or ""), st.cfg.data_dir())
@@ -663,7 +667,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                 continue
             q = list(s["queries"])
             st.fetcher.search(v, cfg=st.cfg, slot=s["id"], query=q[0], more=q[1:], describe=s.get("describe", ""),
-                              collect=collector(v), ask=st.fakes.get("ask"), http=st.fakes.get("http"))
+                              collect=collector(v), hear=hearer(), ask=st.fakes.get("ask"), http=st.fakes.get("http"))
             queued.append(s["id"])
         msg = (f"Đã xếp {len(queued)} ô vào hàng tìm, DClip tìm lần lượt (mỗi ô 1–2 phút)." if queued
                else "Không còn ô nào cần tìm: các ô đã có clip hoặc đã có kết quả.")

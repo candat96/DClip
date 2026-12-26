@@ -321,6 +321,22 @@ def _merge(c: dict, ans: dict) -> None:
     c["status"] = "da-xem"
 
 
+MIN_WORDS = 8  # clip gắn bài hát mà chép được ít hơn chừng này từ: máy chép nhầm tiếng nhạc, không phải người nói
+
+
+def _check_speech(v: Video, c: dict) -> None:
+    """Clip không ai nói thì không dựng được: có bài hát gắn kèm → không nên dùng, còn lại → tạm."""
+    song = fetch.source_for(v, c["file"]).get("music")
+    if len(read_words(v, c["id"])) >= (MIN_WORDS if song else 1):
+        return
+    if song:
+        c["verdict"] = "bo"
+        c["vi_why"] = f"Clip không có lời nói, chỉ có bài “{song}”: không kể được chuyện và dễ bị báo bản quyền."
+    else:
+        c["verdict"] = "tam" if c["verdict"] == "dung" else c["verdict"]
+        c["vi_why"] = f"Clip không có lời nói, chỉ dùng làm hình minh hoạ. {c['vi_why']}".strip()
+
+
 def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None,
                   only: list[str] | None = None) -> dict:
     """AI xem các clip đã chép lời mà chưa xem, theo lô `ai.inspect_batch`."""
@@ -339,7 +355,8 @@ def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, 
         log(f"AI xem clip, lô {n}/{len(batches)}: {', '.join(c['id'] for c in batch)}")
         blocks, images = [], []
         for c in batch:
-            blocks.append(f"### {c['id']} ({c['duration']:.1f} s)\n{transcript_text(read_words(v, c['id']))}")
+            song = fetch.source_for(v, c["file"]).get("music")
+            blocks.append(f"### {c['id']} ({c['duration']:.1f} s{', attached song: ' + song if song else ''})\n{transcript_text(read_words(v, c['id']))}")
             images.append((f"{c['id']} contact sheet", work_dir(v, c["id"]) / "sheet.jpg"))
         prompt = prompts.fill(task, topic=v.topic, slots=slots, count=len(batch), clips="\n\n".join(blocks))
         answer = ask_step(cfg, "inspect", log=log, ask=ask, prompt=prompt, system=system, schema=INSPECT_SCHEMA,
@@ -349,6 +366,7 @@ def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, 
             c = by_id.get(str(item.get("id", "")))
             if c is not None:
                 _merge(c, item)
+                _check_speech(v, c)
         missing = [c["id"] for c in batch if c["status"] != "da-xem"]
         if missing:
             log(f"AI chưa trả lời về {', '.join(missing)}; bấm Nhận clip lần nữa để xem lại.")
