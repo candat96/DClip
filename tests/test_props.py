@@ -95,6 +95,24 @@ def test_number_was_not_said(said, text):
     assert props.number_time(text, _words(said), near=0) is None
 
 
+@pytest.mark.parametrize("said, text", [
+    ("came out to eighty eight dollars and sixty seven cents if", "$88.67"), ("a total of twenty nine ninety And", "$29.90"),
+    ("twenty dollars with forty cents our", "$20.40"), ("on the app at 225 so", "$2.25"), ("I paid just 1750 plus tax", "$17.50"),
+    ("it was 5 dollars and 48 cents,", "$5.48"), ("two dollars and five cents", "$2.05")])
+def test_price_with_cents_was_said_in_words(said, text):
+    words = _words(said)
+    first = next(w.s for w in words if w.w.strip(" ,").lower() in props._SMALL or w.w.strip(" ,").lower() in props._TENS
+                 or w.w.strip(" ,").isdigit())
+    assert props.number_time(text, words, near=0) == first
+
+
+@pytest.mark.parametrize("said, text", [
+    ("twenty nine ninety", "$29.19"), ("I had 1750 points", "1,751"), ("two dollars and fifty cents", "$2.05"),
+    ("it cost 225", "225.5"), ("eighty eight dollars", "$88.67")])
+def test_price_with_cents_was_not_said(said, text):
+    assert props.number_time(text, _words(said), near=0) is None
+
+
 # ---------- kiểm bảng dựng ----------
 
 

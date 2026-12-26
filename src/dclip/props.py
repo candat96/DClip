@@ -75,6 +75,32 @@ def spoken_numbers(words: list[Word]) -> list[tuple[float, float]]:
     return out
 
 
+def _below_100(n: int) -> list[str]:
+    """29 → ["twenty", "nine"]."""
+    if n < 20:
+        return [next(w for w, i in _SMALL.items() if i == n)]
+    return [next(w for w, i in _TENS.items() if i == n // 10 * 10), *(_below_100(n % 10) if n % 10 else [])]
+
+
+def _price_times(value: float, words: list[Word]) -> list[float]:
+    """Giây mà một giá có số lẻ được nói bằng lời: "eighty eight dollars and sixty seven cents", "twenty nine ninety", "1750"."""
+    dollars, cents = divmod(round(value * 100), 100)
+    if not cents:
+        return []
+    forms = lambda n: [[str(n)]] + ([_below_100(n)] if n < 100 else [])  # noqa: E731
+    phrases = [[f"{dollars}{cents:02d}"]]
+    for d in forms(dollars):
+        for c in forms(cents):
+            phrases += [[*d, unit, *link, *c] for unit in ("dollars", "dollar", "bucks") for link in ([], ["and"], ["with"])]
+            if cents >= 10:
+                phrases.append([*d, *c])
+    tokens = [(w.s, t) for w in words for part in w.w.split("-") if (t := re.sub(r"[^a-z0-9.]", "", part.lower()).strip("."))]
+    have = [t for _, t in tokens]
+    # sau giá không được còn số nữa: "two dollars and fifty five" không phải $2.50
+    return [tokens[i][0] for p in phrases for i in range(len(have) - len(p) + 1)
+            if have[i:i + len(p)] == p and have[i + len(p):i + len(p) + 1] not in [[w] for w in list(_SMALL)[1:10]]]
+
+
 def number_time(text: str, words: list[Word], *, near: float) -> float | None:
     """Giây mà mọi con số trong `text` được nói, gần `near` nhất. Không có con số nào thì trả luôn `near`."""
     want = _digit_values(text)
@@ -83,7 +109,7 @@ def number_time(text: str, words: list[Word], *, near: float) -> float | None:
     said = spoken_numbers(words)
     times = []
     for value in want:
-        at = [t for t, v in said if abs(v - value) < 1e-6]
+        at = [t for t, v in said if abs(v - value) < 1e-6] or (_price_times(value, words) if "$" in text else [])
         if not at:
             return None
         times.append(min(at, key=lambda t: abs(t - near)))
