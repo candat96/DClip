@@ -252,3 +252,20 @@ def test_local_ai_gets_a_board_shape_that_forces_real_clip_ids(cfg, video, monke
     monkeypatch.setattr(ai, "ready", lambda c, e: e == "claude")
     run_edit(video, cfg, log=lambda m: None, ask=ask)
     assert seen["claude"] is edit.EDIT_SCHEMA
+
+
+def test_run_edit_drops_sentences_copied_from_the_style_book_examples(cfg, video):
+    """Câu mẫu trong sổ phong cách là ví dụ, không phải chuyện có thật: AI chép nguyên thì phải bỏ."""
+    sample = "A shopper in Ohio found the same problem at the meat counter."
+    assert sample in video.channel.ai_style()
+
+    def ask(prompt, *, schema, **kw):
+        return {"segments": [
+            {"id": "a", "kind": "clip", "clip": "k01", "in": 0, "out": 20, "hook": True},
+            {"id": "b", "kind": "narration", "text": sample, "visual": "kinetic"},
+            {"id": "c", "kind": "narration", "text": f"The bill went up. {sample}", "visual": "kinetic"},
+            {"id": "d", "kind": "clip", "clip": "k02", "in": 0, "out": 20}]}
+
+    out = run_edit(video, cfg, log=lambda m: None, ask=ask)
+    assert [s["text"] for s in out["segments"] if s["kind"] == "narration"] == ["The bill went up."]
+    assert any("câu mẫu" in w for w in out["warnings"])

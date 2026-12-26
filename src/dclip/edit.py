@@ -528,6 +528,26 @@ def _load_inputs(v: Video) -> tuple[dict, dict]:
     return outline, read_index(v)
 
 
+def _drop_samples(raw: dict, style: str) -> list[str]:
+    """Bỏ câu AI chép nguyên từ câu mẫu (trong ngoặc kép) của sổ phong cách: đó là ví dụ, không phải chuyện có thật."""
+    samples = [s for s in re.findall(r'"([^"\n]+)"', style) if len(s.split()) >= 6 and s.rstrip()[-1] in ".!?"]
+    keep, cut = [], []
+    for seg in raw.get("segments") or []:
+        if isinstance(seg, dict) and seg.get("kind") == "narration":
+            text = str(seg.get("text") or "")
+            hit = [s for s in samples if s in text]
+            for s in hit:
+                text = " ".join(text.replace(s, " ").split())
+            cut += hit
+            if hit and not text:
+                continue
+            seg = {**seg, "text": text} if hit else seg
+        keep.append(seg)
+    if cut:
+        raw["segments"] = keep
+    return [f"Bỏ câu “{s}” vì AI chép từ câu mẫu trong sổ phong cách, không phải chuyện trong video." for s in dict.fromkeys(cut)]
+
+
 def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None, http=None) -> dict:
     set_step(v, "edit", "dang-chay")
     outline, clips = _load_inputs(v)
@@ -549,6 +569,8 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     raw = ask_step(cfg, "edit", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
                    schema=EDIT_SCHEMA, local_schema={"type": "object", "required": ["segments"], "properties": {
                        "segments": {"type": "array", "items": _local_segment(ok, outline, own_script=script is not None)}}})
+    if script is None:
+        warnings += _drop_samples(raw, v.channel.ai_style())
     edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
     if not any(s["kind"] == "clip" for s in edit["segments"]):
         raise AiError("AI viết bảng dựng mà không ghép clip nào, nên DClip không dùng bảng này. Bấm chạy lại bước Bảng dựng; "
