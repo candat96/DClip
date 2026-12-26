@@ -9,6 +9,7 @@ export async function render(root) {
       h("div", {}, h("h1", {}, "Video"), h("p", { class: "muted" }, `Kênh ${ch.name}`)),
       h("div", { class: "row" },
         h("button", { class: "primary", onclick: () => autoVideo() }, "✨ AI làm từ A–Z"),
+        h("button", { onclick: () => linkVideo() }, "🔗 Từ link YouTube"),
         h("button", { onclick: () => newVideo() }, "＋ Video mới"))),
     list);
   const items = await act(() => api("GET", `/api/channels/${ch.id}/videos`));
@@ -18,6 +19,7 @@ export async function render(root) {
       h("p", {}, "Kênh này chưa có video nào."),
       h("div", { class: "row" },
         h("button", { class: "primary", onclick: () => autoVideo() }, "✨ AI làm từ A–Z"),
+        h("button", { onclick: () => linkVideo() }, "🔗 Từ link YouTube"),
         h("button", { onclick: () => newVideo() }, "＋ Video mới"))));
     return;
   }
@@ -28,7 +30,7 @@ export async function render(root) {
       if (await togglePosted(`/api/channels/${ch.id}/videos/${encodeURIComponent(v.id)}`, v)) { root.replaceChildren(); render(root); }
     } }, v.posted ? "Bỏ dấu đã đăng" : "Đánh dấu đã đăng") : null;
     return h("a", { class: `card video-card${v.posted ? " posted" : ""}`, href: `#/video/${encodeURIComponent(v.id)}` },
-      h("h3", {}, v.auto ? "✨ " : "", v.topic || "AI đang chọn chủ đề…"),
+      h("h3", {}, v.auto ? "✨ " : "", v.rival ? "🔗 " : "", v.topic || (v.rival ? "Chưa có chủ đề: phân tích video mẫu trước" : "AI đang chọn chủ đề…")),
       h("div", { class: "row between" },
         h("span", { class: "muted small" }, (v.created || "").slice(0, 10)),
         h("span", { class: "row" }, mark, postedBadge(v.posted) || h("span", { class: `badge ${v.step ? v.step_status : "xong"}` }, label))));
@@ -82,6 +84,46 @@ function autoVideo() {
   dlg.onclose = null;
   dlg.showModal();
   hint.focus();
+}
+
+const YOUTUBE = /(?:youtube\.com\/(?:watch\?|shorts\/|live\/|embed\/)|youtu\.be\/)/i;
+
+async function startFromLink(body) {
+  const out = await act(() => api("POST", `/api/channels/${state.channel.id}/videos/from-link`, body), "AI đang đọc và phân tích video mẫu…");
+  if (out) location.hash = `#/video/${encodeURIComponent(out.video.id)}/outline`;
+  return out;
+}
+
+function linkVideo(link = "", note = "") {
+  const dlg = document.getElementById("dialog");
+  const url = h("input", { type: "text", required: true, placeholder: "https://www.youtube.com/watch?v=…" });
+  const hint = h("input", { type: "text", placeholder: "Ví dụ: tập trung vào chuyện hoàn tiền" });
+  const auto = h("input", { type: "checkbox" });
+  url.value = link;
+  hint.value = note;
+  const form = h("form", { method: "dialog", class: "dlg wide" },
+    h("h2", {}, "🔗 Chủ đề từ link YouTube"),
+    h("label", {}, h("span", {}, "Link video của kênh khác"), url),
+    h("label", {}, h("span", {}, "Bạn muốn làm khác đi thế nào? (không bắt buộc)"), hint),
+    h("ol", { class: "small" },
+      h("li", {}, "DClip đọc tiêu đề, lượt xem và lời nói trong video đó."),
+      h("li", {}, "AI phân tích bằng tiếng Việt: video nói gì, vì sao hút, mạch kể, điểm mạnh và điểm yếu."),
+      h("li", {}, "AI chọn chủ đề tương tự theo phong cách kênh bạn, tìm nguồn tin thật rồi lập dàn ý.")),
+    h("p", { class: "small muted" }, "Chỉ lấy đề tài, không chép tiêu đề hay lời của họ. Mất khoảng 5–15 phút."),
+    h("label", { class: "inline" }, auto, " Làm luôn từ A–Z, không dừng chờ tôi duyệt bảng dựng"),
+    h("div", { class: "row end" },
+      h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "Huỷ"),
+      h("button", { type: "submit", class: "primary" }, "Phân tích & lập dàn ý")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!YOUTUBE.test(url.value)) { toast("Dán link một video YouTube.", "err"); url.focus(); return; }
+    dlg.close();
+    await startFromLink({ url: url.value.trim(), hint: hint.value, auto: auto.checked });
+  });
+  dlg.replaceChildren(form);
+  dlg.onclose = null;
+  dlg.showModal();
+  url.focus();
 }
 
 function newVideo() {
@@ -151,6 +193,11 @@ function newVideo() {
     if (scriptMode === "own" && !script.value.trim()) { toast("Dán kịch bản hoặc chọn file .txt.", "err"); return; }
     if (!topic.value.trim()) { toast(scriptMode === "own" ? "Nhập tiêu đề video." : "Nhập chủ đề video.", "err"); return; }
     if (voiceMode === "own" && !voiceFiles.files.length) { toast("Chọn file giọng.", "err"); return; }
+    if (YOUTUBE.test(topic.value)) {  // dán link video vào ô chủ đề: chuyển sang đúng chỗ
+      if (scriptMode === "own" || voiceMode === "own") { toast("Ô này cần tiêu đề, không phải link YouTube.", "err"); return; }
+      linkVideo(topic.value.trim(), notes.value.trim());
+      return;
+    }
     dlg.close();
     const v = await act(() => api("POST", `/api/channels/${state.channel.id}/videos`,
       { topic: topic.value, title: scriptMode === "own" ? topic.value : "", links: links.value, notes: notes.value,

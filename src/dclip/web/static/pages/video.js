@@ -11,7 +11,7 @@ import * as preview from "./preview.js";
 const TABS = { outline, clips, edit, voice, capcut, preview, publish };
 const TAB_TITLES = { outline: "Dàn ý & tìm clip", clips: "Clip", edit: "Bảng dựng", voice: "Giọng", capcut: "CapCut", preview: "🎬 Xem thử", publish: "Đăng" };
 const VOICE_MODE_NAMES = { "": "theo kênh", tts: "giọng AI", segments: "tải từng đoạn" };
-const topicText = (v) => v.topic || "AI đang chọn chủ đề…";
+const topicText = (v) => v.topic || (v.rival ? "Chủ đề từ link YouTube" : "AI đang chọn chủ đề…");
 const POLL_MS = 1500;
 const STATUS_ICON = { "xong": "✓", "dang-chay": "", "cho-ban": "✋", "loi": "⚠", "can-chay-lai": "↻", "chua-chay": "○", "da-dung": "⏸" };
 
@@ -32,6 +32,7 @@ export async function render(root, vid, tab) {
   const title = h("h1", {}, topicText(data.video));
   const viBox = h("div", { class: "vi-box" });
   const azBox = h("div");
+  const rivalBox = h("div");
   const strip = h("div", { class: "steps" });
   const postedBtn = h("button", { class: "ghost", onclick: () => markPosted() });
   const postedBox = h("div");
@@ -49,16 +50,17 @@ export async function render(root, vid, tab) {
 
   add(root, 
     h("p", {}, h("a", { href: "#/videos" }, "← Video")),
-    h("div", { class: "row between" }, h("div", { class: "grow" }, viBox, title,
+    h("div", { class: "row between" }, h("div", { class: "grow video-title" }, viBox, title,
       h("p", { class: "muted small" }, `${data.video.id} · thư mục: ${data.folder}`)),
-      data.video.auto ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
+      h("div", { class: "row" }, data.video.auto || data.video.rival ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
       postedBtn,
       h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề"),
-      h("button", { class: "ghost danger", onclick: () => removeVideo() }, "🗑 Xoá video")),
+      h("button", { class: "ghost danger", onclick: () => removeVideo() }, "🗑 Xoá video"))),
     postedBox,
     actionBox,
     strip,
     azBox,
+    rivalBox,
     ownCard,
     logCard,
     tabBox);
@@ -93,6 +95,7 @@ export async function render(root, vid, tab) {
     title.textContent = topicText(data.video);
     drawPosted();
     drawAz();
+    drawRival();
     drawVi();
     drawAction();
   }
@@ -198,6 +201,37 @@ export async function render(root, vid, tab) {
         h("p", { style: { whiteSpace: "pre-wrap", margin: ".3rem 0 0" } }, v.notes)) : null));
   }
 
+  // Bản phân tích video YouTube mẫu (tiếng Việt).
+  let rivalSig = null;
+  function drawRival() {
+    const link = data.video.rival;
+    const r = data.rival;
+    const busy = !!(data.job && ["cho", "chay"].includes(data.job.status));
+    const sig = JSON.stringify([link, r, busy && !data.video.topic]);
+    if (sig === rivalSig) return;
+    rivalSig = sig;
+    if (!link) { rivalBox.replaceChildren(); return; }
+    const open = h("a", { href: link, target: "_blank", rel: "noreferrer" }, "Mở video mẫu ↗");
+    if (!r || !data.video.topic) {
+      rivalBox.replaceChildren(h("div", { class: "card az" }, h("b", {}, "🔗 Video mẫu"), " ", open,
+        h("p", { class: "small muted" }, busy ? "AI đang đọc và phân tích video này. Bản tiếng Việt sẽ hiện ở đây khi xong."
+          : "Chưa phân tích xong. Bấm nút chạy ở khung trên để thử lại.")));
+      return;
+    }
+    const list = (name, items) => (items || []).length
+      ? h("div", {}, h("b", {}, name), h("ul", { class: "small" }, items.map((x) => h("li", {}, x)))) : null;
+    const line = (name, text) => text ? h("p", {}, h("b", {}, `${name}: `), text) : null;
+    const seen = [r.channel, r.views ? `${r.views.toLocaleString("vi-VN")} lượt xem` : "", r.minutes ? `${r.minutes} phút` : "",
+      r.date ? `đăng ${r.date.split("-").reverse().join("/")}` : ""].filter(Boolean).join(" · ");
+    rivalBox.replaceChildren(h("details", { class: "card az rival", open: true },
+      h("summary", {}, h("b", {}, "🔗 Phân tích video mẫu"), r.vi.title ? ` · ${r.vi.title}` : ""),
+      h("p", { class: "small muted" }, seen, " · ", open),
+      r.captions ? null : h("p", { class: "small" }, "⚠ Video này không có phụ đề đọc được, nên AI chỉ dựa vào tiêu đề và mô tả."),
+      line("Nói về gì", r.vi.about), line("Vì sao hút", r.vi.why_hot),
+      h("div", { class: "rival-cols" }, list("Mạch kể", r.vi.flow), list("Nên học", r.vi.strong), list("Điểm yếu", r.vi.weak)),
+      line("Video của mình khác ở chỗ", r.vi.ours)));
+  }
+
   async function removeVideo() {
     const ok = await confirmBox("Xoá video",
       "Đưa cả video này (dàn ý, clip đã tải, giọng, bảng dựng, bản xem thử) vào Thùng rác của Windows. "
@@ -209,7 +243,7 @@ export async function render(root, vid, tab) {
   async function newTopic() {
     const out = await ask("Chủ đề khác", [
       { name: "hint", label: "Hướng gợi ý cho AI (để trống thì AI tự chọn)", value: data.video.hint || "" },
-    ], "Chọn lại");
+    ], data.video.rival ? "Phân tích lại" : "Chọn lại");
     if (!out) return;
     if (await act(() => api("POST", `${base}/new-topic`, out), "AI đang tìm chủ đề khác…")) poll(true);
   }

@@ -156,6 +156,25 @@ def test_outline_studies_the_video_first(cfg, channel):
     assert "We slept" not in prompts[0]  # đã có chủ đề thì không phân tích lại
 
 
+def test_study_keeps_what_the_owner_already_gave(cfg, channel):
+    v = create_video(channel, URL, ["https://mine.example/a"], "Nhấn mạnh tiền khách sạn", today=date(2026, 12, 26))
+    prompts = []
+
+    def ask(prompt, **kw):
+        prompts.append(prompt)
+        return ANSWER
+
+    rival.study(v, cfg, log=lambda m: None, ask=ask, watch=_watch)
+    assert "Nhấn mạnh tiền khách sạn" in prompts[0]
+    assert v.links == ["https://mine.example/a", "https://dot.example/rules"]
+    assert v.notes.startswith("DOT, 2026-12-20.") and "Nhấn mạnh tiền khách sạn" in v.notes
+
+
+def test_own_title_is_not_mistaken_for_a_link(channel):
+    v = create_video(channel, "My title", [], "", today=date(2026, 12, 26), title="My title")
+    assert v.rival == "" and v.topic == "My title"
+
+
 def test_failed_study_marks_the_step(cfg, channel):
     v = create_video(channel, "", [], "", today=date(2026, 12, 26), rival=URL)
 
@@ -190,3 +209,11 @@ def test_web_from_link(cfg):
         assert c.post(f"{one}/new-topic", json={"hint": "góc khác"}).status_code == 200
         again = _wait_idle(c, one)
         assert again["video"]["hint"] == "góc khác" and again["video"]["rival"] == URL and again["video"]["topic"]
+
+
+@pytest.mark.parametrize("text", ["youtube.com/watch?v=_5hvecSWUWQ", "www.youtube.com/live/_5hvecSWUWQ?si=a",
+                                  "https://m.youtube.com/watch?app=desktop&v=_5hvecSWUWQ", "https://youtu.be/_5hvecSWUWQ"])
+def test_every_way_people_paste_a_link(text):
+    from dclip.videos import youtube_link
+
+    assert youtube_link(text) == (URL, "")

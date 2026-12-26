@@ -39,7 +39,7 @@ PEEK = "xem-truoc"             # bản nhẹ để bấm ▶ xem trong app (TikT
 PEEK_DAYS = 3
 
 _TIKTOK = re.compile(r"https?://(?:www\.|m\.)?tiktok\.com/@([\w.\-]+)/video/(\d+)")
-_YOUTUBE = re.compile(r"https?://(?:(?:www\.|m\.)?youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/)|youtu\.be/)([\w-]{11})")
+_YOUTUBE = re.compile(r"https?://(?:(?:www\.|m\.)?youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)([\w-]{11})")
 _HANDLE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.]{0,29}$")
 # h264 + m4a để CapCut và ffmpeg đọc được; tối đa 1080p theo cạnh ngắn (clip dọc 1080×1920 vẫn lấy đủ).
 FORMAT_SORT = ["res:1920", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"]

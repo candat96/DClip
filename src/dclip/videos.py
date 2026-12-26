@@ -64,7 +64,7 @@ def youtube_link(text: str) -> tuple[str, str]:
     from dclip.fetch import kind_of
 
     for word in (text or "").split():
-        kind, vid = kind_of(word)
+        kind, vid = kind_of(word if "://" in word else f"https://{word}")
         if kind == "youtube":
             return f"https://www.youtube.com/watch?v={vid}", " ".join(w for w in text.split() if w != word)
     return "", (text or "").strip()

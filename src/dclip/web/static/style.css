@@ -173,6 +173,9 @@ body.fake .side { top: calc(var(--top) + 2rem); }
 /* AI làm từ A–Z, thẻ Đăng, soát giọng */
 .step.extra { flex: .7; border-style: dashed; }
 .card.az { border-left: 4px solid var(--accent); padding: .6rem .9rem; margin: .4rem 0; }
+.rival p { margin: .45rem 0; }
+.rival-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .2rem 1.4rem; margin: .5rem 0; }
+.rival-cols ul { margin: .25rem 0; padding-left: 1.2rem; }
 ul.publish, ol.publish { padding-left: 1.4rem; }
 ul.publish li, ol.publish li { margin: .25rem 0; }
 ul.publish li > *, ol.publish li > * { vertical-align: middle; }
@@ -235,6 +238,7 @@ button.pick.done { background: var(--ok); border-color: var(--ok); color: var(--
 .vi-why { font-weight: 600; margin: .3rem 0 .2rem; }
 .verdict-sum .badge { font-size: .85rem; }
 .vi-box { margin: -.2rem 0 .6rem; }
+.video-title { flex: 1 1 min(30rem, 100%); }
 .vi-topic { font-size: 1.2rem; font-weight: 700; color: var(--ink); line-height: 1.35; }
 h1.en-title { font-size: .95rem; font-weight: 500; color: var(--muted); margin: .2rem 0; }
 .vi-flag { font-size: .72rem; font-weight: 700; color: var(--accent-ink); background: var(--accent); border-radius: 8px; padding: .1rem .35rem; vertical-align: 3px; }

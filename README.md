@@ -62,6 +62,14 @@ Có giọng mà không dán kịch bản thì DClip dùng lời chép làm kịc
 
 Muốn đổi sau khi đã tạo video: mở thẻ **Kịch bản & giọng** trên trang video.
 
+## 🔗 Chủ đề từ link YouTube
+
+Ở trang Video, bấm **🔗 Từ link YouTube** rồi dán link video của kênh khác. DClip đọc tiêu đề, lượt xem và lời nói trong video. AI phân tích bằng tiếng Việt, chọn chủ đề tương tự theo phong cách kênh bạn, tìm nguồn tin rồi lập dàn ý. Chỉ lấy đề tài, không chép tiêu đề hay lời của họ.
+
+- Bản phân tích nằm ở đầu trang video. Chưa ưng thì bấm **🎲 Chủ đề khác** và ghi muốn làm khác thế nào.
+- Video không có phụ đề vẫn làm được, nhưng AI chỉ dựa vào tiêu đề và mô tả nên phân tích sơ sài hơn.
+- Video riêng tư, đã xoá hoặc giới hạn tuổi thì không đọc được; app báo rõ lý do.
+
 ## ✨ AI làm từ A–Z
 
 Ở trang Video, bấm **✨ AI làm từ A–Z**. Có thể gõ hướng chủ đề hoặc để trống, rồi chọn cách đọc giọng.

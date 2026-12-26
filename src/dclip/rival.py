@@ -138,13 +138,14 @@ def study(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | Non
     if not seen["transcript"]:
         log("Video mẫu không có phụ đề đọc được: AI chỉ dựa vào tiêu đề và mô tả, phân tích sẽ sơ sài hơn.")
     done = [o.topic for o in list_videos(v.channel) if o.id != v.id and o.topic.strip()]
+    own = v.notes.strip()
     system, task = prompts.load("rival")
     pages: list[str] = []
     log("AI đang phân tích video mẫu và tìm nguồn tin (vài phút)…")
     raw = ask_step(cfg, "topic", log=log, ask=ask, schema=SCHEMA, tools=("WebSearch", "WebFetch"),
                    system=prompts.fill(system, style=v.channel.ai_style()),
                    material=lambda small: _pages([], seen["title"], log, small, pages),
-                   prompt=prompts.fill(task, channel=v.channel.name, today=date.today().isoformat(), hint=v.hint or "(none)",
+                   prompt=prompts.fill(task, channel=v.channel.name, today=date.today().isoformat(), hint="\n".join(x for x in (v.hint, own) if x) or "(none)",
                                        done="\n".join(f"- {t}" for t in done) or "(none yet)",
                                        title=seen["title"], rival=seen["channel"], views=f"{seen['views']:,}",
                                        date=seen["date"] or "unknown", minutes=str(seen["minutes"]),
@@ -155,8 +156,9 @@ def study(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | Non
         raise UserError("AI chưa rút được chủ đề từ video này. Bấm Chủ đề khác để thử lại, hoặc gõ chủ đề ở Sửa chủ đề.")
     links = [_own_url(str(u).strip(), pages) for u in raw.get("links") or [] if str(u).strip().startswith("http")]
     v.topic = topic
-    v.links = [u for u in links if kind_of(u)[0] != "youtube"][:5]
-    v.notes = "\n".join(x for x in (str(raw.get("why_now") or "").strip(), str(raw.get("notes") or "").strip(), OWN_WORDS) if x)
+    v.links = list(dict.fromkeys(v.links + [u for u in links if kind_of(u)[0] != "youtube"][:5]))
+    v.notes = "\n".join(x for x in (str(raw.get("why_now") or "").strip(), str(raw.get("notes") or "").strip(),
+                                    f"Owner's note: {own}" if own else "", OWN_WORDS) if x)
     vi = raw.get("vi") if isinstance(raw.get("vi"), dict) else {}
     lines = lambda key: [str(x).strip() for x in vi.get(key) or [] if str(x).strip()]  # noqa: E731
     write_json_atomic(v.path(FILE), {**{k: x for k, x in seen.items() if k not in ("transcript", "description")},
