@@ -61,10 +61,11 @@ def to_recycle_bin(path: Path) -> None:
                     ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
 
     op = SHFILEOPSTRUCTW(None, 3, str(Path(path).resolve()) + "\0\0", None,
-                         0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)  # ALLOWUNDO|NOCONFIRMATION|SILENT|NOERRORUI
+                         0x4000 | 0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)
+    # WANTNUKEWARNING (lớn hơn Thùng rác thì Windows hỏi trước khi xoá hẳn)|ALLOWUNDO|NOCONFIRMATION|SILENT|NOERRORUI
     code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if code != 0 or op.fAnyOperationsAborted or Path(path).exists():
-        raise UserError(f"Không đưa được thư mục vào Thùng rác (mã {code}). Đóng file/thư mục đang mở trong video đó rồi thử lại.")
+        raise UserError(f"Không đưa được thư mục vào Thùng rác (mã {code}). Đóng file hoặc cửa sổ đang mở thư mục đó rồi thử lại.")
 
 
 def _safe_name(name: str) -> str:
@@ -252,6 +253,17 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
     def get_channel(cid: str) -> dict:
         return channel(cid).to_json()
 
+    @app.delete("/api/channels/{cid}")
+    def delete_channel(cid: str) -> dict:
+        """Xoá kênh: đưa cả thư mục kênh (mọi video, clip, giọng, sổ phong cách) vào Thùng rác."""
+        ch = channel(cid)
+        if any(j.channel_id == ch.id for j in st.jobs.running()):
+            raise UserError("Kênh này có video đang chạy. Bấm ⏸ Tạm dừng ở video đó, đợi dừng hẳn rồi xoá kênh.")
+        if st.fetcher.working_in(ch.folder):
+            raise UserError("Kênh này đang tìm hoặc tải clip. Bấm ⏹ Dừng tìm hoặc đợi tải xong rồi xoá kênh.")
+        (st.fakes.get("trash") or to_recycle_bin)(ch.folder)
+        return {"ok": True, "trash": True}
+
     # ---------- bộ nhận diện kênh (ảnh đại diện, ảnh bìa, hình mờ, chữ giới thiệu) ----------
 
     def brand_out(ch: Channel) -> dict:
@@ -418,8 +430,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         job = st.jobs.get(job_key(v))
         if job is not None and job.status in ("cho", "chay"):
             raise UserError("Video đang chạy một bước. Bấm ⏸ Tạm dừng, đợi dừng hẳn rồi xoá.")
-        if any(k[0] == str(v.folder) for k in list(st.fetcher.searching)) or st.fetcher.items.get(str(v.folder)) and any(
-                i.get("status") == "dang-tai" for i in st.fetcher.items[str(v.folder)]):
+        if st.fetcher.working_in(v.folder):
             raise UserError("Video đang tìm hoặc tải clip. Bấm ⏹ Dừng tìm hoặc đợi tải xong rồi xoá.")
         (st.fakes.get("trash") or to_recycle_bin)(v.folder)
         return {"ok": True, "trash": True}

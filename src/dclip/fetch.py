@@ -401,6 +401,15 @@ class Fetcher:
         with self.lock:
             return dict(item)
 
+    def working_in(self, folder: Path) -> bool:
+        """Đang tìm hoặc tải clip cho video nằm trong thư mục này (thư mục video hoặc thư mục kênh)."""
+        def inside(key: str) -> bool:
+            return Path(key).is_relative_to(folder)
+
+        with self.lock:
+            return (any(inside(k[0]) and s.get("status") == "dang-tim" for k, s in self.searching.items())
+                    or any(inside(k) and any(i.get("status") == "dang-tai" for i in items) for k, items in self.items.items()))
+
     def stop(self, v: Video) -> int:
         """Dừng mọi ô đang tìm hoặc đang chờ của video; ô đang tìm dừng trước bước gọi AI. Trả số ô đã dừng."""
         n = 0

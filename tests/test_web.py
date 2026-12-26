@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -576,3 +577,29 @@ def test_local_ai_models_and_test_button(client, net):
     assert client.post("/api/ai/local/test", json=body).json()["ok"] is True
     bad = client.post("/api/ai/local/test", json={**body, "model": ""})
     assert bad.status_code == 400 and "mô hình" in bad.json()["error"]
+
+
+def test_delete_channel_moves_it_to_the_recycle_bin(cfg):
+    import shutil
+
+    from dclip.channels import load_channel
+
+    app = create_app(cfg, fakes={"trash": shutil.rmtree})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        keep = c.post("/api/channels", json={"name": "Giữ lại"}).json()
+        ch = c.post("/api/channels", json={"name": "Kênh test"}).json()
+        vid = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": [], "notes": ""}).json()["id"]
+        folder = load_channel(cfg, ch["id"]).folder
+        go = threading.Event()
+        jobs = app.state.dclip.jobs
+        job = jobs.submit(ch["id"], f"{ch['id']}/{vid}", lambda j: go.wait(10))
+        busy = c.delete(f"/api/channels/{ch['id']}")
+        assert busy.status_code == 400 and "đang chạy" in busy.json()["error"] and folder.is_dir()
+        go.set()
+        job.done.wait(10)
+        searching = app.state.dclip.fetcher.searching
+        searching[(str(folder / "video" / vid), "s1")] = {"status": "dang-tim"}
+        assert "tìm hoặc tải clip" in c.delete(f"/api/channels/{ch['id']}").json()["error"]
+        searching[(str(folder / "video" / vid), "s1")] = {"status": "loi"}  # tìm hỏng từ trước thì không cản xoá
+        assert c.delete(f"/api/channels/{ch['id']}").json() == {"ok": True, "trash": True}
+        assert not folder.exists() and [x["id"] for x in c.get("/api/channels").json()] == [keep["id"]]

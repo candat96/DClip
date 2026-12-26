@@ -1,5 +1,5 @@
 // Trang Kênh: tên, giọng, màu, phông, đối thủ, độ dài, disclaimer, dừng chờ duyệt, sổ phong cách.
-import { act, add, api, guardLeave, h, loadChannels, setChannel, state, STEP_NAMES } from "../app.js";
+import { act, add, api, confirmBox, guardLeave, h, loadChannels, setChannel, state, STEP_NAMES } from "../app.js";
 import { brandCard } from "./brand.js";
 
 export async function render(root) {
@@ -53,6 +53,18 @@ export async function render(root) {
     setChannel(ch.id);
   }
 
+  async function removeChannel() {
+    const list = await act(() => api("GET", `/api/channels/${ch.id}/videos`));
+    if (!list) return;
+    const ok = await confirmBox(`Xoá kênh “${ch.name}”`,
+      `Đưa cả kênh (${list.length} video, clip đã tải, giọng, bảng dựng, sổ phong cách) vào Thùng rác của Windows. `
+      + "Lỡ tay thì mở Thùng rác, chọn thư mục kênh rồi bấm Khôi phục. Bản nháp trong CapCut vẫn giữ nguyên.", "🗑 Xoá kênh");
+    if (!ok || !(await act(() => api("DELETE", `/api/channels/${ch.id}`), "Đã đưa kênh vào Thùng rác."))) return;
+    dirty = false;
+    await loadChannels();
+    location.hash = "#/videos";
+  }
+
   const field = (label, input, hint) => h("label", {}, h("span", {}, label), input, hint ? h("small", { class: "muted" }, hint) : null);
   add(root, 
     h("h1", {}, "Kênh"),
@@ -80,5 +92,8 @@ export async function render(root) {
         field("Disclaimer cuối mô tả video", f.disclaimer))),
     h("div", { class: "card" }, h("h2", {}, "Sổ phong cách (style.md)"),
       h("p", { class: "muted small" }, "AI đọc sổ này mỗi lần viết dàn ý, xem clip và dựng. Viết bằng tiếng Anh."), f.style),
+    h("div", { class: "card" }, h("h2", {}, "Xoá kênh"),
+      h("p", { class: "muted small" }, "Kênh và mọi video của kênh vào Thùng rác của Windows, còn khôi phục được."),
+      h("button", { class: "ghost danger", onclick: removeChannel }, "🗑 Xoá kênh này")),
     h("div", { class: "sticky-bar row" }, h("button", { class: "primary", onclick: save }, "💾 Lưu kênh"), status));
 }
