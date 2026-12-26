@@ -6,7 +6,7 @@ Tài liệu: `docs/01-thiet-ke.md`, `docs/02-kien-truc.md`, `docs/ke-hoach/`, ph
 
 ## Cài lần đầu
 
-Cần Python 3.14, ffmpeg (`winget install Gyan.FFmpeg`), CapCut, và CLI `claude` hoặc `agy` đã đăng nhập.
+Cần Python 3.14, ffmpeg (`winget install Gyan.FFmpeg`), CapCut, và một bộ máy AI: CLI `claude` hoặc `agy` đã đăng nhập, hoặc AI nội bộ (Ollama, máy chủ kiểu OpenAI) khai ở trang Cài đặt.
 
 ```
 py -3.14 -m venv .venv

@@ -5,13 +5,16 @@ const KEY_NAMES = {
   AI33_API_KEY: "Khoá ai33.pro (giọng đọc)",
   MINIMAX_API_KEY: "Khoá MiniMax (giọng đọc)",
   MINIMAX_GROUP_ID: "Group ID MiniMax",
+  LOCAL_AI_KEY: "Khoá AI nội bộ (chỉ khi máy chủ đòi khoá, Ollama không cần)",
   NINEROUTER_API_KEY: "Khoá 9router",
   YOUTUBE_API_KEY: "Khoá YouTube Data API",
   PIXABAY_API_KEY: "Khoá Pixabay (ảnh minh hoạ, miễn phí)",
 };
 const STEP_LABELS = { outline: "Viết dàn ý", inspect: "Xem clip", edit: "Dựng bảng", rewrite: "Viết lại một đoạn",
   topic: "Chọn chủ đề (A–Z)", review: "Soát lời bình", publish: "Viết thẻ Đăng" };
-const ENGINES = [["claude", "Claude (lệnh claude)"], ["antigravity", "Antigravity (lệnh agy)"]];
+const ENGINES = [["claude", "Claude (lệnh claude)"], ["antigravity", "Antigravity (lệnh agy)"], ["local", "AI nội bộ (Ollama, máy chủ riêng)"]];
+const ENGINE_OF_ROW = { claude: "claude", agy: "antigravity", local: "local" };
+const ENGINE_NAME = { claude: "Claude", antigravity: "Antigravity", local: "AI nội bộ" };
 
 export async function render(root) {
   let s = await act(() => api("GET", "/api/settings"));
@@ -40,6 +43,33 @@ export async function render(root) {
     sel.value = cfg.ai.engine_by_step[k] || "claude";
     return [k, sel];
   }));
+  const local = cfg.ai.local || {};
+  const localUrl = h("input", { type: "text", value: local.url || "", placeholder: "http://127.0.0.1:11434", style: { width: "100%" } });
+  const localList = h("datalist", { id: "local-models" });
+  const localModel = h("input", { type: "text", value: local.model || "", list: "local-models", placeholder: "Bấm Tìm mô hình rồi chọn", style: { width: "100%" } });
+  const localVision = h("input", { type: "text", value: local.vision_model || "", list: "local-models", placeholder: "Để trống: dùng mô hình trên", style: { width: "100%" } });
+  const localNote = h("p", { class: "small muted", role: "status" }, "Dùng Ollama trên máy này thì giữ nguyên địa chỉ. Máy chủ khác thì dán địa chỉ API kiểu OpenAI, ví dụ http://192.168.1.10:8000/v1.");
+  const localBody = () => ({ url: localUrl.value.trim(), model: localModel.value.trim(), vision_model: localVision.value.trim() });
+  async function findModels() {
+    localNote.textContent = "Đang tìm mô hình…";
+    const out = await act(() => api("POST", "/api/ai/local/models", localBody()));
+    if (!out) { localNote.textContent = "Chưa nối được tới AI nội bộ."; return; }
+    localList.replaceChildren(...out.models.map((m) => h("option", { value: m })));
+    if (!localModel.value && out.models.length === 1) localModel.value = out.models[0];
+    localNote.textContent = out.models.length ? `Nối được. Có ${out.models.length} mô hình: ${out.models.join(", ")}.`
+      : "Nối được Ollama nhưng chưa có mô hình nào. Mở PowerShell, gõ ollama pull rồi tên mô hình, xong bấm lại.";
+  }
+  async function testLocal() {
+    localNote.textContent = "Đang hỏi thử (lần đầu nạp mô hình có thể vài phút)…";
+    const out = await act(() => api("POST", "/api/ai/local/test", localBody()));
+    localNote.textContent = out ? `✓ Trả lời được sau ${out.seconds} giây. Nhớ bấm Lưu cài đặt.` : "Hỏi thử chưa được, xem dòng báo lỗi.";
+  }
+  async function useEverywhere(engine) {
+    for (const el of Object.values(engines)) el.value = engine;
+    await save();
+    drawMachine();
+  }
+
   const fallback = h("input", { type: "checkbox", checked: cfg.ai.fallback_on_quota });
   const batch = h("input", { type: "number", min: "1", max: "8", value: cfg.ai.inspect_batch, style: { width: "6rem" } });
   const timeout = h("input", { type: "number", min: "60", max: "3600", step: "60", value: cfg.ai.timeout_seconds, style: { width: "7rem" } });
@@ -55,6 +85,7 @@ export async function render(root) {
       data_dir: dataDir.value.trim(),
       ai: {
         engine_by_step: Object.fromEntries(Object.entries(engines).map(([k, el]) => [k, el.value])),
+        local: localBody(),
         fallback_on_quota: fallback.checked,
         inspect_batch: parseInt(batch.value, 10) || 4,
         timeout_seconds: parseInt(timeout.value, 10) || 900,
@@ -69,6 +100,7 @@ export async function render(root) {
   async function drawMachine() {
     const rows = await api("GET", "/api/machine").catch(() => null);
     if (!rows) return;
+    const ready = rows.filter((r) => r.ok && ENGINE_OF_ROW[r.id]).map((r) => ENGINE_OF_ROW[r.id])[0];
     const missing = rows.filter((r) => !r.ok);
     machineRows.replaceChildren(
       h("p", { class: "small muted" }, missing.length ? `Còn thiếu ${missing.length} thứ:` : "Máy này có đủ mọi thứ DClip cần."),
@@ -76,11 +108,7 @@ export async function render(root) {
         h("span", { class: `badge ${r.ok ? "xong" : "can-chay-lai"}` }, r.ok ? "✓ Có" : "Thiếu"),
         h("div", {}, h("b", {}, r.name), h("span", { class: "muted small" }, ` · ${r.detail}`),
           r.fix ? h("div", { class: "small" }, ...r.fix.split("`").map((t, i) => (i % 2 ? h("code", {}, t) : t))) : null,
-          r.id === "agy" && !r.ok ? h("button", { onclick: async () => {
-            for (const el of Object.values(engines)) el.value = "claude";
-            await save();
-            drawMachine();
-          } }, "Dùng Claude cho mọi việc") : null))),
+          ENGINE_OF_ROW[r.id] && !r.ok && ready ? h("button", { onclick: () => useEverywhere(ready) }, `Dùng ${ENGINE_NAME[ready]} cho mọi việc`) : null))),
       h("div", { class: "row" }, h("button", { class: "ghost", onclick: drawMachine }, "↻ Kiểm lại"),
         h("button", { class: "ghost", onclick: () => act(() => api("POST", "/api/report", {}), "Đã gói xong và mở thư mục. Gửi file DClip-bao-loi mới nhất cho người hỗ trợ.") }, "📦 Gói báo lỗi"),
         h("span", { class: "small muted" }, "Gồm nhật ký và thông tin máy. Không có khoá dịch vụ.")));
@@ -95,11 +123,19 @@ export async function render(root) {
     h("div", { class: "card" }, h("h2", {}, "Khoá dịch vụ"),
       h("p", { class: "muted small" }, "Khoá chỉ được ghi vào máy này. DClip không bao giờ hiện lại khoá đã lưu."), keyRows),
     h("div", { class: "card" }, h("h2", {}, "AI"),
+      h("p", { class: "muted small" }, "Chỉ cần một trong ba bộ máy. Bộ máy đã chọn mà máy này không có thì DClip tự dùng bộ máy có sẵn."),
+      h("div", { class: "row", style: { marginBottom: ".8rem" } }, ENGINES.map(([v]) => h("button", { class: "ghost", onclick: () => useEverywhere(v) }, `Dùng ${ENGINE_NAME[v]} cho mọi việc`))),
       h("div", { class: "grid2" }, Object.entries(engines).map(([k, el]) => field(STEP_LABELS[k], el))),
       h("div", { class: "row", style: { marginTop: ".8rem" } },
-        h("label", { class: "inline" }, fallback, "Hết hạn mức thì tự chuyển sang bộ máy kia"),
+        h("label", { class: "inline" }, fallback, "Hết hạn mức hoặc chưa cài thì tự chuyển sang bộ máy khác"),
         field("Số clip mỗi lần AI xem", batch),
         field("Chờ AI tối đa (giây)", timeout))),
+    h("div", { class: "card" }, h("h2", {}, "AI nội bộ"), localNote, localList,
+      h("div", { class: "stack" }, field("Địa chỉ", localUrl),
+        h("div", { class: "grid2" }, field("Mô hình viết", localModel, "Cần mô hình đọc được đề bài dài (từ 32K token)."),
+          field("Mô hình xem clip", localVision, "Phải là mô hình xem được ảnh."))),
+      h("div", { class: "row", style: { marginTop: ".8rem" } }, h("button", { class: "ghost", onclick: findModels }, "🔍 Tìm mô hình"),
+        h("button", { class: "ghost", onclick: testLocal }, "Hỏi thử"))),
     h("div", { class: "card" }, h("h2", {}, "Chép lời (Whisper)"),
       h("div", { class: "grid2" }, field("Mô hình", model, "small.en đủ tốt cho clip tiếng Anh."), field("Thiết bị", device))),
     h("div", { class: "card" }, h("h2", {}, "Thư mục"),

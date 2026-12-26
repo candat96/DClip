@@ -200,6 +200,27 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
 
         return machine.check(st.cfg)
 
+    def local_ai(body: dict) -> dict:
+        """AI nội bộ như đang điền trên trang Cài đặt (chưa cần lưu); khoá lấy từ .env."""
+        return {**{k: str(body.get(k) or "").strip() for k in ("url", "model", "vision_model")},
+                "key": st.cfg.local_ai()["key"]}
+
+    @app.post("/api/ai/local/models")
+    def post_local_models(body: dict) -> dict:
+        from dclip import localai
+
+        return localai.models(local_ai(body))
+
+    @app.post("/api/ai/local/test")
+    def post_local_test(body: dict) -> dict:
+        """Hỏi thử một câu ngắn, để biết địa chỉ, khoá và mô hình dùng được."""
+        from dclip import localai
+
+        started = time.monotonic()
+        localai.ask('Reply with {"answer": "ready"}.', system="You are a connection test.", local=local_ai(body), timeout=300,
+                    schema={"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]})
+        return {"ok": True, "seconds": round(time.monotonic() - started, 1)}
+
     @app.post("/api/report")
     def post_report(body: dict | None = None) -> dict:
         """📦 Gói nhật ký và trạng thái thành file zip (không có khoá) rồi mở thư mục chứa nó."""

@@ -13,7 +13,7 @@ import yaml
 from dclip.errors import MissingKey, UserError
 from dclip.store import write_text_atomic
 
-ENGINES = ("claude", "antigravity")
+ENGINES = ("claude", "antigravity", "local")
 
 DEFAULTS: dict[str, Any] = {
     "data_dir": "E:/DClip-data",
@@ -21,7 +21,8 @@ DEFAULTS: dict[str, Any] = {
     "ai": {
         "engine_by_step": {"outline": "claude", "inspect": "antigravity", "edit": "claude", "rewrite": "claude",
                            "topic": "claude", "review": "claude", "publish": "claude"},
-        "model_by_engine": {"claude": "", "antigravity": ""},
+        "model_by_engine": {"claude": "", "antigravity": "", "local": ""},
+        "local": {"url": "http://127.0.0.1:11434", "model": "", "vision_model": ""},
         "fallback_on_quota": True,
         "timeout_seconds": 900,
         "inspect_batch": 4,
@@ -34,6 +35,7 @@ KEY_HELP = {
     "AI33_API_KEY": "Chưa có khoá ai33. Lấy khoá ở https://ai33.pro (mục API Key) rồi dán vào trang Cài đặt.",
     "MINIMAX_API_KEY": "Chưa có khoá MiniMax. Lấy khoá ở https://platform.minimax.io (API Keys) rồi dán vào trang Cài đặt.",
     "MINIMAX_GROUP_ID": "Chưa có Group ID của MiniMax. Xem ở https://platform.minimax.io (Account) rồi dán vào trang Cài đặt.",
+    "LOCAL_AI_KEY": "Chưa có khoá AI nội bộ. Máy chủ AI của bạn có đòi khoá thì dán vào trang Cài đặt.",
     "NINEROUTER_API_KEY": "Chưa có khoá 9Router. Lấy khoá trên trang 9Router rồi dán vào trang Cài đặt.",
     "PIXABAY_API_KEY": "Chưa có khoá Pixabay (ảnh minh hoạ miễn phí). Đăng nhập rồi chép khoá ở https://pixabay.com/api/docs, dán vào trang Cài đặt.",
     "YOUTUBE_API_KEY": "Chưa có khoá YouTube Data API. Tạo ở https://console.cloud.google.com (APIs & Services → Credentials) rồi dán vào trang Cài đặt.",
@@ -108,8 +110,15 @@ class Config:
         return bool(self.env.get(name, "").strip())
 
     def engine_for(self, step: str) -> str:
-        engine = self.raw["ai"]["engine_by_step"].get(step, "claude")
+        steps = self.raw["ai"]["engine_by_step"]
+        engine = steps.get(step) or steps.get("outline", "claude")
         return engine if engine in ENGINES else "claude"
+
+    def local_ai(self) -> dict:
+        """Địa chỉ, mô hình và khoá (nếu có) của AI nội bộ."""
+        local = self.raw["ai"].get("local") or {}
+        return {**{k: str(local.get(k) or "").strip() for k in ("url", "model", "vision_model")},
+                "key": self.env.get("LOCAL_AI_KEY", "").strip()}
 
     def model_for(self, engine: str) -> str:
         return self.raw["ai"].get("model_by_engine", {}).get(engine, "") or ""

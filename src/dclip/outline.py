@@ -7,7 +7,7 @@ from collections.abc import Callable
 import httpx
 
 from dclip import prompts
-from dclip.ai import AskFn, ask_step
+from dclip.ai import AiError, AskFn, ask_step
 from dclip.config import Config
 from dclip.errors import UserError
 from dclip.factcheck import UA, check_fact
@@ -99,6 +99,22 @@ TOPIC_SCHEMA = {
 }
 
 
+def _pages(links: list[str], topic: str, log: Callable[[str], None], small: Callable[[str, dict], dict]) -> str:
+    """Báo DClip mở giúp cho AI không tự vào web; từ khoá do chính AI đó chọn."""
+    from dclip import research
+
+    try:
+        raw = small("A US video topic: " + topic + "\n\nGive 4 different English news search queries for it, 2 or 3 plain "
+                    "words each, the way a newspaper headline would name the subject.",
+                    {"type": "object", "properties": {"queries": {"type": "array", "items": {"type": "string"}}},
+                     "required": ["queries"]})
+        words = [str(q).strip() for q in raw.get("queries") or [] if str(q).strip()][:4]
+    except AiError:
+        words = []
+    with httpx.Client(headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}) as http:
+        return research.gather(links, words or research.queries(topic), http=http, log=log)
+
+
 def pick_topic(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | None = None) -> Video:
     """AI chọn chủ đề cho video tự động (tìm tin mới, tránh trùng video cũ của kênh) rồi ghi vào video.json."""
     from datetime import date
@@ -109,6 +125,7 @@ def pick_topic(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn 
                           done="\n".join(f"- {t}" for t in done) or "(none yet)")
     log("AI đang tìm tin mới để chọn chủ đề…")
     raw = ask_step(cfg, "topic", log=log, ask=ask, prompt=prompt,
+                   material=lambda small: _pages([], v.hint or v.channel.niche or v.channel.name, log, small),
                    system=prompts.fill(system, style=v.channel.ai_style()), schema=TOPIC_SCHEMA,
                    tools=("WebSearch", "WebFetch"))
     topic = str(raw.get("topic") or "").strip()
@@ -155,6 +172,7 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
                           script=OWN_SCRIPT_NOTE.format(script=script) if script else "")
     log("AI đang nghiên cứu chủ đề và lập dàn ý (có thể mất vài phút)…")
     raw = ask_step(cfg, "outline", log=log, ask=ask, prompt=prompt,
+                   material=lambda small: _pages(v.links, v.topic, log, small),
                    system=prompts.fill(system, style=v.channel.ai_style()), schema=OUTLINE_SCHEMA,
                    tools=("WebSearch", "WebFetch"))
     outline = normalize(raw, v.topic)

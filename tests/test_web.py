@@ -564,3 +564,15 @@ def test_channel_niche_can_be_set_and_changed(client):
     out = client.put(f"/api/channels/{ch['id']}", json={"niche": " thú cưng "}).json()
     assert out["niche"] == "thú cưng"
     assert "thú cưng" not in client.get(f"/api/channels/{ch['id']}/style").json()["text"]
+
+
+def test_local_ai_models_and_test_button(client, net):
+    net.get("http://127.0.0.1:11434/api/version").respond(json={"version": "1"})
+    net.get("http://127.0.0.1:11434/api/tags").respond(json={"models": [{"name": "m"}]})
+    net.post("http://127.0.0.1:11434/api/show").respond(json={"model_info": {"x.context_length": 32768}})
+    net.post("http://127.0.0.1:11434/api/chat").respond(json={"message": {"content": '{"answer": "ready"}'}})
+    body = {"url": "http://127.0.0.1:11434", "model": "m", "vision_model": ""}
+    assert client.post("/api/ai/local/models", json=body).json()["models"] == ["m"]
+    assert client.post("/api/ai/local/test", json=body).json()["ok"] is True
+    bad = client.post("/api/ai/local/test", json={**body, "model": ""})
+    assert bad.status_code == 400 and "mô hình" in bad.json()["error"]

@@ -1,4 +1,4 @@
-"""Gọi AI qua CLI đã đăng nhập sẵn trên máy: `claude` và `agy` (Antigravity).
+"""Gọi AI: CLI đã đăng nhập sẵn trên máy (`claude`, `agy` của Antigravity) hoặc AI nội bộ (xem localai.py).
 
 Chép từ MarketDesk `ai.py` (bỏ run_agent; ask_with_fallback thành ask_step): giữ `clean_env`, `_parse_json_loose`, cách gọi agy
 (`AGY_CLI_DISABLE_AUTO_UPDATE=true`, `--output-format json`, `--json-schema`, prompt dài ghi ra file),
@@ -25,7 +25,8 @@ from dclip.errors import QuotaHit, UserError
 from dclip.config import Config
 from dclip.log import get_logger
 
-ENGINES = ("claude", "antigravity")
+ENGINES = ("claude", "antigravity", "local")
+NAMES = {"claude": "Claude", "antigravity": "Antigravity", "local": "AI nội bộ"}
 ENGINE_BIN = {"claude": "claude", "antigravity": "agy"}
 QUOTA_PATTERNS = (
     "usage limit",
@@ -121,7 +122,7 @@ def _exec(run: Runner | None, args: list[str], *, input: str | None, env: dict[s
                 cwd=str(cwd), timeout=timeout, creationflags=NO_WINDOW)
     except FileNotFoundError:
         raise AiUnavailable(f"Máy này chưa cài {engine} (lệnh `{ENGINE_BIN[engine]}`). Mở trang Cài đặt, mục Kiểm tra máy "
-                            "để xem cách cài, hoặc đổi sang bộ máy AI kia.") from None
+                            "để xem cách cài, hoặc dùng bộ máy AI khác.") from None
     except subprocess.TimeoutExpired:
         raise AiTimeout(f"{engine} không trả lời trong {max(1, round(timeout / 60))} phút.") from None
     return p.returncode, p.stdout or "", p.stderr or ""
@@ -255,10 +256,16 @@ def _ask_antigravity(prompt: str, *, system: str, schema: dict, model: str, tool
 
 
 def ask_json(prompt: str, *, system: str, schema: dict, engine: str, model: str = "", tools: Sequence[str] = (),
-             images: Sequence[tuple[str, Path]] = (), timeout: float = 600, run: Runner | None = None) -> dict:
+             images: Sequence[tuple[str, Path]] = (), timeout: float = 600, run: Runner | None = None,
+             local: dict | None = None) -> dict:
     """Hỏi một engine và nhận dict theo `schema`. Hết hạn mức → QuotaHit; lỗi khác → AiError."""
     if engine not in ENGINES:
         raise AiError(f"Không có engine “{engine}”. Chọn một trong: {', '.join(ENGINES)}.")
+    if engine == "local":
+        from dclip import localai
+
+        return localai.ask(prompt, system=system, schema=schema, local=local or {}, model=model, images=images,
+                           timeout=timeout)
     fn = _ask_antigravity if engine == "antigravity" else _ask_claude
     return fn(prompt, system=system, schema=schema, model=model, tools=tuple(tools), images=images,
               timeout=timeout, run=run, env=clean_env())
@@ -269,26 +276,39 @@ def ask_json(prompt: str, *, system: str, schema: dict, engine: str, model: str 
 AskFn = Callable[..., dict]
 
 
-def _other(engine: str) -> str:
-    return "antigravity" if engine == "claude" else "claude"
-
-
 def _installed(engine: str) -> bool:
     return shutil.which(ENGINE_BIN[engine]) is not None
 
 
-def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn | None = None, **kwargs: Any) -> dict:
+def ready(cfg: Config, engine: str) -> bool:
+    """Bộ máy có trên máy này: lệnh đã cài, hoặc AI nội bộ đã khai địa chỉ và mô hình."""
+    if engine == "local":
+        local = cfg.local_ai()
+        return bool(local["url"] and local["model"])
+    return _installed(engine)
+
+
+def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn | None = None,
+             material: Callable[[Callable[[str, dict], dict]], str] | None = None, **kwargs: Any) -> dict:
     """Hỏi engine của bước `step`. Trả lời hỏng thì hỏi lại một lần. Hết hạn mức, chưa cài hay chưa đăng nhập mà
-    `ai.fallback_on_quota` bật thì chuyển sang engine kia."""
+    `ai.fallback_on_quota` bật thì chuyển sang engine khác có trên máy.
+    `material`: tài liệu đọc sẵn, chỉ gắn vào đề bài khi bộ máy không tự vào web (AI nội bộ);
+    nó nhận một hàm hỏi nhanh `(đề bài, khuôn)` để nhờ chính AI đó chọn từ khoá tìm báo."""
     ai_cfg = cfg.raw.get("ai") or {}
     ask = ask or ask_json
-    engine = cfg.engine_for(step)
+    first = cfg.engine_for(step)
     timeout = float(ai_cfg.get("timeout_seconds") or 900)
+    switch = bool(ai_cfg.get("fallback_on_quota", True))
 
     def call(eng: str) -> dict:
         extra: dict[str, Any] = {"model": cfg.model_for(eng), "timeout": timeout}
         extra.update(kwargs)
         prompt = extra.pop("prompt")
+        if eng == "local":
+            extra["local"] = cfg.local_ai()
+            if material is not None:
+                prompt += material(lambda text, shape: ask(text, engine=eng, system="You help a news researcher.", schema=shape,
+                                                           model=extra["model"], timeout=timeout, local=extra["local"]))
         return ask(prompt, engine=eng, **extra)
 
     def steady(eng: str) -> dict:
@@ -300,21 +320,23 @@ def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn |
             log(f"{exc} DClip tự thử lại một lần…")
             return call(eng)
 
-    try:
-        return steady(engine)
-    except AiUnavailable as exc:
-        other = _other(engine)
-        if not ai_cfg.get("fallback_on_quota", True) or not _installed(other):
-            raise
-        log(f"{exc} Tạm dùng {other} cho bước này.")
+    order = [first] + [e for e in ENGINES if e != first]
+    here = [e for e in order if ready(cfg, e)]
+    if switch and here and first not in here:  # khỏi gọi thử lệnh chắc chắn không có
+        log(f"Máy này chưa có {NAMES[first]}, dùng {NAMES[here[0]]} cho bước này.")
+        order = here
+    failed: UserError | None = None
+    for eng in order:
+        if failed is not None:
+            if eng not in here and (eng == "local" or isinstance(failed, AiUnavailable)):
+                continue
+            log(f"{failed} Chuyển sang {NAMES[eng]} cho bước này.")
+            _log.warning("%s không dùng được ở bước %s, chuyển sang %s", first, step, eng)
         try:
-            return steady(other)
-        except AiUnavailable:
-            raise exc from None
-    except QuotaHit:
-        if not ai_cfg.get("fallback_on_quota", True):
-            raise
-        other = _other(engine)
-        log(f"{engine} hết hạn mức ở bước {step}, chuyển sang {other}.")
-        _log.warning("%s hết hạn mức ở bước %s, chuyển sang %s", engine, step, other)
-        return steady(other)
+            return steady(eng)
+        except (AiUnavailable, QuotaHit) as exc:
+            if not switch:
+                raise
+            if failed is None or (isinstance(exc, QuotaHit) and not isinstance(failed, QuotaHit)):
+                failed = exc  # hết hạn mức đáng nói hơn chưa cài: chờ là chạy lại được
+    raise failed

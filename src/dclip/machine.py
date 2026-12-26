@@ -7,10 +7,12 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
-from dclip.config import Config
+from dclip.ai import NAMES
+from dclip.config import ENGINES, Config
 
 CLAUDE_FIX = ("Mở PowerShell, dán lệnh `irm https://claude.ai/install.ps1 | iex` để cài. Cài xong gõ `claude` rồi đăng nhập, "
               "sau đó tắt và mở lại DClip.")
+ANY_AI = "Chỉ cần một trong ba: Claude, Antigravity hoặc AI nội bộ."
 
 
 def _model_ready(name: str) -> bool:
@@ -23,11 +25,14 @@ def _model_ready(name: str) -> bool:
 
 
 def check(cfg: Config, *, which: Callable[[str], str | None] = shutil.which, capcut: Callable | None = None,
-          browser: Callable | None = None, model_ready: Callable[[str], bool] = _model_ready) -> list[dict]:
+          browser: Callable | None = None, model_ready: Callable[[str], bool] = _model_ready,
+          local: Callable[[dict], str | None] | None = None) -> list[dict]:
     if capcut is None:
         from dclip.capcut.install import find_capcut as capcut
     if browser is None:
         from dclip.desktop import find_browser as browser
+    if local is None:
+        from dclip.localai import problem as local
     rows: list[dict] = []
 
     def row(id: str, name: str, ok: bool, detail: str, fix: str = "") -> None:
@@ -41,14 +46,25 @@ def check(cfg: Config, *, which: Callable[[str], str | None] = shutil.which, cap
     has = model_ready(model)
     row("whisper", f"Mô hình chép lời {model}", has, "Đã có" if has else "Chưa có trên máy",
         "Không cần làm gì: DClip tự tải ở lần chép lời đầu tiên (cần mạng, có thể vài phút).")
-    has = bool(which("claude"))
-    if "claude" in used or not has:
-        row("claude", "Claude (lệnh claude)", has, "Đã cài. Phải đăng nhập một lần thì mới dùng được" if has else "Chưa cài",
-            CLAUDE_FIX)
-    if "antigravity" in used:
-        has = bool(which("agy"))
-        row("agy", "Antigravity (lệnh agy)", has, "Đã cài. Phải đăng nhập một lần thì mới dùng được" if has else "Chưa cài",
-            "Cài Antigravity CLI rồi đăng nhập như trên máy cũ. Không muốn cài thì bấm Dùng Claude cho mọi việc.")
+    mine = cfg.local_ai()
+    trouble = local(mine) if mine["model"] else "Chưa chọn mô hình. Chọn ở mục AI nội bộ bên dưới."
+    here = {"claude": bool(which("claude")), "antigravity": bool(which("agy")), "local": trouble is None}
+    instead = next((NAMES[e] for e in ENGINES if here[e]), "")
+    login = "Đã cài. Phải đăng nhập một lần thì mới dùng được"
+
+    def engine(id: str, name: str, key: str, good: str, bad: str, fix: str) -> None:
+        if here[key] or key in used or (not instead and key != "local"):
+            row(id, name, here[key], good if here[key] else bad,
+                f"Không bắt buộc: DClip tự dùng {instead} thay. Bấm Dùng {instead} cho mọi việc để khỏi hiện dòng này."
+                if instead else fix)
+
+    engine("claude", "Claude (lệnh claude)", "claude", login, "Chưa cài", CLAUDE_FIX + " " + ANY_AI)
+    engine("agy", "Antigravity (lệnh agy)", "antigravity", login, "Chưa cài",
+           "Mở PowerShell, dán lệnh `irm https://antigravity.google/cli/install.ps1 | iex` để cài. Cài xong gõ `agy` rồi "
+           "đăng nhập, sau đó tắt và mở lại DClip. " + ANY_AI)
+    if mine["model"] or "local" in used:
+        row("local", "AI nội bộ (Ollama hoặc máy chủ riêng)", here["local"],
+            f"Nối được, mô hình {mine['model']}" if here["local"] else "Chưa dùng được", trouble or "")
     draft_root = str(cfg.raw["capcut"].get("draft_root") or "")
     has = bool(capcut()) or bool(draft_root and Path(draft_root).is_dir())
     row("capcut", "CapCut", has, "Đã thấy thư mục bản nháp" if has else "Chưa thấy",
