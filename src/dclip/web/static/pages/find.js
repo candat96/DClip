@@ -2,6 +2,10 @@
 import { act, add, api, fmtNum, h, toast } from "../app.js";
 
 
+const WHERE = { edge: "Edge của bạn", chrome: "Chrome của bạn", dclip: "Cửa sổ riêng của DClip" };
+const WHERE_KEY = "dclip-mo-tiktok";
+const savedWhere = () => { const w = localStorage.getItem(WHERE_KEY); return WHERE[w] ? w : "edge"; };
+
 export function findSection(data, ctx) {
   const box = h("section", { class: "find" });
   const grids = {};       // ô → khung kết quả
@@ -18,6 +22,27 @@ export function findSection(data, ctx) {
     const out = await act(() => api("POST", `${ctx.base}/download`, { url, slot }));
     if (out) { if (out.status === "loi") toast(out.error, "err"); poll(); }
   };
+
+  // Mở TikTok bằng trình duyệt nào: trình duyệt hằng ngày đã đăng nhập sẵn, hoặc cửa sổ riêng có nút ⤓.
+  const whereHelp = h("span", { class: "small muted" });
+  const where = h("select", { "aria-label": "Mở TikTok bằng", onchange: () => { localStorage.setItem(WHERE_KEY, where.value); drawWhere(); } },
+    Object.entries(WHERE).map(([k, t]) => h("option", { value: k }, t)));
+  where.value = savedWhere();
+  const drawWhere = () => {
+    whereHelp.textContent = where.value === "dclip"
+      ? "Mỗi video có sẵn nút ⤓ DClip. TikTok hay không cho đăng nhập ở cửa sổ này."
+      : "Ưng video nào thì bấm Share → Copy link (Chia sẻ → Sao chép liên kết), rồi về đây bấm 📋 Dán & tải.";
+    for (const b of box.querySelectorAll(".paste-go")) b.hidden = where.value === "dclip";
+  };
+  const pasteInto = (slot) => act(async () => {
+    let text = "";
+    try { text = await navigator.clipboard.readText(); }
+    catch { throw new Error("DClip chưa được phép đọc link đã chép. Bấm Cho phép khi trình duyệt hỏi, hoặc dán link vào ô bên dưới."); }
+    const urls = [...new Set(text.match(/https?:\/\/[^\s"'<>]*tiktok\.com\/[^\s"'<>]+/g) || [])];
+    if (!urls.length) throw new Error("Chưa có link TikTok nào được chép. Trên video bấm Share → Copy link (Chia sẻ → Sao chép liên kết) rồi quay lại bấm.");
+    for (const u of urls) await download(u, slot);
+    return urls;
+  });
 
   // Dán link tay
   const slotPick = h("select", { "aria-label": "Tải vào ô" }, h("option", { value: "" }, "(không ghi ô)"),
@@ -40,6 +65,7 @@ export function findSection(data, ctx) {
     for (const [k, c] of Object.entries(chips)) c.classList.toggle("on", k === id);
     panel.replaceChildren(panels[id]);
     slotPick.value = id;
+    drawWhere();
   };
 
   const slotPanel = (s) => {
@@ -55,15 +81,18 @@ export function findSection(data, ctx) {
       poll();
       return out;
     });
-    const win = h("button", { class: "ghost", title: "Mở cửa sổ TikTok thật (Chrome), mỗi video có nút ⤓ DClip",
-      onclick: () => act(() => api("POST", `${ctx.base}/tiktok-window`, { slot: s.id, query: q.value }),
-        "Đang mở cửa sổ TikTok… bấm ⤓ DClip trên video bạn chọn.") }, "🪟 Mở TikTok");
+    const win = h("button", { class: "ghost", title: "Mở trang tìm TikTok với từ khoá này",
+      onclick: () => act(() => api("POST", `${ctx.base}/tiktok-window`, { slot: s.id, query: q.value, browser: where.value }),
+        where.value === "dclip" ? "Đang mở cửa sổ TikTok… bấm ⤓ DClip trên video bạn chọn."
+          : `Đang mở ${WHERE[where.value]}… chép link video rồi về đây bấm 📋 Dán & tải.`) }, "🪟 Mở TikTok");
+    const pasteBtn = h("button", { class: "paste-go", hidden: where.value === "dclip", title: `Tải link TikTok bạn vừa chép vào ô ${s.id}`,
+      onclick: () => pasteInto(s.id) }, "📋 Dán & tải");
     return h("div", { class: "find-one", "data-slot": s.id },
       s.describe_vi ? h("div", { class: "vi-line" }, h("b", {}, s.id), " — ", s.describe_vi) : null,
       h("div", { class: s.describe_vi ? "small muted" : "small" }, s.describe_vi ? "" : h("b", {}, s.id), s.describe_vi ? "" : " — ", s.describe),
       h("div", { class: "row" }, q,
         h("button", { class: "primary find-go", onclick: go, title: "DClip tìm tối đa 3 từ khoá của ô trên TikTok, AI giữ tối đa 3 video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm"),
-        win),
+        win, pasteBtn),
       s.queries.length > 1 ? h("div", { class: "links" }, h("span", { class: "small muted" }, "Từ khoá:"),
         s.queries.map((t) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); q.value = t; } }, t))) : null,
       grid);
@@ -99,7 +128,7 @@ export function findSection(data, ctx) {
       return;
     }
     if (s.status === "loi") { grid.append(h("p", { class: "small", style: { color: "var(--err)" } }, s.error)); return; }
-    if (!s.results.length) { grid.append(h("p", { class: "muted" }, s.note ? `${s.note} ` : "", "Thử từ khoá khác, hoặc bấm 🪟 Mở TikTok có nút Tải để tự tìm.")); return; }
+    if (!s.results.length) { grid.append(h("p", { class: "muted" }, s.note ? `${s.note} ` : "", "Thử từ khoá khác, hoặc bấm 🪟 Mở TikTok để tự tìm.")); return; }
     grid.append(h("p", { class: "small muted find-note" },
       `${s.results.length} video đúng ô. Bấm ảnh để xem; ưng thì ✓ Chọn & tải. ${s.note || ""}`));
     const strip = h("div", { class: "find-strip" });
@@ -201,9 +230,9 @@ export function findSection(data, ctx) {
 
   const help = h("details", { class: "find-help" }, h("summary", {}, "Cách dùng"),
     h("p", { class: "small muted" }, "Chọn ô (chip), bấm 🔎 AI tìm: DClip tìm mọi từ khoá của ô trên TikTok, AI chỉ giữ video đúng chủ đề và đúng ô. ",
-      "Hoặc 🪟 Mở TikTok để tự lướt, bấm ⤓ DClip trên video ưng ý. Xem ngay trong app, ✓ Chọn & tải: DClip tải về thư mục clip, tự điền @tên và link gốc. ",
+      "Hoặc 🪟 Mở TikTok để tự lướt. Mở bằng Edge hay Chrome của bạn: chép link video ưng ý rồi bấm 📋 Dán & tải. Mở bằng cửa sổ riêng: bấm ⤓ DClip trên video. Xem ngay trong app, ✓ Chọn & tải: DClip tải về thư mục clip, tự điền @tên và link gốc. ",
       "Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó."),
-    h("p", { class: "small muted" }, "Cả hai cách dùng cửa sổ TikTok riêng của DClip (Chrome, hồ sơ riêng). Lần đầu đăng nhập TikTok trong cửa sổ đó (TikTok không cho tìm khi chưa đăng nhập); cửa sổ nhớ cho lần sau."));
+    h("p", { class: "small muted" }, "🔎 AI tìm luôn chạy trong cửa sổ TikTok riêng của DClip, vì trình duyệt không cho app điều khiển hồ sơ hằng ngày của bạn. TikTok bắt kéo thanh trượt thì kéo trong cửa sổ đó."));
   const missingCount = data.slots.filter((s) => !s.has_clip).length;
   const findAll = h("button", { class: "primary", title: "DClip tìm lần lượt mọi ô còn thiếu clip (mỗi ô 1–2 phút). Bạn cứ làm việc khác; ô nào xong thì kết quả hiện ở ô đó. Tải clip nào vẫn do bạn chọn.",
     onclick: () => act(async () => {
@@ -226,11 +255,13 @@ export function findSection(data, ctx) {
   add(box,
     h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), stopAll, data.slots.length ? findAll : null),
     data.slots.length ? h("div", { class: "slot-chips" }, h("span", { class: "small muted" }, "Ô:"), Object.values(chips)) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."),
+    h("div", { class: "row" }, h("label", { class: "inline" }, "Mở TikTok bằng ", where), whereHelp),
     panel,
     h("div", { class: "row find-paste" }, paste, slotPick, pasteGo),
     downloads);
   const first = (data.slots.find((s) => !s.has_clip) || data.slots[0] || {}).id;
   if (first) select(first);
+  drawWhere();
   timer = setTimeout(poll, 50);
   return box;
 }

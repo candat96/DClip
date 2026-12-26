@@ -671,6 +671,9 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         query = str(body.get("query") or "").strip()
         url = f"https://www.tiktok.com/search/video?{urlencode({'q': query})}" if query else "https://www.tiktok.com/"
 
+        if body.get("browser") in ("edge", "chrome"):
+            browse.open_everyday(url, body["browser"])
+            return {"ok": True, "url": url}
         opener = st.fakes.get("open_window") or browse.open_window
         opener(url, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", slot=str(body.get("slot") or ""),
                on_pick=pick_for(v))

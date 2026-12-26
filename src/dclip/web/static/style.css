@@ -79,6 +79,7 @@ label { display: flex; flex-direction: column; gap: .25rem; font-size: .9rem; }
 label > span { color: var(--muted); }
 label.inline { flex-direction: row; align-items: center; gap: .45rem; }
 
+[hidden] { display: none !important; }
 .badge { display: inline-block; padding: .08rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; background: var(--soft); color: var(--muted); white-space: nowrap; }
 .badge.xong { background: var(--soft-ok); color: var(--ok); }
 .badge.da-dang { background: var(--ok); color: var(--card, #fff); }

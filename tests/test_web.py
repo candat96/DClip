@@ -383,7 +383,7 @@ def test_find_and_download_clip_from_the_app(cfg, sample_clips):
     http.close()
 
 
-def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips):
+def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips, monkeypatch):
     from tests.test_fetch import FakeYDL
 
     opened = {}
@@ -405,6 +405,11 @@ def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips):
         assert opened["slot"] == "s2" and opened["profile"] == cfg.data_dir() / "trinh-duyet-tiktok-chrome"
         text = opened["on_pick"]("https://www.tiktok.com/@maria.k/video/7412345678901234567", "s2")
         assert "DClip" in text
+        everyday = []
+        monkeypatch.setattr("dclip.browse.open_everyday", lambda url, which: everyday.append((url, which)))
+        opened.clear()
+        assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": "a b", "browser": "edge"}).status_code == 200
+        assert everyday == [("https://www.tiktok.com/search/video?q=a+b", "edge")] and not opened
         assert c.get(f"{base}/fetch").json()["downloads"][0]["file"] == "clips/@maria.k s2 7412345678901234567.mp4"
 
 

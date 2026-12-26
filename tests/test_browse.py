@@ -455,3 +455,16 @@ def test_collect_brings_a_frozen_tab_forward_and_reads_it(monkeypatch):
 def test_collect_keeps_videos_already_read_when_scrolling_freezes(monkeypatch):
     conn, cdp = _freezing(monkeypatch, lambda expr, front: "scrollBy" in expr)
     assert len(_collect(cdp)) == 1
+
+
+def test_open_everyday_browser_has_no_dclip_profile_or_control_port(tmp_path):
+    """Edge hằng ngày đã đăng nhập sẵn: chỉ mở trang, không đụng hồ sơ, không bật chế độ điều khiển."""
+    exe = tmp_path / "msedge.exe"
+    exe.write_text("x")
+    seen = []
+    browse.open_everyday("https://www.tiktok.com/", "edge", candidates=[tmp_path / "chrome.exe", exe], popen=lambda a, **k: seen.append(a))
+    assert seen == [[str(exe), "https://www.tiktok.com/"]]
+    with pytest.raises(browse.UserError, match="Google Chrome"):
+        browse.open_everyday("https://www.tiktok.com/", "chrome", candidates=[tmp_path / "chrome.exe", exe], popen=lambda a, **k: None)
+    with pytest.raises(browse.UserError):
+        browse.open_everyday("https://www.tiktok.com/", "calc", candidates=[exe], popen=lambda a, **k: None)

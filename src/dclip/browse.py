@@ -22,7 +22,7 @@ from dclip.log import get_logger
 
 logger = get_logger("browse")
 
-__all__ = ["BINDING", "Cdp", "UserError", "close_all", "collect_tiktok", "find_browser", "launch_args", "open_window",
+__all__ = ["BINDING", "Cdp", "UserError", "close_all", "collect_tiktok", "find_browser", "launch_args", "open_everyday", "open_window",
            "read_port"]
 
 BINDING = "dclipTai"
@@ -148,6 +148,21 @@ def find_browser(candidates: list[Path] | None = None) -> Path | None:
         if Path(p).is_file():
             return Path(p)
     return None
+
+
+EVERYDAY = {"edge": ("msedge.exe", "Microsoft Edge"), "chrome": ("chrome.exe", "Google Chrome")}
+
+
+def open_everyday(url: str, which: str, *, candidates: list[Path] | None = None, popen=subprocess.Popen) -> None:
+    """Mở `url` trong Edge/Chrome hằng ngày của chủ kênh (đã đăng nhập sẵn). DClip không điều khiển được trình duyệt này
+    nên không có nút ⤓: chủ kênh chép link rồi dán về DClip."""
+    if which not in EVERYDAY:
+        raise UserError("Chưa chọn đúng trình duyệt để mở TikTok.")
+    name, label = EVERYDAY[which]
+    exe = find_browser([p for p in (candidates if candidates is not None else CANDIDATES) if Path(p).name.lower() == name])
+    if not exe:
+        raise UserError(f"Không thấy {label} trên máy này. Chọn trình duyệt khác ở ô “Mở TikTok bằng”.")
+    popen([str(exe), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def launch_args(exe: str | Path, profile: Path, url: str) -> list[str]:
