@@ -1,5 +1,5 @@
 // Thẻ Clip — Tìm & tải: DClip tìm trên TikTok (cửa sổ TikTok của DClip), AI chọn video đúng ô, xem trong app, chọn là tải.
-import { act, add, api, fmtNum, h, toast } from "../app.js";
+import { act, add, api, confirmBox, fmtNum, h, toast } from "../app.js";
 
 
 const WHERE = { edge: "Edge của bạn", chrome: "Chrome của bạn", dclip: "Cửa sổ riêng của DClip" };
@@ -215,6 +215,8 @@ export function findSection(data, ctx) {
     lastDone = done;
     const searching = Object.values(st.searches).filter((s) => s.status === "dang-tim").length;
     stopAll.hidden = !searching;
+    getAll.hidden = !st.left;
+    getAll.textContent = `⤓ Tải hết ${st.left} clip đã tìm`;
     stopAll.textContent = `⏹ Dừng tìm (${searching} ô)`;
     const busy = searching > 0 || st.downloads.some((d) => d.status === "dang-tai");
     timer = setTimeout(poll, busy ? 2000 : 6000);
@@ -245,8 +247,17 @@ export function findSection(data, ctx) {
       return out;
     }) }, "⏹ Dừng tìm");
   box.stopAll = stopAll;
+  const getAll = h("button", { hidden: true, title: "Tải mọi clip AI đã tìm mà chưa tải, mỗi clip vào đúng ô của nó",
+    onclick: () => act(async () => {
+      if (!await confirmBox("Tải hết clip đã tìm?", "DClip tải mọi clip AI đã tìm thấy, kể cả clip chỉ gần đúng ô và clip của đài truyền hình. "
+        + "Tải xong bấm Nhận clip: AI xem từng clip và báo clip nào nên bỏ. Clip nào giữ lại vẫn do bạn chốt và chịu trách nhiệm.", "⤓ Tải hết")) return null;
+      const out = await api("POST", `${ctx.base}/download-all`);
+      toast(out.message, out.queued ? "ok" : "");
+      poll();
+      return out;
+    }) }, "⤓ Tải hết");
   add(box,
-    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), stopAll, data.slots.length ? findAll : null),
+    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), stopAll, getAll, data.slots.length ? findAll : null),
     data.slots.length ? h("div", { class: "slot-chips" }, h("span", { class: "small muted" }, "Ô:"), Object.values(chips)) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."),
     whereNote,
     panel,

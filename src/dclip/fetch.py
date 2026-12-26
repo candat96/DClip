@@ -362,7 +362,30 @@ class Fetcher:
         with self.lock:
             live = {k[1]: dict(s) for k, s in self.searching.items() if k[0] == self._key(v)}
             downloads = [dict(i) for i in self.items.get(self._key(v), [])]
-        return {"searches": {**saved, **live}, "downloads": downloads}
+        searches = {**saved, **live}
+        return {"searches": searches, "downloads": downloads, "left": len(self._left(v, searches, downloads))}
+
+    @staticmethod
+    def _left(v: Video, searches: dict, downloads: list[dict]) -> list[tuple[str, str]]:
+        """(ô, link) của các clip đã tìm thấy mà chưa tải; clip nằm ở nhiều ô chỉ lấy một lần, clip tải lỗi được tải lại."""
+        have = {str(s.get("id") or "") for rel, s in _sources(v).items() if (v.folder / rel).is_file()}
+        have |= {kind_of(d["url"])[1] for d in downloads if d["status"] == "dang-tai"}
+        out = []
+        for slot, s in searches.items():
+            for r in s.get("results") or []:
+                vid = kind_of(r.get("url") or "")[1]
+                if vid and vid not in have:
+                    have.add(vid)
+                    out.append((slot, r["url"]))
+        return out
+
+    def download_all(self, v: Video, *, ydl_cls=None) -> int:
+        """Đưa mọi clip đã tìm thấy mà chưa tải vào hàng tải, trả số clip."""
+        now = self.state(v)
+        todo = self._left(v, now["searches"], now["downloads"])
+        for slot, url in todo:
+            self.download(v, url, slot="" if slot == "tu-do" else slot, ydl_cls=ydl_cls)
+        return len(todo)
 
     def download(self, v: Video, url: str, *, slot: str = "", ydl_cls=None,
                  on_change: Callable[[dict], None] | None = None) -> dict:

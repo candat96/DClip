@@ -383,6 +383,39 @@ def test_find_and_download_clip_from_the_app(cfg, sample_clips):
     http.close()
 
 
+def test_download_all_takes_each_found_clip_once(cfg, sample_clips):
+    from dclip.store import write_json_atomic
+    from tests.test_fetch import FakeYDL
+
+    class Ydl(FakeYDL):  # mỗi link một video riêng; link có số 9 ở cuối bị TikTok chặn
+        def extract_info(self, url, download=True):
+            if url.endswith("9"):
+                raise RuntimeError("blocked")
+            FakeYDL.info = {"id": url.rsplit("/", 1)[1], "extractor_key": "TikTok", "uploader": "a", "webpage_url": url}
+            return super().extract_info(url, download=download)
+
+    FakeYDL.calls, FakeYDL.source = [], sample_clips["doc"]
+    link = lambda n: f"https://www.tiktok.com/@a/video/741234567890123456{n}"  # noqa: E731
+    app = create_app(cfg, fakes={"ydl": Ydl, "inline_fetch": True})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        assert c.post(f"{base}/download-all").json()["queued"] == 0
+        found = lambda *ns: {"status": "xong", "results": [{"url": link(n), "id": f"741234567890123456{n}"} for n in ns]}  # noqa: E731
+        write_json_atomic(Path(c.get(f"{base}/clips").json()["folder"]).parent / "tim-clip.json",
+                          {"s1": found(1, 2), "s2": found(2, 3), "s3": found(9)})
+        c.post(f"{base}/download", json={"url": link(1), "slot": "s1"})
+        assert c.get(f"{base}/fetch").json()["left"] == 3  # clip 1 đã tải; clip 2 nằm ở hai ô chỉ tính một
+        out = c.post(f"{base}/download-all").json()
+        assert out["queued"] == 3 and "3 clip" in out["message"]
+        state = c.get(f"{base}/fetch").json()
+        assert sorted((d["slot"], d["url"][-1], d["status"]) for d in state["downloads"]) == [
+            ("s1", "1", "xong"), ("s1", "2", "xong"), ("s2", "3", "xong"), ("s3", "9", "loi")]
+        assert state["left"] == 1  # clip lỗi còn tải lại được
+        assert c.post(f"{base}/download-all").json()["queued"] == 1
+
+
 def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips, monkeypatch):
     from tests.test_fetch import FakeYDL
 

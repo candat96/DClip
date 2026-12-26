@@ -688,6 +688,13 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             raise UserError("Dán link video (https://…).")
         return st.fetcher.download(v, url, slot=str(body.get("slot") or ""), ydl_cls=st.fakes.get("ydl"))
 
+    @app.post("/api/channels/{cid}/videos/{vid}/download-all")
+    def post_download_all(cid: str, vid: str) -> dict:
+        """Tải hết clip AI đã tìm thấy mà chưa tải."""
+        n = st.fetcher.download_all(video(cid, vid), ydl_cls=st.fakes.get("ydl"))
+        return {"queued": n, "message": f"Đang tải {n} clip. Tải xong bấm Nhận clip để AI xem." if n
+                else "Không còn clip nào để tải. Bấm Tìm tất cả ô còn thiếu trước."}
+
     @app.post("/api/channels/{cid}/videos/{vid}/tiktok-window")
     def post_tiktok_window(cid: str, vid: str, body: dict) -> dict:
         v = video(cid, vid)
