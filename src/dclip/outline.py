@@ -99,8 +99,15 @@ TOPIC_SCHEMA = {
 }
 
 
-def _pages(links: list[str], topic: str, log: Callable[[str], None], small: Callable[[str, dict], dict]) -> str:
-    """Báo DClip mở giúp cho AI không tự vào web; từ khoá do chính AI đó chọn."""
+def _own_url(url: str, read: list[str]) -> str:
+    from dclip import research
+
+    return research.own_url(url, read[-1]) if read else url
+
+
+def _pages(links: list[str], topic: str, log: Callable[[str], None], small: Callable[[str, dict], dict],
+           read: list[str]) -> str:
+    """Báo DClip mở giúp cho AI không tự vào web; từ khoá do chính AI đó chọn. `read` giữ lại để soát link AI chép."""
     from dclip import research
 
     try:
@@ -112,7 +119,8 @@ def _pages(links: list[str], topic: str, log: Callable[[str], None], small: Call
     except AiError:
         words = []
     with httpx.Client(headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}) as http:
-        return research.gather(links, words or research.queries(topic), http=http, log=log)
+        read.append(research.gather(links, words or research.queries(topic), http=http, log=log))
+    return read[-1]
 
 
 def pick_topic(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | None = None) -> Video:
@@ -124,15 +132,16 @@ def pick_topic(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn 
     prompt = prompts.fill(task, channel=v.channel.name, today=date.today().isoformat(), hint=v.hint or "(none)",
                           done="\n".join(f"- {t}" for t in done) or "(none yet)")
     log("AI đang tìm tin mới để chọn chủ đề…")
+    read: list[str] = []
     raw = ask_step(cfg, "topic", log=log, ask=ask, prompt=prompt,
-                   material=lambda small: _pages([], v.hint or v.channel.niche or v.channel.name, log, small),
+                   material=lambda small: _pages([], v.hint or v.channel.niche or v.channel.name, log, small, read),
                    system=prompts.fill(system, style=v.channel.ai_style()), schema=TOPIC_SCHEMA,
                    tools=("WebSearch", "WebFetch"))
     topic = str(raw.get("topic") or "").strip()
     if not topic:
         raise UserError("AI không chọn được chủ đề. Bấm Chủ đề khác để thử lại, hoặc gõ chủ đề ở Sửa chủ đề.")
     v.topic = topic
-    v.links = [str(u).strip() for u in raw.get("links") or [] if str(u).strip().startswith("http")][:5]
+    v.links = [_own_url(str(u).strip(), read) for u in raw.get("links") or [] if str(u).strip().startswith("http")][:5]
     v.notes = "\n".join(x for x in (str(raw.get("why_now") or "").strip(), str(raw.get("notes") or "").strip()) if x)
     save_video(v)
     log(f"Chủ đề: {topic}")
@@ -171,12 +180,15 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
     prompt = prompts.fill(task, topic=v.topic, notes=v.notes or "(none)", links=links,
                           script=OWN_SCRIPT_NOTE.format(script=script) if script else "")
     log("AI đang nghiên cứu chủ đề và lập dàn ý (có thể mất vài phút)…")
+    read: list[str] = []
     raw = ask_step(cfg, "outline", log=log, ask=ask, prompt=prompt,
-                   material=lambda small: _pages(v.links, v.topic, log, small),
+                   material=lambda small: _pages(v.links, v.topic, log, small, read),
                    system=prompts.fill(system, style=v.channel.ai_style()), schema=OUTLINE_SCHEMA,
                    tools=("WebSearch", "WebFetch"))
     outline = normalize(raw, v.topic)
     facts = all_facts(outline)
+    for f in facts:
+        f["url"] = _own_url(f["url"], read)
     log(f"Dàn ý có {len(outline['chapters'])} chương, {len(all_slots(outline))} chỗ cần clip, {len(facts)} số liệu.")
     own = http is None
     http = http or httpx.Client(headers={"User-Agent": UA})

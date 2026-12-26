@@ -111,9 +111,8 @@ def problem(local: dict) -> str | None:
     return None
 
 
-def _context(local: dict, model: str, chars: int, images: int) -> int:
+def _context(info: dict, model: str, chars: int, images: int) -> int:
     """num_ctx vừa đủ cho đề bài và câu trả lời, không quá sức mô hình; đề bài dài hơn sức mô hình thì báo lỗi."""
-    info = _check(_send("POST", f"{_root(local['url'])}/api/show", local, body={"model": model}), local, model)
     limit = next((int(v) for k, v in (info.get("model_info") or {}).items() if k.endswith(".context_length")), 0)
     prompt = chars // CHARS_PER_TOKEN + images * IMAGE_TOKENS
     if limit and prompt >= limit:
@@ -152,8 +151,11 @@ def _ollama(prompt: str, system: str, schema: dict, local: dict, model: str, pic
     user: dict = {"role": "user", "content": prompt}
     if pictures:
         user["images"] = pictures
+    info = _check(_send("POST", f"{_root(local['url'])}/api/show", local, body={"model": model}), local, model)
     body = {"model": model, "messages": [{"role": "system", "content": system}, user], "stream": False, "format": schema,
-            "options": {"num_ctx": _context(local, model, len(prompt) + len(system), len(pictures))}}
+            "options": {"num_ctx": _context(info, model, len(prompt) + len(system), len(pictures))}}
+    if "thinking" in (info.get("capabilities") or []):
+        body["think"] = False  # mô hình nhỏ "nghĩ" mấy phút, ăn hết chỗ của câu trả lời
     data = _check(_send("POST", f"{_root(local['url'])}/api/chat", local, body=body, timeout=timeout), local, model)
     return str((data.get("message") or {}).get("content") or ""), data.get("done_reason") == "length"
 

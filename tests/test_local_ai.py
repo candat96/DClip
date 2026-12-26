@@ -43,6 +43,16 @@ def test_ollama_answers_by_schema_with_room_for_the_whole_prompt(net):
     assert '"ok"' in sent["messages"][0]["content"]  # khuôn cũng nằm trong lời nhắc: có mô hình bỏ qua `format`
 
 
+def test_ollama_thinking_is_switched_off_only_where_it_exists(net):
+    """Mô hình nhỏ "nghĩ" mấy phút và chiếm chỗ của câu trả lời; mô hình không biết nghĩ thì đừng gửi cờ này."""
+    chat = _ollama(net)
+    _ask(_local())
+    assert "think" not in json.loads(chat.calls[0].request.content)
+    net.post(f"{OLLAMA}/api/show").respond(json={"model_info": {"x.context_length": 32768}, "capabilities": ["thinking"]})
+    _ask(_local())
+    assert json.loads(chat.calls[1].request.content)["think"] is False
+
+
 def test_ollama_prompt_longer_than_the_model_can_read_is_refused(net):
     chat = _ollama(net, context=4096)
     with pytest.raises(AiError, match="quá dài"):
@@ -233,8 +243,49 @@ def test_local_ai_picks_the_news_keywords_itself(cfg, monkeypatch):
 
     for _ in range(2):  # lần hai mô hình trả từ khoá hỏng: dùng từ khoá rút từ câu chủ đề
         ask_step(cfg, "outline", log=lambda m: None, ask=fake, prompt="p", system="s", schema={},
-                 material=lambda small: _pages([], "People are leaving restaurants", lambda m: None, small))
+                 material=lambda small: _pages([], "People are leaving restaurants", lambda m: None, small, []))
     assert asked == [["restaurant prices", "dining out decline"], ["leaving restaurants"]]
+
+
+def test_links_the_model_miscopied_go_back_to_the_page_it_read(cfg, monkeypatch, net):
+    """Mô hình nhỏ chép sai một chữ trong link dài thì số liệu thành "không mở được" oan."""
+    from datetime import date
+
+    from dclip import fake, outline
+    from dclip.channels import create_channel
+    from dclip.videos import create_video
+
+    right = "https://news.example/economy/why-americans-dining-less-140054182.html"
+    monkeypatch.setattr(research, "gather", lambda links, words, **kw: f"### T\nURL: {right}\nDate: x\nBody")
+    net.route().respond(404)
+    cfg = save_config(cfg, {"ai": {"engine_by_step": {"outline": "local"}, "local": {"url": OLLAMA, "model": "m"}}})
+
+    def ask(prompt, *, schema, **kw):
+        if schema is not outline.OUTLINE_SCHEMA:
+            return {"queries": ["x"]}
+        out = fake.fake_ask(prompt, schema=schema)
+        facts = [f for c in out["chapters"] for f in c["facts"]]
+        for f in facts:
+            f["url"] = "https://other.example/x"
+        facts[0]["url"] = right.replace("americans-dining", "americans-are-dining")
+        return out
+
+    v = create_video(create_channel(cfg, "Kênh"), "T", [], "", today=date(2026, 12, 26))
+    urls = [f["url"] for f in outline.all_facts(outline.run_outline(v, cfg, log=lambda m: None, ask=ask))]
+    assert urls[0] == right and set(urls[1:]) == {"https://other.example/x"}
+
+
+def test_research_prefers_pages_that_can_be_opened_again(net):
+    """Trang chỉ đọc được tóm tắt thì số liệu lấy ở đó không kiểm được: chỉ dùng khi thiếu trang mở được."""
+    items = "".join(RSS.split("<item>")[1].split("</item>")[0].join(["<item>", "</item>"]).replace("fa&amp;", f"f{n}&amp;")
+                    for n in "abcd")
+    net.get(url__startswith="https://www.bing.com/news/search").respond(text=f"<rss>{items}</rss>")
+    net.get("https://news.example/a").respond(text="<p>.</p>")
+    for n in "bcd":
+        net.get(f"https://news.example/{n}").respond(text="<p>" + "Eggs rose 12% in November. " * 30 + "</p>")
+    with httpx.Client() as http:
+        text = research.gather([], ["Egg prices"], http=http, log=lambda m: None)
+    assert "https://news.example/b" in text and "https://news.example/a" not in text
 
 
 def test_research_with_no_network_says_so_and_goes_on(net):

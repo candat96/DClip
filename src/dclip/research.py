@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import html
 import re
 from collections.abc import Callable
@@ -18,6 +19,7 @@ MAX_PAGES = 7
 PAGE_CHARS = 5000
 MIN_CHARS = 300
 PER_QUERY = 4
+ENOUGH = 3  # đủ chừng này trang mở được thì bỏ các trang chỉ có tóm tắt
 # Chữ đệm làm Bing trả tin lạc đề ("Millions of Americans are walking away from Obamacare").
 FILLER = set("""a about after all americans america american an and are as at be because been but by can do for from get gets
 going had has have he her his how i in into is it its just keeps more most much my no not now of on or our out people
@@ -78,21 +80,29 @@ def _article(url: str, *, http: httpx.Client) -> str:
     return " ".join(text.split())[:PAGE_CHARS]
 
 
+def own_url(url: str, material: str) -> str:
+    """Link mô hình chép sai vài chữ thì trả về đúng link của trang nó đã đọc; link khác hẳn thì giữ nguyên."""
+    known = re.findall(r"^URL: (\S+)$", material, re.M)
+    return next(iter(difflib.get_close_matches(url, known, n=1, cutoff=0.9)), url)
+
+
 def gather(links: list[str], words: list[str], *, http: httpx.Client, log: Callable[[str], None]) -> str:
     """Khối chữ gắn vào đề bài: các trang DClip đã mở được, link của chủ kênh đứng trước."""
     log("AI nội bộ không tự vào web: DClip mở báo giúp…")
     todo = [{"url": u, "title": "", "date": "", "text": "", "own": True} for u in links]
     todo += [n for n in news(words, http=http) if n["url"] not in links]
-    blocks = []
+    blocks, short = [], []
     for page in todo:
         if len(blocks) >= MAX_PAGES:
             break
         text = _article(page["url"], http=http)
-        if len(text) < MIN_CHARS:
-            if not page["text"]:
-                continue
-            text = f"(only the summary could be read) {page['text']}"
-        blocks.append(f"### {page['title'] or 'Page from the owner'}\nURL: {page['url']}\nDate: {page['date'] or 'unknown'}\n{text}")
+        head = f"### {page['title'] or 'Page from the owner'}\nURL: {page['url']}\nDate: {page['date'] or 'unknown'}\n"
+        if len(text) >= MIN_CHARS:
+            blocks.append(head + text)
+        elif page["text"]:
+            short.append(f"{head}(only the summary could be read) {page['text']}")
+    if len(blocks) < ENOUGH:
+        blocks += short[:MAX_PAGES - len(blocks)]
     if not blocks:
         log("Không mở được trang nào. Dàn ý sẽ không có số liệu; dán link bài báo vào video rồi chạy lại nếu cần số liệu.")
         return ("\n\nYou have no web tools and no pages could be opened. Do not state numbers, dates or URLs; "
