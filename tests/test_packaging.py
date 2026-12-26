@@ -140,3 +140,23 @@ def test_setup_puts_skills_where_claude_and_antigravity_look():
     assert len(lines) == 2
     for folder, row in zip(("\\.claude\\skills", "\\.gemini\\config\\skills"), lines):
         assert folder in row and "onlyifdoesntexist" in row and "uninsneveruninstall" in row  # không đè skill máy đó đã có
+
+
+def test_new_channel_takes_the_model_setup_but_no_videos_name_or_niche(cfg, tmp_path):
+    from dclip.channels import create_channel, list_channels, save_channel
+
+    model = create_channel(cfg, "Kênh Mẫu", niche="tiền bạc")
+    model.voice["voice_id"], model.target_minutes = "giong-tre", [16, 20]
+    save_channel(model)
+    model.style_path.write_text("# Channel style book — Kênh Mẫu\n\nĐầu.\n\n## Niche\n\n- Chuyện tiền.\n\n## Format\n\n- Clip.\n",
+                                encoding="utf-8")
+    (model.folder / "video" / "v1").mkdir()
+    (model.folder / "video" / "v1" / "outline.json").write_text("{}", encoding="utf-8")
+    out = tmp_path / "ra"
+    (out / "kenh" / "kenh-cu").mkdir(parents=True)
+    _build().pack_new_channel(cfg, model.slug, out)
+    there = save_config(load_config(tmp_path / "may-khac"), {"data_dir": str(out)})
+    [new] = list_channels(there)
+    assert (new.name, new.niche, new.target_minutes, new.voice["voice_id"]) == ("Kênh mới", "", [16, 20], "giong-tre")
+    assert new.id != model.id and not list((new.folder / "video").iterdir())
+    assert new.style() == "# Channel style book\n\nĐầu.\n\n## Format\n\n- Clip.\n"

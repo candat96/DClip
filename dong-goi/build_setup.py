@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -182,6 +184,30 @@ def pack_channels(data: Path, out: Path) -> list[str]:
     return names
 
 
+def pack_new_channel(cfg, model: str, out: Path, name: str = "Kênh mới") -> Path:
+    """Một kênh trống cạnh file Setup, lấy thiết lập và cách dựng của kênh mẫu; bỏ video, tên và chủ đề riêng của kênh đó."""
+    from datetime import datetime
+
+    from dclip.channels import list_channels, save_channel
+    from dclip.store import slugify
+
+    source = next((c for c in list_channels(cfg) if c.slug == model), None)
+    if source is None:
+        raise RuntimeError(f"Không có kênh mẫu {model}.")
+    style = re.sub(r"^## Niche\n.*?(?=^## |\Z)", "", source.style(), flags=re.M | re.S)
+    style = re.sub(r"\A# .*", "# Channel style book", style)
+    if (out / "kenh").exists():
+        shutil.rmtree(out / "kenh")
+    source.slug = slugify(name)
+    source.folder = out / "kenh" / source.slug
+    source.id, source.name, source.niche = secrets.token_hex(4), name, ""
+    source.created = datetime.now().isoformat(timespec="seconds")
+    (source.folder / "video").mkdir(parents=True)
+    source.style_path.write_text(style, encoding="utf-8", newline="\n")
+    save_channel(source)
+    return source.folder
+
+
 def find_iscc() -> Path:
     for path in [Path(os.environ["ISCC"])] if os.environ.get("ISCC") else ISCC_AT:
         if path.is_file():
@@ -194,6 +220,8 @@ def main() -> int:
     parser.add_argument("--stage", action="store_true", help="Chỉ gom và tự kiểm, không tạo file cài.")
     parser.add_argument("--kenh", action="store_true",
                         help="Kèm các kênh trên máy này: ra thư mục dist/DClip-<phiên bản> chép nguyên sang máy kia.")
+    parser.add_argument("--kenh-moi", metavar="KÊNH_MẪU",
+                        help="Kèm đúng một kênh trống, thiết lập như kênh mẫu (tên thư mục kênh), không có video.")
     args = parser.parse_args()
     started = time.monotonic()
     ver = version()
@@ -204,15 +232,17 @@ def main() -> int:
     if args.stage:
         return 0
     print(f"[3/3] Nén thành bộ cài… ({time.monotonic() - started:.0f}s)", flush=True)
-    out = OUT / f"DClip-{ver}" if args.kenh else OUT
+    out = OUT / f"DClip-{ver}" if args.kenh or args.kenh_moi else OUT
     out.mkdir(parents=True, exist_ok=True)
     subprocess.run([str(find_iscc()), "/Q", f"/DAppVersion={ver}", f"/DSourceDir={app}", f"/DOutputDir={out}",
                     str(HERE / "DClip.iss")], check=True)
     setup = out / f"DClip-Setup-{ver}.exe"
     shutil.copy2(HERE / "Huong-dan-cai-dat.html", out)
-    if args.kenh:
-        from dclip.config import load_config
+    from dclip.config import load_config
 
+    if args.kenh_moi:
+        print(f"Kèm kênh trống: {pack_new_channel(load_config(ROOT), args.kenh_moi, out)}")
+    elif args.kenh:
         print("Kèm kênh: " + ", ".join(pack_channels(load_config(ROOT).data_dir(), out)))
     print(f"Xong: {setup} ({setup.stat().st_size / 1024 / 1024:.0f} MB, {time.monotonic() - started:.0f}s)")
     return 0
