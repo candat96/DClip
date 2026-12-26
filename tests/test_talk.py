@@ -57,3 +57,13 @@ def test_owner_edited_board_is_not_cut():
     board = {"segments": [_clip("a"), *[_talk(f"n{i}") for i in range(6)], _clip("b", "k02", 3, 9)]}
     out, _ = validate(board, CLIPS, OUTLINE, fill_gaps=False)
     assert len(out["segments"]) == 8
+
+
+def test_cut_keeps_the_closing_line_of_the_video():
+    texts = [f"Line {i} " + " ".join(["word"] * 17) + " end." for i in range(6)]
+    board = {"segments": [_clip("a", hook=True), _clip("b", "k02", 3, 9),
+                          *[_talk(f"n{i}", t) for i, t in enumerate(texts)]]}
+    out, warnings = validate(board, CLIPS, OUTLINE, renumber=True)
+    kept = [s["text"] for s in out["segments"] if s["kind"] == "narration"]
+    assert kept == [texts[0], texts[1], texts[5]]  # bỏ câu giữa, giữ câu kết
+    assert any("30 giây" in w for w in warnings)

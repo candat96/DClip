@@ -307,7 +307,7 @@ def _talk_seconds(seg: dict) -> float:
 
 def _talk_limit(out: list[dict], warnings: list[str]) -> None:
     """Bảng AI vừa dựng: sau mỗi clip chỉ khoảng TALK_MAX giây lời bình rồi vào clip tiếp. Thẻ chương luôn giữ; câu
-    đầu của quãng và câu mở mỗi chương luôn giữ; các câu khác giữ theo thứ tự tới khi hết TALK_MAX, còn lại bỏ.
+    đầu của quãng, câu mở mỗi chương và câu kết của video luôn giữ; các câu khác giữ theo thứ tự tới khi hết TALK_MAX, còn lại bỏ.
     Thiếu clip thì video ngắn lại chứ không nói dài."""
     if not any(s["kind"] == "clip" for s in out):
         return
@@ -318,8 +318,9 @@ def _talk_limit(out: list[dict], warnings: list[str]) -> None:
         elif runs:
             runs[-1][1].append(s)
     drop: set[int] = set()
+    closing = next((id(s) if s["kind"] == "narration" else 0 for s in reversed(out) if s["kind"] != "chapter"), 0)
     for after, run in runs:
-        must, opener = set(), True
+        must, opener = {id(s) for s in run if id(s) == closing}, True
         for s in run:
             if s["kind"] == "chapter":
                 opener = True
