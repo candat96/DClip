@@ -49,6 +49,7 @@ def run_checkup(v: Video, *, log: Log, movie: Path | None = None, today: date | 
     """Soát bảng dựng, giọng, clip và (nếu có `movie`) chính file video đã ghép. Ghi soat.json."""
     from dclip.clips import read_index
     from dclip.edit import read_edit, starts
+    from dclip.fetch import source_for
     from dclip.voice import read_voice_index
 
     today = today or date.today()
@@ -122,6 +123,15 @@ def run_checkup(v: Video, *, log: Log, movie: Path | None = None, today: date | 
         if not c.get("handle"):
             add("xem", f"Clip {cid} chưa có @tên chính chủ (đoạn {first['id']}, {clock(at[first['id']])}).",
                 "Sang thẻ Clip, gõ @tên vào ô dưới mã clip.", seg=first["id"], when=at[first["id"]], tab="clips")
+        song = str(source_for(v, str(c.get("file") or "")).get("music") or "")
+        heard = [s for s in used if s["kind"] == "clip"]  # chỗ khác clip chỉ có hình, không có tiếng
+        if song and heard:
+            add("capcut", f"Clip {_who(c)} có nhạc nền “{song}”: "
+                + ", ".join(f"{clock(at[s['id']])} đến {clock(ends[s['id']])}" for s in heard)
+                + ". YouTube dễ báo bản quyền.",
+                "Trong CapCut: bấm vào đoạn đó, mở mục Âm thanh, bật tách giọng nói (Isolate voice) để giữ lời và bỏ nhạc. "
+                "Đăng rồi mới bị báo thì vào YouTube Studio, mục Bản quyền, chọn Tắt tiếng bài hát.",
+                seg=heard[0]["id"], when=at[heard[0]["id"]])
         hide = [PRIVACY.get(p, p) for p in c.get("privacy") or []]
         if hide:
             spans: list[list[float]] = []

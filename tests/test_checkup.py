@@ -277,6 +277,22 @@ def test_checkup_asks_to_cover_a_third_party_name_on_screen(board):
     assert f"{checkup.clock(at['g02'])} đến " in todo[0]["text"]
 
 
+def test_checkup_warns_about_songs_where_the_clip_sound_is_heard(board):
+    """Video đã đăng bị YouTube chặn vì nhạc nền của clip: phải báo trước, đúng chỗ nghe thấy tiếng clip."""
+    from dclip.edit import starts
+    from dclip.fetch import SOURCES
+    from dclip.voice import read_voice_index
+
+    assert not any("bản quyền" in i["text"] for i in _items(board))
+    file = next(c for c in read_index(board)["clips"] if c["id"] == "k01")["file"]
+    write_json_atomic(board.path(SOURCES), {file: {"music": "Goodies (Instrumental) của Ciara"}})
+    song = [i for i in _items(board) if "bản quyền" in i["text"]]
+    assert len(song) == 1 and song[0]["level"] == "capcut" and song[0]["seg"] == "g02"
+    at = starts(read_edit(board), read_voice_index(board))["g02"]
+    assert "Goodies (Instrumental) của Ciara" in song[0]["text"] and checkup.clock(at) in song[0]["text"]
+    assert "Isolate voice" in song[0]["fix"]
+
+
 def test_every_privacy_kind_the_ai_may_return_has_the_same_label_everywhere():
     """Loại AI được phép trả (inspect.md) phải có nhãn tiếng Việt ở cả phần soát video lẫn thẻ Clip."""
     src = Path(checkup.__file__).parent

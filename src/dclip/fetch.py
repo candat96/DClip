@@ -200,6 +200,18 @@ class _Stopped(Exception):
     """Người dùng bấm Dừng tìm."""
 
 
+_OWN_SOUND = re.compile(r"(?i)original|оригинал|nhạc nền -|^som |^son |^suono |orijinal|oryginaln|ต้นฉบับ|原[声聲]|オリジナル|오리지널|الأصلي")  # tiếng của chính người quay
+
+
+def song_of(info: dict) -> str:
+    """`Tên bài của Ca sĩ` khi clip gắn bài hát (YouTube dễ báo bản quyền); "" khi là tiếng gốc của người quay."""
+    track = str(info.get("track") or "").strip()
+    if not track or _OWN_SOUND.search(track):
+        return ""
+    artist = str(info.get("artist") or ", ".join(info.get("artists") or [])).strip()
+    return f"{track} của {artist}" if artist else track
+
+
 def _with_real_sound(url: str, video: Path, folder: Path, *, ydl_cls, log: Callable[[str], None]) -> Path:
     """File tiếng riêng của TikTok chỉ có bài hát gắn kèm, mất lời người nói: lấy tiếng từ bản gộp ghép vào hình."""
     folder.mkdir()
@@ -266,7 +278,7 @@ def download(url: str, v: Video, *, slot: str = "", ydl_cls=None, log: Callable[
             rel = f"clips/{target.name}"
             data = _sources(v)
             data[rel] = {"url": page, "id": vid, "handle": handle, "slot": slot, "title": str(info.get("title") or ""),
-                         "at": time.strftime("%Y-%m-%d %H:%M")}
+                         "music": song_of(info), "at": time.strftime("%Y-%m-%d %H:%M")}
             write_json_atomic(v.folder / SOURCES, data)
         log(f"Đã tải {target.name}.")
         return {"file": rel, "handle": handle, "title": str(info.get("title") or ""), "already": False}

@@ -149,6 +149,25 @@ def test_download_puts_clip_in_folder_with_handle_and_source(video, cfg, sample_
     assert (c["handle"], c["handle_from"], c["source_url"]) == ("@maria.k", "link", url)
 
 
+@pytest.mark.parametrize(("track", "artist", "kept"), [
+    ("Goodies (Instrumental)", "Ciara", "Goodies (Instrumental) của Ciara"),
+    ("Morning cafe jazz", None, "Morning cafe jazz"),
+    ("original sound - maria.k", "maria.k", ""),
+    ("sonido original", "Estefany", ""),
+    ("เสียงต้นฉบับ - kittikmr", "veesun95", ""),
+    ("原聲 - mei", "mei", ""),
+    (None, None, ""),
+])
+def test_download_remembers_the_song_but_not_the_own_voice(video, sample_clips, ydl, track, artist, kept):
+    """TikTok ghi bài hát gắn kèm: phải nhớ để báo bản quyền; tiếng gốc của người quay thì không phải bài hát."""
+    url = "https://www.tiktok.com/@maria.k/video/7412345678901234567"
+    ydl.info = {"id": "7412345678901234567", "extractor_key": "TikTok", "uploader": "maria.k", "webpage_url": url,
+                "track": track, "artist": artist}
+    ydl.source = sample_clips["doc"]
+    out = fetch.download(url, video, slot="s2", ydl_cls=ydl, log=lambda m: None)
+    assert fetch.source_for(video, out["file"])["music"] == kept
+
+
 def test_download_refuses_non_web_links(video, ydl):
     with pytest.raises(fetch.UserError):
         fetch.download("file:///C:/Windows/win.ini", video, slot="", ydl_cls=ydl, log=lambda m: None)
