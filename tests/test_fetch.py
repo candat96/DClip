@@ -220,7 +220,7 @@ def test_search_explains_why_nothing_was_kept(video, cfg):
         assert out["results"] == [] and "đăng nhập" in out["note"]
         out = q.search(video, cfg=cfg, slot="s2", query="letter", ask=lambda p, **k: {"picks": []}, http=http,
                        collect=_collect_one)
-        assert "AI thấy không video nào đúng ô" in out["note"]
+        assert "AI thấy không video nào dùng được cho ô này" in out["note"]
 
 
 def test_peek_fetches_a_light_copy_once_and_keeps_it_out_of_clips(video, sample_clips, ydl):
@@ -412,3 +412,15 @@ def test_download_keeps_the_clip_and_says_so_when_the_real_sound_is_unavailable(
     out = fetch.download(url, video, slot="s1", ydl_cls=cls, log=said.append)
     assert (video.folder / out["file"]).is_file()
     assert any("tiếng" in m and "nhạc" in m for m in said)
+
+
+def test_find_tiktok_marks_near_matches_so_the_owner_watches_them_first(cfg):
+    def ask(prompt, **kw):
+        assert "fit" in kw["schema"]["properties"]["picks"]["items"]["properties"]
+        return {"picks": [{"n": 1, "why": "đọc thư", "fit": "dung"}, {"n": 2, "why": "cùng chủ đề", "fit": "gan"}]}
+
+    logs = []
+    with _tiktok_http() as http:
+        out = fetch.find_tiktok("letter", cfg, log=logs.append, ask=ask, http=http, collect=lambda q: _many("a", 5))
+    assert "AI chọn 2 video, trong đó 1 video chỉ gần đúng ô" in logs[-1]
+    assert [r["why"] for r in out] == ["đọc thư", "Gần đúng ô, xem thử trước khi tải: cùng chủ đề"]

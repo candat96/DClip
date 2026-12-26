@@ -29,7 +29,8 @@ DEFAULTS: dict[str, Any] = {
     },
     "whisper": {"model": "small.en", "device": "auto"},
     "capcut": {"draft_root": ""},
-    "tiktok": {"browser": "edge"},  # edge, chrome: trình duyệt hằng ngày; dclip: cửa sổ riêng có nút ⤓
+    "tiktok": {"browser": "edge",  # nút Mở TikTok. edge, chrome: trình duyệt hằng ngày; dclip: cửa sổ riêng có nút ⤓
+               "search": "edge"},  # AI tìm: cửa sổ riêng của DClip chạy bằng Edge hay Chrome
 }
 
 KEY_HELP = {

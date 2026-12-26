@@ -468,3 +468,87 @@ def test_open_everyday_browser_has_no_dclip_profile_or_control_port(tmp_path):
         browse.open_everyday("https://www.tiktok.com/", "chrome", candidates=[tmp_path / "chrome.exe", exe], popen=lambda a, **k: None)
     with pytest.raises(browse.UserError):
         browse.open_everyday("https://www.tiktok.com/", "calc", candidates=[exe], popen=lambda a, **k: None)
+
+
+# ---------- cửa sổ riêng bằng Edge, đăng nhập một lần ----------
+
+def _two_browsers(tmp_path):
+    chrome, edge = tmp_path / "chrome.exe", tmp_path / "msedge.exe"
+    chrome.write_bytes(b"")
+    edge.write_bytes(b"")
+    return chrome, edge
+
+
+def test_own_browser_uses_the_chosen_one_with_its_own_profile(tmp_path):
+    chrome, edge = _two_browsers(tmp_path)
+    both = [chrome, edge]
+    assert browse.own_browser("edge", tmp_path, candidates=both) == {"exe": edge, "profile": tmp_path / "trinh-duyet-tiktok-edge"}
+    assert browse.own_browser("chrome", tmp_path, candidates=both) == {"exe": chrome, "profile": tmp_path / "trinh-duyet-tiktok-chrome"}
+    assert browse.own_browser("edge", tmp_path, candidates=[chrome])["exe"] == chrome  # máy không có Edge thì dùng Chrome
+    with pytest.raises(browse.UserError, match="Edge|Chrome"):
+        browse.own_browser("edge", tmp_path, candidates=[tmp_path / "none.exe"])
+
+
+class _LoginProc:
+    def __init__(self, args, **kw):
+        self.args, self.code = args, None
+
+    def poll(self):
+        return self.code
+
+
+def test_login_window_uses_the_search_profile_without_remote_control(tmp_path, monkeypatch):
+    monkeypatch.setattr(browse, "_windows", {})
+    monkeypatch.setattr(browse, "_logins", {})
+    procs = []
+    browse.open_login(profile=tmp_path / "hs", exe=tmp_path / "msedge.exe",
+                      popen=lambda *a, **k: procs.append(_LoginProc(*a, **k)) or procs[-1])
+    args = procs[0].args
+    assert f"--user-data-dir={tmp_path / 'hs'}" in args and args[-1] == "https://www.tiktok.com/login"
+    assert not any("remote-debugging" in a for a in args)
+    assert "--disable-background-mode" in args  # đóng cửa sổ là trình duyệt tắt hẳn, DClip mới mở lại hồ sơ này được
+
+
+def test_search_asks_to_close_the_login_window_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(browse, "_windows", {})
+    monkeypatch.setattr(browse, "_logins", {})
+    procs = []
+    browse.open_login(profile=tmp_path / "hs", exe=tmp_path / "msedge.exe",
+                      popen=lambda *a, **k: procs.append(_LoginProc(*a, **k)) or procs[-1])
+
+    def no_launch(*a, **k):
+        raise AssertionError("không được mở trình duyệt khi cửa sổ đăng nhập còn mở")
+
+    with pytest.raises(browse.UserError, match="Đóng cửa sổ đăng nhập"):
+        browse.open_window("https://www.tiktok.com/", profile=tmp_path / "hs", slot="", on_pick=lambda u, s: "",
+                           exe=tmp_path / "msedge.exe", popen=no_launch)
+    procs[0].code = 0  # đóng rồi: mở lại bình thường
+
+    def launch(args, **k):
+        (tmp_path / "hs").mkdir(exist_ok=True)
+        (tmp_path / "hs" / "DevToolsActivePort").write_text("5555\n/devtools/browser/x\n")
+        return _LoginProc(args)
+
+    w = browse.open_window("https://www.tiktok.com/", profile=tmp_path / "hs", slot="", on_pick=lambda u, s: "",
+                           exe=tmp_path / "msedge.exe", popen=launch, connect=lambda u: FakeConn(), listen=False)
+    assert w.alive()
+
+
+def test_login_closes_the_search_window_that_holds_the_profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(browse, "_logins", {})
+    order = []
+
+    class Search:
+        proc = None
+
+        def alive(self):
+            return True
+
+        def quit(self):
+            order.append("tắt cửa sổ tìm")
+
+    monkeypatch.setattr(browse, "_windows", {str(tmp_path / "hs"): Search()})
+    browse.open_login(profile=tmp_path / "hs", exe=tmp_path / "msedge.exe",
+                      popen=lambda *a, **k: order.append("mở đăng nhập") or _LoginProc(*a, **k))
+    assert order == ["tắt cửa sổ tìm", "mở đăng nhập"]
+    assert not browse._windows

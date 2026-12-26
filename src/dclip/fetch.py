@@ -47,13 +47,15 @@ FORMAT_SORT = ["res:1920", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"]
 PICK_SCHEMA = {
     "type": "object",
     "properties": {"picks": {"type": "array", "items": {
-        "type": "object", "properties": {"n": {"type": "integer"}, "why": {"type": "string"}},
+        "type": "object", "properties": {"n": {"type": "integer"}, "why": {"type": "string"},
+                                         "fit": {"type": "string", "enum": ["dung", "gan"]}},
         "required": ["n", "why"]}}},
     "required": ["picks"],
 }
 MAX_CANDIDATES = 30  # video đưa AI chọn (gộp mọi từ khoá, chia đều) — ít video, ít token
 MAX_QUERIES = 3      # số từ khoá tìm mỗi lần bấm
 MAX_PICKS = 3        # ứng viên AI giữ lại cho một ô
+NEAR = "Gần đúng ô, xem thử trước khi tải: "  # đúng chủ đề nhưng chú thích chưa chắc khớp ô
 
 
 def kind_of(url: str) -> tuple[str, str]:
@@ -175,11 +177,13 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
                            author=str(data.get("author_name") or ""),
                            handle=f"@{uid}" if uid else handle_of({}, c["url"]),
                            thumb="" if thumb.startswith("data:") else thumb,  # ảnh giữ chỗ của TikTok, không phải ảnh thật
-                           why=str(p.get("why") or "")))
+                           why=(NEAR if p.get("fit") == "gan" else "") + str(p.get("why") or "")))
     if not out and not refused:
-        log(f"TikTok trả {len(found)} video, AI thấy không video nào đúng ô này.")
+        log(f"TikTok trả {len(found)} video, AI thấy không video nào dùng được cho ô này.")
     else:
-        log(f"TikTok trả {len(found)} video, AI chọn {len(out)} video đúng ô"
+        near = sum(r["why"].startswith(NEAR) for r in out)
+        log(f"TikTok trả {len(found)} video, AI chọn {len(out)} video"
+            + (f", trong đó {near} video chỉ gần đúng ô" if near else " đúng ô")
             + (f" (bỏ {refused} video TikTok không cho xem)" if refused else "") + ".")
     return out
 

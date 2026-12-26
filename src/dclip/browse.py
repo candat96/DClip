@@ -1,6 +1,6 @@
 """Cửa sổ TikTok có nút ⤓ Tải vào DClip.
 
-DClip mở Chrome (máy không có Chrome thì Edge) với một hồ sơ riêng trong thư mục dữ liệu DClip, không đụng trình duyệt và tài khoản
+DClip mở Edge (hoặc Chrome, chọn ở trang Cài đặt) với một hồ sơ riêng trong thư mục dữ liệu DClip, không đụng trình duyệt và tài khoản
 thường ngày của bạn. Cổng gỡ lỗi chỉ nghe trên máy này (127.0.0.1, số cổng ngẫu nhiên). Qua cổng đó DClip gắn
 nút "⤓ Tải vào DClip" lên mỗi video TikTok; bấm nút thì link video được gửi về DClip để tải.
 """
@@ -22,13 +22,13 @@ from dclip.log import get_logger
 
 logger = get_logger("browse")
 
-__all__ = ["BINDING", "Cdp", "UserError", "close_all", "collect_tiktok", "find_browser", "launch_args", "open_everyday", "open_window",
-           "read_port"]
+__all__ = ["BINDING", "Cdp", "UserError", "close_all", "collect_tiktok", "find_browser", "launch_args", "open_everyday", "open_login",
+           "open_window", "own_browser", "read_port"]
 
 BINDING = "dclipTai"
 _TIKTOK = re.compile(r"^https://(?:www\.|m\.)?tiktok\.com/@([\w.\-]+)/video/(\d+)")
 
-CANDIDATES = [  # Chrome trước; máy không có Chrome thì dùng Edge
+CANDIDATES = [  # nơi thường cài Chrome và Edge
     Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
     Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
     Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
@@ -165,9 +165,45 @@ def open_everyday(url: str, which: str, *, candidates: list[Path] | None = None,
     popen([str(exe), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+OWN_PROFILE = {"msedge.exe": "trinh-duyet-tiktok-edge", "chrome.exe": "trinh-duyet-tiktok-chrome"}
+LOGIN_URL = "https://www.tiktok.com/login"
+
+
+def own_browser(which: str, data_dir: Path, *, candidates: list[Path] | None = None) -> dict:
+    """{exe, profile} của cửa sổ TikTok riêng: trình duyệt chủ kênh chọn, máy không có thì dùng cái còn lại.
+    Mỗi trình duyệt một hồ sơ riêng, vì Edge và Chrome không dùng chung hồ sơ được."""
+    places = candidates if candidates is not None else CANDIDATES
+    want = EVERYDAY.get(which, EVERYDAY["edge"])[0]
+    exe = find_browser([p for p in places if Path(p).name.lower() == want]) or find_browser(places)
+    if not exe:
+        raise UserError("Không thấy Microsoft Edge hay Google Chrome trên máy. Cài một trong hai rồi bấm lại.")
+    return {"exe": exe, "profile": data_dir / OWN_PROFILE.get(exe.name.lower(), "trinh-duyet-tiktok-chrome")}
+
+
+def open_login(*, profile: Path, exe: str | Path, popen=subprocess.Popen, connect=None) -> None:
+    """Mở trang đăng nhập TikTok trong hồ sơ của cửa sổ riêng, để lần tìm sau đã đăng nhập sẵn.
+    Mở như trình duyệt thường, không bật cổng điều khiển: chủ kênh tự đăng nhập, DClip không đụng vào trang này."""
+    key = str(profile)
+    with _lock:
+        w = _windows.pop(key, None)
+    port = read_port(profile)
+    if (w is None or not w.alive()) and port:  # cửa sổ tìm còn mở từ lần chạy DClip trước
+        try:
+            w = Window(None, Cdp((connect or _connect)(port), lambda u, s: ""), profile)
+        except Exception:  # noqa: BLE001 - cửa sổ đó đã đóng rồi
+            w = None
+    if w is not None and w.alive():
+        w.quit()  # một hồ sơ chỉ mở được một lần
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / "DevToolsActivePort").unlink(missing_ok=True)
+    _logins[key] = popen([str(exe), f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                          "--disable-sync", "--disable-background-mode", "--new-window", "--window-size=1300,950", LOGIN_URL],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def launch_args(exe: str | Path, profile: Path, url: str) -> list[str]:
     return [str(exe), f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
-            "--no-default-browser-check", "--disable-sync",
+            "--no-default-browser-check", "--disable-sync", "--disable-background-mode",
             # Cửa sổ khác che lên thì Chrome cho trang "ngủ", DClip tìm ở tab nền không đọc được: giữ trang luôn chạy.
             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
             "--disable-background-timer-throttling", "--new-window", "--window-size=1300,950", url]
@@ -386,8 +422,20 @@ class Window:
     def alive(self) -> bool:
         return not self.cdp.closed and (self.proc is None or self.proc.poll() is None)
 
+    def quit(self, timeout: float = 10) -> None:
+        """Đóng hẳn cửa sổ này và chờ trình duyệt nhả hồ sơ ra."""
+        try:
+            self.cdp.send("Browser.close")
+        except Exception:  # noqa: BLE001 - vừa đóng xong
+            pass
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and (self.proc.poll() is None if self.proc else not self.cdp.closed):
+            time.sleep(0.2)
+        time.sleep(1.0)
+
 
 _windows: dict[str, Window] = {}
+_logins: dict[str, subprocess.Popen] = {}  # hồ sơ → cửa sổ đăng nhập đã mở
 _lock = threading.Lock()
 
 
@@ -416,6 +464,10 @@ def _window(profile: Path, *, slot: str, on_pick: Callable[[str, str], str], lau
     Trả (cửa sổ, mới_mở)."""
     key = str(profile)
     with _lock:
+        login = _logins.get(key)
+        if login is not None and login.poll() is None:
+            raise UserError("Cửa sổ đăng nhập TikTok còn đang mở. Đóng cửa sổ đăng nhập đó rồi bấm tìm lại.")
+        _logins.pop(key, None)
         w = _windows.get(key)
         if w and w.alive():
             return w, False

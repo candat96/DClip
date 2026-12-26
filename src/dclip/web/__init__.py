@@ -607,8 +607,16 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                                  more=more, ask=st.fakes.get("ask"), http=st.fakes.get("http"))
 
     def collector(v):
-        return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(
-            q, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", on_pick=pick_for(v)))
+        return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(q, on_pick=pick_for(v), **own_window()))
+
+    def own_window() -> dict:
+        return browse.own_browser(str((st.cfg.raw.get("tiktok") or {}).get("search") or ""), st.cfg.data_dir())
+
+    @app.post("/api/tiktok-login")
+    def post_tiktok_login() -> dict:
+        """Mở cửa sổ TikTok riêng ở trang đăng nhập; đăng nhập một lần, các lần AI tìm sau dùng lại."""
+        (st.fakes.get("open_login") or browse.open_login)(**own_window())
+        return {"ok": True, "message": "Đã mở cửa sổ TikTok riêng. Đăng nhập xong thì đóng cửa sổ đó lại rồi bấm AI tìm."}
 
     @app.post("/api/channels/{cid}/videos/{vid}/clips/review")
     def post_clips_review(cid: str, vid: str, body: dict | None = None) -> dict:
@@ -680,8 +688,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             (st.fakes.get("open_everyday") or browse.open_everyday)(url, which)
             return {"ok": True, "url": url}
         opener = st.fakes.get("open_window") or browse.open_window
-        opener(url, profile=st.cfg.data_dir() / "trinh-duyet-tiktok-chrome", slot=str(body.get("slot") or ""),
-               on_pick=pick_for(v))
+        opener(url, slot=str(body.get("slot") or ""), on_pick=pick_for(v), **own_window())
         return {"ok": True, "url": url}
 
     @app.put("/api/channels/{cid}/videos/{vid}/clips/{kid}")

@@ -83,7 +83,7 @@ export function findSection(data, ctx) {
       s.describe_vi ? h("div", { class: "vi-line" }, h("b", {}, s.id), " — ", s.describe_vi) : null,
       h("div", { class: s.describe_vi ? "small muted" : "small" }, s.describe_vi ? "" : h("b", {}, s.id), s.describe_vi ? "" : " — ", s.describe),
       h("div", { class: "row" }, q,
-        h("button", { class: "primary find-go", onclick: go, title: "DClip tìm tối đa 3 từ khoá của ô trên TikTok, AI giữ tối đa 3 video đúng chủ đề, đúng ô (1–2 phút)" }, "🔎 AI tìm"),
+        h("button", { class: "primary find-go", onclick: go, title: "DClip tìm tối đa 3 từ khoá của ô trên TikTok, AI giữ tối đa 3 video đúng chủ đề, hợp ô nhất (1–2 phút)" }, "🔎 AI tìm"),
         win, pasteBtn),
       s.queries.length > 1 ? h("div", { class: "links" }, h("span", { class: "small muted" }, "Từ khoá:"),
         s.queries.map((t) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); q.value = t; } }, t))) : null,
@@ -116,13 +116,13 @@ export function findSection(data, ctx) {
     if (s.status === "dang-tim") {
       grid.append(h("div", { class: "find-loading" }, h("span", { class: "spin" }),
         h("div", {}, h("b", {}, s.step || "Đang mở cửa sổ TikTok…"),
-          h("div", { class: "small muted" }, `Tìm tối đa 3 từ khoá của ô, AI giữ tối đa 3 video đúng ô. Thường mất 1–2 phút; cứ làm việc khác, xong DClip tự hiện.`))));
+          h("div", { class: "small muted" }, `Tìm tối đa 3 từ khoá của ô, AI giữ tối đa 3 video hợp ô nhất. Thường mất 1–2 phút; cứ làm việc khác, xong DClip tự hiện.`))));
       return;
     }
     if (s.status === "loi") { grid.append(h("p", { class: "small", style: { color: "var(--err)" } }, s.error)); return; }
     if (!s.results.length) { grid.append(h("p", { class: "muted" }, s.note ? `${s.note} ` : "", "Thử từ khoá khác, hoặc bấm 🪟 Mở TikTok để tự tìm.")); return; }
     grid.append(h("p", { class: "small muted find-note" },
-      `${s.results.length} video đúng ô. Bấm ảnh để xem; ưng thì ✓ Chọn & tải. ${s.note || ""}`));
+      `${s.results.length} video hợp ô. Bấm ảnh để xem; ưng thì ✓ Chọn & tải. ${s.note || ""}`));
     const strip = h("div", { class: "find-strip" });
     for (const r of s.results) strip.append(card(r, slot));
     grid.append(strip);
@@ -221,10 +221,11 @@ export function findSection(data, ctx) {
   }
 
   const help = h("details", { class: "find-help" }, h("summary", {}, "Cách dùng"),
-    h("p", { class: "small muted" }, "Chọn ô (chip), bấm 🔎 AI tìm: DClip tìm mọi từ khoá của ô trên TikTok, AI chỉ giữ video đúng chủ đề và đúng ô. ",
+    h("p", { class: "small muted" }, "Chọn ô (chip), bấm 🔎 AI tìm: DClip tìm mọi từ khoá của ô trên TikTok, AI chỉ giữ video đúng chủ đề, hợp ô nhất; video ghi “Gần đúng ô” thì bạn xem thử trước. ",
       "Hoặc 🪟 Mở TikTok để tự lướt. Mở bằng Edge hay Chrome của bạn: chép link video ưng ý rồi bấm 📋 Dán & tải. Mở bằng cửa sổ riêng: bấm ⤓ DClip trên video. Xem ngay trong app, ✓ Chọn & tải: DClip tải về thư mục clip, tự điền @tên và link gốc. ",
       "Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó."),
-    h("p", { class: "small muted" }, "🔎 AI tìm luôn chạy trong cửa sổ TikTok riêng của DClip, vì trình duyệt không cho app điều khiển hồ sơ hằng ngày của bạn. TikTok bắt kéo thanh trượt thì kéo trong cửa sổ đó."));
+    h("p", { class: "small muted" }, "🔎 AI tìm luôn chạy trong cửa sổ TikTok riêng của DClip, vì trình duyệt không cho app điều khiển hồ sơ hằng ngày của bạn. ",
+      h("a", { href: "#/cai-dat" }, "Đăng nhập cửa sổ này một lần ở Cài đặt, mục TikTok"), ". TikTok bắt kéo thanh trượt thì kéo trong cửa sổ đó."));
   const missingCount = data.slots.filter((s) => !s.has_clip).length;
   const findAll = h("button", { class: "primary", title: "DClip tìm lần lượt mọi ô còn thiếu clip (mỗi ô 1–2 phút). Bạn cứ làm việc khác; ô nào xong thì kết quả hiện ở ô đó. Tải clip nào vẫn do bạn chọn.",
     onclick: () => act(async () => {

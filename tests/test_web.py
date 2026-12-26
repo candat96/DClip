@@ -412,7 +412,8 @@ def test_tiktok_window_sends_picks_to_the_download_queue(cfg, sample_clips, monk
         assert c.get(f"{base}/clips").json()["tiktok_browser"] == "dclip"
         assert c.post(f"{base}/tiktok-window", json={"slot": "s2", "query": "non renewal letter"}).status_code == 200
         assert opened["url"] == "https://www.tiktok.com/search/video?q=non+renewal+letter"
-        assert opened["slot"] == "s2" and opened["profile"] == cfg.data_dir() / "trinh-duyet-tiktok-chrome"
+        assert opened["slot"] == "s2" and opened["profile"].parent == cfg.data_dir()
+        assert opened["profile"].name in ("trinh-duyet-tiktok-edge", "trinh-duyet-tiktok-chrome")
         text = opened["on_pick"]("https://www.tiktok.com/@maria.k/video/7412345678901234567", "s2")
         assert "DClip" in text
         assert c.get(f"{base}/fetch").json()["downloads"][0]["file"] == "clips/@maria.k s2 7412345678901234567.mp4"
@@ -625,3 +626,24 @@ def test_mark_a_video_as_posted_and_undo(client, video_url):
     assert client.put(video_url, json={"notes": "khác"}).json()["posted"] == first  # sửa thứ khác không mất dấu
     assert client.get(channel_videos).json()[0]["posted"] == first
     assert client.put(video_url, json={"posted": False}).json()["posted"] == ""
+
+
+def test_search_window_and_login_use_the_browser_chosen_in_settings(cfg, tmp_path, monkeypatch):
+    edge, chrome = tmp_path / "msedge.exe", tmp_path / "chrome.exe"
+    edge.write_bytes(b"")
+    chrome.write_bytes(b"")
+    monkeypatch.setattr("dclip.browse.CANDIDATES", [chrome, edge])
+    searched, logins = [], []
+    monkeypatch.setattr("dclip.browse.collect_tiktok", lambda q, **kw: searched.append((kw["profile"].name, kw["exe"])) or [])
+    app = create_app(cfg, fakes={"inline_fetch": True, "open_login": lambda **kw: logins.append((kw["profile"].name, kw["exe"]))})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        find = f"/api/channels/{ch['id']}/videos/{v['id']}/find"
+        c.post(find, json={"query": "a"})                                   # mặc định: Edge riêng
+        assert "đăng nhập" in c.post("/api/tiktok-login").json()["message"].lower()
+        c.post("/api/settings", json={"tiktok": {"search": "chrome"}})
+        c.post(find, json={"query": "b"})
+        c.post("/api/tiktok-login")
+    want = [("trinh-duyet-tiktok-edge", edge), ("trinh-duyet-tiktok-chrome", chrome)]
+    assert searched == want and logins == want

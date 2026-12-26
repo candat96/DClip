@@ -1,5 +1,5 @@
 // Trang Cài đặt: khoá dịch vụ (chỉ hiện đã có/chưa có), AI theo bước, Whisper, thư mục.
-import { act, add, api, h, state } from "../app.js";
+import { act, add, api, h, state, toast } from "../app.js";
 
 const KEY_NAMES = {
   AI33_API_KEY: "Khoá ai33.pro (giọng đọc)",
@@ -80,6 +80,13 @@ export async function render(root) {
   const tiktok = h("select", {}, [["edge", "Edge của bạn"], ["chrome", "Chrome của bạn"], ["dclip", "Cửa sổ riêng của DClip (có nút ⤓ trên video)"]]
     .map(([v, t]) => h("option", { value: v }, t)));
   tiktok.value = (cfg.tiktok || {}).browser || "edge";
+  const search = h("select", {}, [["edge", "Edge"], ["chrome", "Chrome"]].map(([v, t]) => h("option", { value: v }, t)));
+  search.value = (cfg.tiktok || {}).search || "edge";
+  const login = h("button", { onclick: async () => {
+    if (!await save()) return;  // mở đúng trình duyệt vừa chọn
+    const out = await act(() => api("POST", "/api/tiktok-login"));
+    if (out) toast(out.message);
+  } }, "🔑 Đăng nhập TikTok");
   const dataDir = h("input", { type: "text", value: cfg.data_dir, style: { width: "100%" } });
   const draftRoot = h("input", { type: "text", value: cfg.capcut.draft_root || "", placeholder: "Để trống: tự tìm CapCut", style: { width: "100%" } });
 
@@ -95,9 +102,10 @@ export async function render(root) {
       },
       whisper: { model: model.value, device: device.value },
       capcut: { draft_root: draftRoot.value.trim() },
-      tiktok: { browser: tiktok.value },
+      tiktok: { browser: tiktok.value, search: search.value },
     }), "Đã lưu cài đặt.");
     if (out) s = out;
+    return out;
   }
 
   const machineRows = h("div");
@@ -143,7 +151,11 @@ export async function render(root) {
     h("div", { class: "card" }, h("h2", {}, "Chép lời (Whisper)"),
       h("div", { class: "grid2" }, field("Mô hình", model, "small.en đủ tốt cho clip tiếng Anh."), field("Thiết bị", device))),
     h("div", { class: "card" }, h("h2", {}, "TikTok"),
-      field("Nút Mở TikTok mở bằng", tiktok, "Chọn trình duyệt bạn đã đăng nhập TikTok: chép link video rồi bấm Dán & tải trong DClip. Cửa sổ riêng thì TikTok hay không cho đăng nhập.")),
+      field("Nút Mở TikTok mở bằng", tiktok, "Chọn trình duyệt bạn đã đăng nhập TikTok: chép link video rồi bấm Dán & tải trong DClip. Cửa sổ riêng thì bấm nút ⤓ trên video."),
+      field("AI tìm trong cửa sổ riêng bằng", search, "Edge và Chrome không cho app điều khiển hồ sơ hằng ngày của bạn (Profile 1), nên AI tìm trong một cửa sổ riêng và cửa sổ này phải đăng nhập riêng."),
+      h("div", { class: "row" }, login),
+      h("p", { class: "small muted" }, "Đăng nhập một lần trong cửa sổ riêng, xong thì đóng cửa sổ đó lại. Nên dùng tài khoản TikTok phụ. ",
+        "Đăng nhập rồi TikTok vẫn có thể bắt kéo thanh trượt; khi đó kéo trong cửa sổ riêng.")),
     h("div", { class: "card" }, h("h2", {}, "Thư mục"),
       h("div", { class: "stack" },
         field("Thư mục dữ liệu (kênh, video, clip)", dataDir, "Đổi thư mục không chuyển dữ liệu cũ sang."),
