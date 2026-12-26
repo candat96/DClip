@@ -157,12 +157,14 @@ OWN_SCRIPT_NOTE = (
 
 
 def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn | None = None,
-                http: httpx.Client | None = None, transcribe=None) -> dict:
-    from dclip import own, whisper
+                http: httpx.Client | None = None, transcribe=None, watch=None) -> dict:
+    from dclip import own, rival, whisper
 
     set_step(v, "outline", "dang-chay")
     try:
-        if v.auto and not v.topic.strip():
+        if v.rival and not v.topic.strip():
+            rival.study(v, cfg, log=log, ask=ask, watch=watch)
+        elif v.auto and not v.topic.strip():
             pick_topic(v, cfg, log=log, ask=ask)
         own.ensure_script(v, cfg, transcribe or whisper.transcribe, log=log)
     except UserError as exc:

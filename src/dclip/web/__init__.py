@@ -17,7 +17,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from dclip import brand, browse, fetch, graphics, photos, props, sources, vi
+from dclip import brand, browse, fetch, graphics, photos, props, rival, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
 from dclip.clips import lock_info, read_index, save_index, unseen_count, waiting_files, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
@@ -390,6 +390,15 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes)
         return {"video": video_summary(v), "job": job.to_json() if job else None}
 
+    @app.post("/api/channels/{cid}/videos/from-link")
+    def post_link_video(cid: str, body: dict) -> dict:
+        """🔗 Từ link YouTube: AI phân tích video của kênh khác, chọn chủ đề tương tự rồi lập dàn ý."""
+        v = create_video(channel(cid), "", [], "", today=date.today(), auto=bool(body.get("auto")),
+                         voice_mode=str(body.get("voice_mode") or ""), hint=str(body.get("hint") or ""),
+                         rival=str(body.get("url") or "").strip() or "-")
+        job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes)
+        return {"video": video_summary(v), "job": job.to_json() if job else None}
+
     def idle(v: Video) -> None:
         job = st.jobs.get(job_key(v))
         if job is not None and job.status in ("cho", "chay"):
@@ -397,14 +406,16 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
 
     @app.post("/api/channels/{cid}/videos/{vid}/new-topic")
     def post_new_topic(cid: str, vid: str, body: dict | None = None) -> dict:
-        from dclip.videos import save_video
+        from dclip.videos import save_video, youtube_link
 
         v = video(cid, vid)
         idle(v)
-        if not v.auto:
-            raise UserError("Chỉ video AI làm từ A–Z mới đổi chủ đề tự động được. Sửa chủ đề ở thẻ Dàn ý.")
+        if not v.auto and not v.rival:
+            raise UserError("Chỉ video AI làm từ A–Z hoặc làm từ link YouTube mới đổi chủ đề tự động được. "
+                            "Bấm Sửa chủ đề để tự gõ chủ đề.")
         if body and "hint" in body:
-            v.hint = str(body.get("hint") or "").strip()
+            link, v.hint = youtube_link(str(body.get("hint") or ""))
+            v.rival = link or v.rival
         v.topic, v.links, v.notes = "", [], ""
         save_video(v)
         job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes, start="outline")
@@ -417,7 +428,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         running = bool(job and job.status in ("cho", "chay"))
         return {"video": v.to_json(), "state": read_state(v), "job": job.to_json() if job else None,
                 "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
-                "next": next_step(v), "vi": vi.read(v),
+                "next": next_step(v), "vi": vi.read(v), "rival": rival.read(v),
                 "action": next_action(v, running=running), "publish": publish_state(v),
                 "steps_info": {s: step_info(v, s, running=running) for s in STEPS},
                 "preview": preview.read_preview(v),

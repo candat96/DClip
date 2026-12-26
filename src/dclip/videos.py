@@ -35,6 +35,7 @@ class Video:
     voice_mode: str = ""
     hint: str = ""  # hướng chủ đề chủ kênh gợi ý cho AI (video tự động)
     title: str = ""  # tiêu đề YouTube chủ kênh đã có (giữ làm tiêu đề số 1 ở thẻ Đăng)
+    rival: str = ""  # link video YouTube của kênh khác làm mẫu: AI phân tích rồi chọn chủ đề tương tự
     posted: str = ""  # lúc chủ kênh đánh dấu đã đăng lên YouTube; rỗng là chưa đăng
 
     @property
@@ -47,7 +48,7 @@ class Video:
     def to_json(self) -> dict:
         return {"id": self.id, "channel": self.channel.id, "topic": self.topic, "links": self.links,
                 "notes": self.notes, "created": self.created, "auto": self.auto, "voice_mode": self.voice_mode,
-                "hint": self.hint, "title": self.title, "posted": self.posted}
+                "hint": self.hint, "title": self.title, "rival": self.rival, "posted": self.posted}
 
 
 def _videos_dir(ch: Channel) -> Path:
@@ -58,16 +59,36 @@ def _empty_state() -> dict:
     return {"steps": {s: {"status": "chua-chay", "at": "", "error": "", "why": ""} for s in STEPS}}
 
 
+def youtube_link(text: str) -> tuple[str, str]:
+    """(link video YouTube chuẩn, phần chữ còn lại); không có link thì ("", chữ ban đầu)."""
+    from dclip.fetch import kind_of
+
+    for word in (text or "").split():
+        kind, vid = kind_of(word)
+        if kind == "youtube":
+            return f"https://www.youtube.com/watch?v={vid}", " ".join(w for w in text.split() if w != word)
+    return "", (text or "").strip()
+
+
 def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today: date, auto: bool = False,
-                 voice_mode: str = "", hint: str = "", title: str = "") -> Video:
+                 voice_mode: str = "", hint: str = "", title: str = "", rival: str = "") -> Video:
+    if rival.strip():
+        rival, _ = youtube_link(rival)
+        if not rival:
+            raise UserError("Dán link một video YouTube, dạng https://www.youtube.com/watch?v=…")
+    elif youtube_link(topic)[0]:  # dán nhầm link vào ô chủ đề hay ô gợi ý thì vẫn hiểu
+        rival, rest = youtube_link(topic)
+        topic, hint = "", hint or rest
+    elif youtube_link(hint)[0]:
+        rival, hint = youtube_link(hint)
     title = (title or "").strip()
     topic = (topic or "").strip() or title
-    if not topic and not auto:
+    if not topic and not auto and not rival:
         raise UserError("Nhập chủ đề video.")
     if voice_mode not in VOICE_MODES:
         raise UserError("Cách đọc giọng không hợp lệ.")
     root = _videos_dir(ch)
-    base = f"{today:%Y%m%d}-{slugify(topic, 40) if topic else 'a-z'}"
+    base = f"{today:%Y%m%d}-{slugify(topic, 40) if topic else 'theo-link' if rival else 'a-z'}"
     vid, n = base, 1
     while (root / vid).exists():
         n += 1
@@ -77,7 +98,7 @@ def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today
     v = Video(id=vid, channel=ch, folder=folder, topic=topic,
               links=[s.strip() for s in links if s and s.strip()], notes=notes or "",
               created=datetime.now().isoformat(timespec="seconds"), auto=bool(auto), voice_mode=voice_mode,
-              hint=(hint or "").strip(), title=title)
+              hint=(hint or "").strip(), title=title, rival=rival)
     write_json_atomic(folder / "video.json", v.to_json())
     write_json_atomic(folder / "state.json", _empty_state())
     return v
@@ -89,7 +110,7 @@ def _load(ch: Channel, folder: Path) -> Video:
                  links=list(data.get("links") or []), notes=data.get("notes", ""), created=data.get("created", ""),
                  auto=bool(data.get("auto", False)), voice_mode=str(data.get("voice_mode") or ""),
                  hint=str(data.get("hint") or ""), title=str(data.get("title") or ""),
-                 posted=str(data.get("posted") or ""))
+                 rival=str(data.get("rival") or ""), posted=str(data.get("posted") or ""))
 
 
 def list_videos(ch: Channel) -> list[Video]:

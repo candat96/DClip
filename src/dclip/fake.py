@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+import yaml
 from PIL import Image
 
 from dclip.capcut.install import CapCutHome
@@ -22,6 +23,7 @@ from dclip.config import Config
 from dclip.edit import EDIT_SCHEMA, REVIEW_SCHEMA, REWRITE_SCHEMA
 from dclip.media import probe, run_tool
 from dclip.outline import OUTLINE_SCHEMA, TOPIC_SCHEMA
+from dclip.rival import SCHEMA as RIVAL_SCHEMA
 from dclip.vi import SCHEMA as VI_SCHEMA
 from dclip.publish import PUBLISH_SCHEMA
 from dclip.whisper import Word
@@ -33,6 +35,14 @@ FAKE_PAGE = "<html><body><p>" + "</p><p>".join(QUOTES[:2]) + "</p></body></html>
 LINE = "so I went to the register and the price was totally different from the tag on the shelf".split()
 _CLIP_HEAD = re.compile(r"^### (k\d+) \(([\d.]+) s", re.M)
 _SCRIPT_LINE = re.compile(r"^L(\d+): ", re.M)
+
+
+def own_data(cfg: Config) -> Config:
+    """Chế độ giả: config.yaml không ghi thư mục dữ liệu thì dùng `du-lieu` cạnh nó, không rơi về dữ liệu thật."""
+    path = cfg.root / "config.yaml"
+    if not (path.is_file() and (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("data_dir")):
+        cfg.raw["data_dir"] = str(cfg.root / "du-lieu")
+    return cfg
 
 
 def _outline(prompt: str) -> dict:
@@ -143,6 +153,8 @@ def fake_ask(prompt: str, *, schema=None, **_kw) -> dict:
         return _rewrite(prompt)
     if schema is VI_SCHEMA:
         return _vi(prompt)
+    if schema is RIVAL_SCHEMA:
+        return _rival(prompt)
     if schema is TOPIC_SCHEMA:
         return _topic(prompt)
     if schema is REVIEW_SCHEMA:
@@ -157,6 +169,23 @@ def _topic(prompt: str) -> dict:
     hint = m.group(1).strip() if m and m.group(1).strip() not in ("", "(none)") else "rising home costs"
     return {"topic": f"Fake topic: Americans react to {hint}", "why_now": "Fake news report, 2026-12-01 (chế độ giả).",
             "links": [], "notes": "Chế độ giả: chủ đề mẫu để thử luồng A–Z."}
+
+
+def fake_watch(url: str) -> dict:
+    """Video YouTube mẫu giả: không gọi ra mạng."""
+    return {"url": url, "title": "FLIGHTS CANCELLED! (giả)", "channel": "Kênh đối thủ giả", "views": 64340, "minutes": 25,
+            "date": "2026-12-25", "description": "Chế độ giả.", "transcript": "We slept on the airport floor for two nights."}
+
+
+def _rival(prompt: str) -> dict:
+    return {**_topic(prompt), "topic": "Fake topic: stranded flyers ask what airlines owe them",
+            "vi": {"title": "Huỷ chuyến bay! (giả)", "about": "Khách kẹt ở sân bay dịp lễ, ngủ dưới sàn và chờ hãng bay trả lời.",
+                   "why_hot": "Đăng đúng ngày lễ, lúc nhiều người đang đi lại.",
+                   "flow": ["Mở bằng cảnh khách ngủ ở sân bay", "Hành lý thất lạc và chi phí phát sinh",
+                            "Khách nói về hai hãng bay lớn", "Quyền của khách khi bị huỷ chuyến"],
+                   "strong": ["Người thật kể chuyện ngay ở sân bay", "Kết bằng việc người xem làm được"],
+                   "weak": ["Trộn chuyện của các năm trước", "Vài con số không nói nguồn"],
+                   "ours": "Đặt câu hỏi hãng bay phải trả cho khách những gì, có cả lời nhân viên sân bay."}}
 
 
 def _review(prompt: str) -> dict:
@@ -278,4 +307,4 @@ def fake_capcut(base: Path) -> CapCutHome:
 def fakes(cfg: Config) -> dict:
     """Mọi thứ giả để tiêm vào các bước. CapCut giả nằm trong thư mục tạm của Windows."""
     return {"ask": fake_ask, "transcribe": fake_transcribe, "client": FakeVoice(), "http": _fake_http(),
-            "home": fake_capcut(Path(tempfile.gettempdir()) / "DClip-gia"), "running": lambda: False}
+            "watch": fake_watch, "home": fake_capcut(Path(tempfile.gettempdir()) / "DClip-gia"), "running": lambda: False}

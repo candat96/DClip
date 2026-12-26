@@ -65,6 +65,10 @@ def main(argv: list[str] | None = None) -> int:
     from dclip.web import create_app
 
     cfg = load_config(_root(args.root))
+    if args.fake:
+        from dclip.fake import own_data
+
+        cfg = own_data(cfg)
     setup_logging(cfg.data_dir() / "log")
     fakes = None
     if args.fake:
