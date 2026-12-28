@@ -45,6 +45,13 @@ click the title promised, open a question the viewer cannot close, and prove the
    it: "that is the prompt, it is in the description".
 5. **The close.** One ask. Not three.
 
+## Compilation scripts (clips plus a narrator)
+
+Clips carry the opening, not the narrator. 2-4 hook clips of 3-8 seconds, then ONE narrator line of at
+most 20 words that asks the question, then the first full clip. No statistic, second line or chapter
+card before that clip. Put the sourced number right after the clip it explains, and keep each narrator
+run in the first three minutes under 12 seconds.
+
 ## What to hand back
 
 - the two best hooks with their scored panels

@@ -21,6 +21,7 @@ FILE = "soat.json"
 LEVELS = ["loi", "xem", "capcut"]
 BLACK_MIN = 0.3  # giây màn hình đen thì báo
 MIDDLE = 0.4  # giây: khúc đen cách cả hai đầu đoạn hơn mức này là nằm giữa clip
+OPENING_TALK_MAX = 12.0  # giây lời bình và thẻ chữ tối đa giữa các clip mở đầu và clip đầu tiên phát đủ
 SILENCE_MIN = 2.5  # giây im hẳn thì báo (thẻ chương cố ý im, không tính)
 OLD_DAYS = 365  # clip đăng lâu hơn mức này phải nói rõ năm
 PRIVACY = {"child_face": "mặt trẻ em", "plate": "biển số xe", "address": "địa chỉ nhà", "phone": "số điện thoại",
@@ -93,6 +94,17 @@ def run_checkup(v: Video, *, log: Log, movie: Path | None = None, today: date | 
                 "Nghe thử chỗ này. Thấy hụt thì " + ("bấm ✂ Tự cắt chỗ đen, chỗ im, hoặc " if c else "")
                 + "thêm nhạc nền trong CapCut.",
                 seg=s["id"] if s else "", when=a, tab="edit", do="trim" if c else "")
+
+    full = next((i for i, s in enumerate(segs) if s["kind"] == "clip" and not s.get("hook")), 0)
+    first = full
+    while first and segs[first - 1]["kind"] != "clip":
+        first -= 1
+    if first < full:
+        a, b = at[segs[first]["id"]], at[segs[full]["id"]]
+        if b - a > OPENING_TALK_MAX:
+            add("loi", f"Mở đầu chậm: từ {clock(a)} đến {clock(b)} chỉ có lời bình và thẻ chữ, chưa vào clip nào.",
+                "Người xem hay thoát ở đây. Sang thẻ Bảng dựng, chỉ giữ một câu ngắn trước clip đầu tiên; số liệu và thẻ "
+                "chương thì bỏ hoặc chuyển ra sau clip đó.", seg=segs[first]["id"], when=a, tab="edit")
 
     for s in segs:
         if s["kind"] != "narration":

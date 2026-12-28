@@ -431,3 +431,28 @@ def test_checkup_does_not_cry_wolf(board):
     items = _items(board, today=date(2026, 12, 24))
     assert not any("k01" in i["text"] and "năm" in i["text"] for i in items)
     assert {i["seg"]: i["level"] for i in items if "Giọng" in i["text"]} == {"g03": "xem", "g04": "loi"}
+
+
+def _opening(board, middle: list[dict]) -> list[dict]:
+    """Bảng dựng: một clip mở đầu, các đoạn `middle`, rồi clip đầu tiên phát đủ. Trả về các mục soát về mở đầu."""
+    edit = read_edit(board)
+    clip = next(s for s in edit["segments"] if s["kind"] == "clip")
+    hook = {**clip, "id": "h1", "hook": True, "out": clip["in"] + 1}
+    write_json_atomic(board.path("edit.json"), {**edit, "segments": [hook, *middle, {**clip, "id": "c1", "hook": False}]})
+    items = checkup.run_checkup(board, log=lambda m: None)["items"]
+    return [i for i in items if i["text"].startswith("Mở đầu chậm")]
+
+
+def _say(sid: str, words: int) -> dict:
+    return {"id": sid, "kind": "narration", "visual": "kinetic", "text": " ".join(["word"] * words)}
+
+
+def test_checkup_flags_a_long_talk_before_the_first_full_clip(board):
+    slow = _opening(board, [_say("n1", 28), {"id": "k1", "kind": "chapter", "number": 1, "title": "One"}, _say("n2", 28)])
+    assert len(slow) == 1
+    assert slow[0]["level"] == "loi" and slow[0]["seg"] == "n1" and slow[0]["tab"] == "edit" and slow[0]["at"] == 1.0
+    assert "0:01" in slow[0]["text"]
+
+
+def test_checkup_accepts_one_short_line_before_the_first_full_clip(board):
+    assert _opening(board, [_say("n1", 14)]) == []

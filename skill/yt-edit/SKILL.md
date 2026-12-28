@@ -27,6 +27,12 @@ track YouTube generates on an unlisted upload all work. Do not guess at timings.
 - **REPEAT** - a sentence restarted. Compared against the last cue that was actually speech, not
   the literal previous cue, because most retakes have an "um" between the two attempts.
 
+## Compilation videos (clips plus a narrator)
+
+Before trimming words, trim the opening. Hook clips run 3-8 seconds and end on the last word of the
+line, never on a trailing "so" or "and". At most 12 seconds of narration and cards may sit between the
+last hook clip and the first full clip; 8 is better.
+
 ## What it will not do
 
 It does not touch media. It has no opinion about your B-roll. A 40% cut on the report is a 40% cut

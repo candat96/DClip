@@ -35,6 +35,7 @@ Rules:
 - After every clip, at most about 30 seconds of narration (about 75 words, chapter cards not counted) before the next clip. The video is clips first: the narration only bridges them.
 - Use script lines in order, never twice, no overlap. Use every line when the clips allow it; when there are not enough clips to keep every bridge under 30 seconds, skip the weaker lines (repetition, background, side points) and keep the ones that carry the story. A shorter video is better than a long stretch of talking.
 - Put each clip right after the script line that introduces it, or right before the line that comments on it. The video always opens on a cold open of 1–3 `clip` segments with `hook: true` before L1: never on narration or text.
+- Fast opening: after the cold open, speak only the first line or two of the script (under 12 seconds), then play the strongest full clip. No chapter card before that clip.
 - Use `freeze` for lines that comment on the clip just shown, `article`/`quote` for lines that state a number from the list above, `kinetic` for the rest, `broll` sparingly.
 - Clips should take 50–70% of the runtime when the material allows. Use each clip at most once.
 - Today is {{today}}. Each clip shows the month it was posted when known. When a clip is more than six months old and talks about prices, pay, laws or how things are, make its date clear in the clip `label` ("Miami · December 2024"). Never let an old clip sound like this week.

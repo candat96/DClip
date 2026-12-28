@@ -11,8 +11,8 @@ This file is read by the AI on every step. The channel owner can edit it from th
 ## Structure
 
 1. **Cold open (0:00–0:30):** 2–4 of the most emotional lines from different clips, back to back. No greeting, no channel intro.
-2. **Thesis:** 1–3 narrator sentences stating one dated, sourced fact, then one or two open questions the video will answer.
-3. **Chapters:** 5–8 chapters of 2–3 minutes, each with a short headline-style title. Inside a chapter, repeat this loop:
+2. **Opening line:** one narrator line of at most 20 words (about 8 seconds) that asks the video's question and leads straight into the first full clip. No number card and no chapter card before that clip. The dated, sourced fact comes after it.
+3. **Chapters:** 5–8 chapters of 2–3 minutes, each with a short headline-style title. The first part has no chapter card. Inside a chapter, repeat this loop:
    - a lead-in line that says who is about to speak and where;
    - the clip (15–60 seconds);
    - a short, sharp closing line that compresses the clip's point;
