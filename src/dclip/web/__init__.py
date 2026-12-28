@@ -178,8 +178,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                 "fake": bool(st.fakes), "root": str(st.cfg.root)}
 
     def video_summary(v: Video) -> dict:
+        step = next_step(v)  # gọi trước: có thể vừa sửa lại trạng thái bước Giọng
         state = read_state(v)["steps"]
-        step = next_step(v)
         return {**v.to_json(), "step": step, "step_status": state[step]["status"] if step else "xong"}
 
     # ---------- cài đặt ----------
@@ -426,9 +426,10 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         v = video(cid, vid)
         job = st.jobs.get(job_key(v))
         running = bool(job and job.status in ("cho", "chay"))
+        step = next_step(v)  # gọi trước khi đọc trạng thái: có thể vừa sửa lại bước Giọng
         return {"video": v.to_json(), "state": read_state(v), "job": job.to_json() if job else None,
                 "capcut": read_json(v.path("capcut.json")), "folder": str(v.folder), "step_names": STEP_NAMES,
-                "next": next_step(v), "vi": vi.read(v), "rival": rival.read(v),
+                "next": step, "vi": vi.read(v), "rival": rival.read(v),
                 "action": next_action(v, running=running), "publish": publish_state(v),
                 "steps_info": {s: step_info(v, s, running=running) for s in STEPS},
                 "preview": preview.read_preview(v),
@@ -821,6 +822,12 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         from dclip.publish import run_publish
 
         return run_publish(video(cid, vid), st.cfg, log=lambda m: None, ask=st.fakes.get("ask"))
+
+    @app.post("/api/channels/{cid}/videos/{vid}/publish/keep")
+    def post_publish_keep(cid: str, vid: str) -> dict:
+        from dclip.publish import keep_publish
+
+        return keep_publish(video(cid, vid))
 
     @app.post("/api/channels/{cid}/videos/{vid}/edit/trim")
     def post_trim(cid: str, vid: str) -> dict:

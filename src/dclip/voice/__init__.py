@@ -189,8 +189,9 @@ def _narrations(v: Video) -> list[dict]:
     return [s for s in edit.get("segments", []) if s.get("kind") == "narration"]
 
 
-def voice_gaps(v: Video) -> list[str]:
-    """Mã các đoạn lời bình chưa có file giọng, hoặc file giọng đọc chữ cũ."""
+def voice_gaps(v: Video, *, strict: bool = False) -> list[str]:
+    """Mã các đoạn lời bình chưa có file giọng, hoặc file giọng đọc chữ cũ.
+    `strict`: đoạn không chắc là đọc đúng lời hiện tại (giọng cả bài, giọng chủ kênh tự thu) cũng tính là thiếu."""
     items = read_voice_index(v)["items"]
     voice = voice_of(v)
     speed = float(voice.get("speed") or 1.0)
@@ -202,8 +203,10 @@ def voice_gaps(v: Video) -> list[str]:
         if ok and (h.startswith("upload|") or len(h) == 40):  # hash của giọng cả bài có cách tính riêng: chỉ xét file
             tts = {sha1_text(f"{p}|{str(voice.get('voice_id') or '').strip()}|{speed:g}|{s['text']}") for p in ("ai33", "minimax")}
             ok = h == _upload_hash(s["text"]) or h in tts
-            if not ok and provider_for(v) == "own":
+            if not ok and not strict and provider_for(v) == "own":
                 ok = True
+        elif strict:
+            ok = False
         if not ok:
             out.append(s["id"])
     return out

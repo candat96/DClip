@@ -46,6 +46,15 @@ def publish_state(v: Video) -> dict:
     return {"ready": bool(data), "stale": bool(data and data.get("script") and data["script"] != _script_mark(v))}
 
 
+def keep_publish(v: Video) -> dict:
+    """Chủ kênh xem lại thấy tiêu đề, mô tả vẫn đúng với lời bình mới: thôi nhắc viết lại, không tốn AI."""
+    data = read_json(v.path(PUBLISH_FILE))
+    if not data:
+        raise UserError("Chưa có tiêu đề, mô tả nào để giữ. Bấm AI viết trước.")
+    write_json_atomic(v.path(PUBLISH_FILE), {**data, "script": _script_mark(v)})
+    return publish_state(v)
+
+
 def read_publish(v: Video) -> dict | None:
     """Thẻ Đăng; mô tả ghép lại mỗi lần đọc để mốc chương luôn theo bảng dựng và giọng hiện tại."""
     data = read_json(v.path(PUBLISH_FILE))

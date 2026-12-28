@@ -141,6 +141,18 @@ def mark_step(v: Video, step: str, status: str) -> None:
     set_step(v, step, "xong")
 
 
+def _settle_voice(v: Video) -> None:
+    """Bảng dựng đổi mà lời bình nào cũng đã có giọng đọc đúng lời hiện tại → giọng vẫn xong, không bắt đọc lại.
+    Chủ kênh tự đánh dấu cần làm lại (có `why`) thì giữ nguyên ý họ."""
+    from dclip.voice import voice_gaps
+
+    steps = read_state(v)["steps"]
+    if (steps["voice"]["status"] == "can-chay-lai" and not steps["voice"].get("why")
+            and v.path("edit.json").is_file() and all(steps[s]["status"] == "xong" for s in STEPS[:STEPS.index("voice")])
+            and not voice_gaps(v, strict=True)):
+        set_step(v, "voice", "xong")
+
+
 def next_step(v: Video) -> str | None:
     """Bước đầu tiên chưa xong. Thư mục clip có file mới chưa nhận thì quay về Nhận clip (và các bước sau
     thành cần chạy lại), để ▶ Chạy tiếp không bỏ qua clip vừa tải."""
@@ -148,6 +160,7 @@ def next_step(v: Video) -> str | None:
 
     if read_state(v)["steps"]["clips"]["status"] == "xong" and waiting_files(v):
         mark_later_stale(v, "outline")
+    _settle_voice(v)
     state = read_state(v)["steps"]
     return next((s for s in STEPS if state[s]["status"] != "xong"), None)
 

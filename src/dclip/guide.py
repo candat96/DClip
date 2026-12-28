@@ -7,6 +7,7 @@ lock (chốt clip theo gợi ý của AI rồi chạy tiếp), stop, report (gó
 
 from __future__ import annotations
 
+from dclip.store import read_json
 from dclip.videos import STEP_NAMES, STEPS, Video, read_state, stops_after
 
 NUMBER = {s: i + 1 for i, s in enumerate(STEPS)}
@@ -89,6 +90,11 @@ def _own_script(v) -> bool:
     return bool(own.read_script(v))
 
 
+def _draft_name(v: Video) -> str:
+    draft = str((read_json(v.path("capcut.json")) or {}).get("draft") or "")
+    return draft.replace("\\", "/").rstrip("/").split("/")[-1]
+
+
 def next_action(v: Video, *, running: bool = False) -> dict:
     from dclip.clips import lock_info, read_index, waiting_files
     from dclip.steps import next_step
@@ -100,6 +106,11 @@ def next_action(v: Video, *, running: bool = False) -> dict:
         return _act("busy", step, f"⏳ DClip đang làm {name}…",
                     "Bạn không cần bấm gì. Xem tiến độ ở Nhật ký bên dưới; xong DClip sẽ ghi việc tiếp theo ở đây.",
                     _btn("⏸ Tạm dừng", "stop"))
+
+    if v.posted:
+        return _act("done", None, "✅ Video đã đăng, không còn việc gì phải làm",
+                    "Tiêu đề, mô tả đã dùng vẫn xem lại được ở thẻ Đăng. Đánh dấu nhầm thì bấm Bỏ dấu đã đăng ở đầu trang.",
+                    _btn("Xem thẻ Đăng", "tab:publish"), _btn("Xem thử trong app", "tab:preview"))
 
     step = next_step(v)
     if step is None:
@@ -122,7 +133,7 @@ def next_action(v: Video, *, running: bool = False) -> dict:
                         _btn("Xem chỗ cần sửa", "tab:preview"), _btn("Mở CapCut", "open-capcut"),
                         _btn("Đăng: tiêu đề & mô tả", "tab:publish"))
         return _act("done", None, "✅ Xong cả 5 bước: bản nháp đã nằm trong CapCut",
-                    f"Mở CapCut, chọn bản nháp “{v.id}-dclip”, xem lại, chỉnh nếu cần rồi xuất video. "
+                    f"Mở CapCut, chọn bản nháp “{_draft_name(v) or v.id + '-dclip'}”, xem lại, chỉnh nếu cần rồi xuất video. "
                     "Tiêu đề, mô tả, thẻ để đăng YouTube nằm ở thẻ Đăng.",
                     _btn("🎬 Mở CapCut", "open-capcut"),
                     _btn("Xem thử trong app", "tab:preview"), _btn("Đăng: tiêu đề & mô tả", "tab:publish"))
@@ -137,6 +148,8 @@ def next_action(v: Video, *, running: bool = False) -> dict:
     stopped = "Lần trước bạn đã dừng ở bước này. " if status == "da-dung" else ""
     redo = "Dữ liệu bước trước vừa đổi nên bước này cần làm lại. " if status == "can-chay-lai" else ""
     lead = stopped + redo
+    lost = ("Đã có bản nháp cũ: ghi bản mới thì những gì bạn đã chỉnh trong CapCut ở bản cũ phải chỉnh lại. "
+            if _draft_name(v) else "")
 
     if step == "outline" and _own_script(v):
         return _act("run", step, f"{_label(step)}: AI đọc kịch bản của bạn và lập dàn ý",
@@ -199,7 +212,7 @@ def next_action(v: Video, *, running: bool = False) -> dict:
                         st.get("why") or "Tải file giọng cho các đoạn còn thiếu ở thẻ Giọng.",
                         _btn("Sang thẻ Giọng", "tab:voice"), _btn("▶ Đã tải đủ, chạy tiếp", "continue"))
         return _act("run", step, f"{_label(step)}: làm giọng đọc và bản nháp CapCut",
-                    lead + "DClip đọc lời bình rồi ghi bản nháp CapCut. Đóng CapCut trước khi bấm.",
+                    lead + lost + "DClip đọc lời bình rồi ghi bản nháp CapCut. Đóng CapCut trước khi bấm.",
                     _btn("▶ Làm giọng & CapCut", "continue"))
 
     # capcut
@@ -208,5 +221,5 @@ def next_action(v: Video, *, running: bool = False) -> dict:
                     "DClip không ghi bản nháp khi CapCut đang mở (CapCut sẽ ghi đè mất). Đóng hẳn CapCut rồi bấm nút.",
                     _btn("▶ Đã đóng CapCut, ghi bản nháp", "continue"))
     return _act("run", step, f"{_label(step)}: ghi bản nháp CapCut",
-                lead + "DClip vẽ chữ, xếp dòng thời gian và ghi bản nháp. Đóng CapCut trước khi bấm.",
+                lead + lost + "DClip vẽ chữ, xếp dòng thời gian và ghi bản nháp. Đóng CapCut trước khi bấm.",
                 _btn("▶ Ghi bản nháp CapCut", "continue"))

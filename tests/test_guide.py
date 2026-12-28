@@ -98,3 +98,28 @@ def test_done_but_preview_old_offers_a_new_preview(video):
     a = next_action(video)
     assert a["tone"] == "done" and a["primary"]["do"] == "preview" and "cũ" in a["detail"]
     assert any(s["do"] == "open-capcut" for s in a["secondary"])
+
+
+def test_posted_video_has_nothing_left_to_do(video):
+    _done(video, "outline", "clips", "edit", "capcut")
+    set_step(video, "voice", "can-chay-lai")
+    video.posted = "2026-12-28T11:00:00"
+    a = next_action(video)
+    assert a["tone"] == "done" and "đã đăng" in a["title"].lower() and a["primary"]["do"] == "tab:publish"
+
+
+def test_remaking_a_draft_warns_that_edits_in_capcut_are_lost(video):
+    _done(video, "outline", "clips", "edit", "voice")
+    set_step(video, "capcut", "can-chay-lai")
+    write_json_atomic(video.path("capcut.json"), {"draft": "C:/x/ten-dclip-2"})
+    assert "chỉnh lại" in next_action(video)["detail"]
+
+
+def test_done_names_the_real_draft(video):
+    from dclip import preview
+
+    _done(video, "outline", "clips", "edit", "voice", "capcut")
+    write_json_atomic(video.path("capcut.json"), {"draft": "C:/x/ten-dclip-2"})
+    video.path(preview.FILE).write_bytes(b"x")
+    write_json_atomic(video.path(preview.META), {"made_at": "t", "fingerprint": preview._fingerprint(video)})
+    assert "“ten-dclip-2”" in next_action(video)["detail"]

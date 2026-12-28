@@ -90,8 +90,8 @@ export async function render(root, vid, tab) {
         !data.preview || !data.preview.ready ? "chưa ghép" : data.preview.stale ? "↻ bản cũ" : "✓ mới nhất")),
     h("button", { class: `step extra${current === "publish" ? " on" : ""}`, onclick: () => showTab("publish") },
       h("span", { class: "n" }, "Sau cùng"), h("span", { class: "name" }, "Đăng"),
-      h("span", { class: `badge${data.publish && data.publish.stale ? " can-chay-lai" : data.publish && data.publish.ready ? " xong" : ""}` },
-        !data.publish || !data.publish.ready ? "chưa viết" : data.publish.stale ? "↻ nên viết lại" : "✓ đã viết")));
+      h("span", { class: `badge${data.publish && data.publish.stale && !data.video.posted ? " can-chay-lai" : data.publish && data.publish.ready ? " xong" : ""}` },
+        !data.publish || !data.publish.ready ? "chưa viết" : data.publish.stale && !data.video.posted ? "↻ nên xem lại" : "✓ đã viết")));
     title.textContent = topicText(data.video);
     drawPosted();
     drawAz();
@@ -112,6 +112,7 @@ export async function render(root, vid, tab) {
     data.video = out;
     drawPosted();
     if (current === "publish") drawTab();
+    poll();  // khung việc cần làm đổi theo dấu đã đăng
   }
   ctx.markPosted = markPosted;
 

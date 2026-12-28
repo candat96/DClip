@@ -26,7 +26,9 @@ export async function render(el, ctx) {
   add(el, h("div", { class: "row" }, at ? h("div", { class: "posted-note grow" }, postedBadge(at), " Đừng đăng lại video này.")
     : h("p", { class: "grow" }, "Đăng lên YouTube xong thì bấm nút này để khỏi đăng nhầm lần nữa."),
     h("button", { class: at ? "ghost" : "primary", onclick: () => ctx.markPosted() }, at ? "Bỏ dấu đã đăng" : "📤 Đánh dấu đã đăng")));
-  if (pub && ctx.data.publish && ctx.data.publish.stale) add(el, h("div", { class: "why" }, "Lời bình đã đổi sau khi viết mục này. Bấm ⟳ Viết lại để tiêu đề và mô tả khớp video. Mốc chương thì app tự cập nhật."));
+  if (pub && !at && ctx.data.publish && ctx.data.publish.stale) add(el, h("div", { class: "why row" },
+    h("span", { class: "grow" }, "Lời bình đã đổi sau khi viết mục này. Xem lại tiêu đề và mô tả: còn đúng thì bấm giữ nguyên, không thì bấm ⟳ Viết lại (tốn lượt AI). Mốc chương thì app tự cập nhật."),
+    h("button", { onclick: async () => { if (await act(() => api("POST", `${ctx.base}/publish/keep`), "Đã giữ tiêu đề và mô tả này.")) ctx.refresh(); } }, "✓ Vẫn đúng, giữ nguyên")));
   if (!pub) { add(el, h("p", { class: "muted" }, "Chưa có. Cần bảng dựng xong trước.")); return; }
   add(el,
     h("h3", {}, "Tiêu đề (chọn một)"),

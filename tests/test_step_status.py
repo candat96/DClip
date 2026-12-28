@@ -144,3 +144,74 @@ def test_board_warnings_use_the_final_segment_numbers(board):
     assert [s["kind"] for s in out["segments"]] == ["clip", "narration"]
     assert any(w.startswith("Đoạn g02: ") and "chữ động" in w for w in warnings)
     assert any(w.startswith("Đoạn g01: giây ra") for w in warnings) and not any("?" in w for w in warnings)
+
+
+def _voices_match(v):
+    from dclip.edit import read_edit
+    from dclip.voice import _upload_hash
+
+    index = read_json(v.folder / "voice" / "index.json")
+    for s in read_edit(v)["segments"]:
+        if s["kind"] == "narration":
+            index["items"][s["id"]]["hash"] = _upload_hash(s["text"])
+    write_json_atomic(v.folder / "voice" / "index.json", index)
+
+
+def _all_done(v):
+    for s in STEPS:
+        set_step(v, s, "xong")
+
+
+def test_saving_the_board_without_new_words_does_not_ask_to_read_again(board):
+    from dclip.steps import next_step
+    from dclip.videos import mark_later_stale
+
+    _voices_match(board)
+    _all_done(board)
+    mark_later_stale(board, "edit")
+    assert next_step(board) == "capcut"
+    assert _status(board, "voice") == "xong"
+
+
+def test_voice_stays_stale_when_words_changed_or_the_owner_asked(board):
+    from dclip.steps import next_step
+    from dclip.videos import mark_later_stale
+
+    _voices_match(board)
+    _all_done(board)
+    mark_step(board, "voice", "can-chay-lai")
+    assert next_step(board) == "voice"
+    _all_done(board)
+    index = read_json(board.folder / "voice" / "index.json")
+    index["items"]["g04"]["hash"] = "upload|x"
+    write_json_atomic(board.folder / "voice" / "index.json", index)
+    mark_later_stale(board, "edit")
+    assert next_step(board) == "voice"
+
+
+def test_voice_with_an_unknown_mark_is_not_called_up_to_date(board):
+    from dclip.steps import next_step
+    from dclip.videos import mark_later_stale
+
+    _voices_match(board)
+    index = read_json(board.folder / "voice" / "index.json")
+    index["items"]["g04"]["hash"] = "ca-bai"
+    write_json_atomic(board.folder / "voice" / "index.json", index)
+    _all_done(board)
+    mark_later_stale(board, "edit")
+    assert next_step(board) == "voice"
+
+
+def test_publish_can_be_kept_as_is(cfg, board):
+    from fastapi.testclient import TestClient
+
+    from dclip.publish import PUBLISH_FILE
+    from dclip.web import create_app
+
+    base = f"/api/channels/{board.channel.id}/videos/{board.id}"
+    with TestClient(create_app(cfg), base_url="http://127.0.0.1") as client:
+        assert client.post(f"{base}/publish/keep").status_code == 400
+        write_json_atomic(board.path(PUBLISH_FILE), {"titles": ["T"], "script": "cu"})
+        assert client.get(base).json()["publish"]["stale"] is True
+        assert client.post(f"{base}/publish/keep").status_code == 200
+        assert client.get(base).json()["publish"] == {"ready": True, "stale": False}
