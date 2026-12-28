@@ -6,12 +6,20 @@ Tài liệu: `docs/01-thiet-ke.md`, `docs/02-kien-truc.md`, `docs/ke-hoach/`, ph
 
 ## Cài lần đầu
 
-Cần Python 3.14, ffmpeg (`winget install Gyan.FFmpeg`), CapCut, và một bộ máy AI: CLI `claude` hoặc `agy` đã đăng nhập, hoặc AI nội bộ (Ollama, máy chủ kiểu OpenAI) khai ở trang Cài đặt.
+Trên máy mới (Windows 10/11, có mạng):
 
-```
-py -3.14 -m venv .venv
-.venv\Scripts\pip install -e .
-```
+1. Tải code: bấm **Code → Download ZIP** trên GitHub rồi giải nén, hoặc `git clone https://github.com/candat96/DClip.git`.
+2. Bấm đúp **`Cai-dat.cmd`**. File này tự cài Python và ffmpeg nếu thiếu, tải thư viện, chép bộ skill, đặt sẵn một kênh trống, tạo biểu tượng trên Desktop rồi mở DClip. Bấm lại lúc nào cũng được; thứ đã có thì giữ nguyên.
+3. Cài và đăng nhập một AI: `claude` hoặc `agy`, hoặc khai AI nội bộ (Ollama, máy chủ kiểu OpenAI). Cài CapCut, mở một lần rồi đóng.
+4. Trong DClip, vào **Cài đặt**: dán khoá giọng đọc (ai33 hoặc MiniMax) và khoá Pixabay, đăng nhập TikTok, rồi xem **Kiểm tra máy** còn thiếu gì.
+
+Khoá, đăng nhập, kênh và video của máy cũ **không** nằm trong repo này.
+
+Cài tay thay cho bước 2: `py -3.14 -m venv .venv`, `.venv\Scripts\pip install -e .`, rồi `.venv\Scripts\python -m dclip setup`.
+
+### Bộ skill
+
+Thư mục `skill/` có 13 skill `yt-*` (kịch bản, tiêu đề, dựng, SEO, tìm chủ đề…). `Cai-dat.cmd` chép chúng vào `~\.claude\skills` (Claude) và `~\.gemini\config\skills` (Antigravity), không đè skill máy đó đã có. Riêng `yt-survival` có nhắc `E:\docu-studio`, một công cụ khác không kèm ở đây.
 
 ## Bộ cài cho máy khác
 

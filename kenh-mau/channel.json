@@ -1,0 +1,32 @@
+{
+  "id": "bee353ab",
+  "name": "Kênh mới",
+  "slug": "kenh-moi",
+  "voice": {
+    "provider": "ai33",
+    "voice_id": "edge_en-US-BrianNeural",
+    "speed": 1.0
+  },
+  "brand": {
+    "accent": "#3BE89D",
+    "font": "Segoe UI",
+    "freeze": "dim"
+  },
+  "rivals": [
+    "@usanewofone",
+    "@PublicSignal2212",
+    "UCIAOTahWMr-E_m866PSbubA",
+    "@RepossessedAmerica"
+  ],
+  "target_minutes": [
+    16,
+    20
+  ],
+  "disclaimer": "This video is news commentary for educational and informational purposes only. It is based on publicly available reports and public posts. It is not financial, legal, medical or real estate advice.",
+  "stop_after": [
+    "outline",
+    "edit"
+  ],
+  "niche": "",
+  "created": "2026-12-28T08:37:04"
+}

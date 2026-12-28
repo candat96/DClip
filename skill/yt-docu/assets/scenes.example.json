@@ -1,0 +1,33 @@
+{
+  "title": "How Do 16 People Live On A Ship That Stands On End?",
+  "thumb_text": "90°",
+  "style": "photorealistic documentary still, natural light, 35mm lens, 16:9, anonymous people only",
+  "size": [1920, 1080],
+  "fps": 30,
+  "scenes": [
+    {
+      "say": "Then all 355 feet of steel tip backward,",
+      "vi": "Rồi cả thân thép dài 108 mét ngả về sau,",
+      "type": "graphic",
+      "on_screen": "355 ft",
+      "image": "Side-profile diagram of the platform rotating from horizontal to 45 degrees"
+    },
+    {
+      "say": "until the ship is standing straight up.",
+      "vi": "cho tới khi con tàu đứng thẳng.",
+      "type": "ai_clip",
+      "image": "Wide shot of the platform fully vertical in open ocean, only the bow section above water",
+      "motion": "Slow orbit, waves pass the platform without moving it"
+    },
+    {
+      "say": "Her name is FLIP.",
+      "vi": "Tên con tàu là FLIP.",
+      "type": "archive",
+      "query": "RP FLIP Scripps research platform",
+      "move": "in"
+    }
+  ],
+  "sources": [
+    {"fact": "355 feet long", "url": "https://scripps.ucsd.edu/ships/flip/technical"}
+  ]
+}

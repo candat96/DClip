@@ -1,7 +1,7 @@
 """`python -m dclip app|serve [--fake] [--port N] [--root THƯ_MỤC]`.
 
 `app`: mở DClip trong cửa sổ riêng (đóng cửa sổ là tắt). `serve`: chỉ chạy máy chủ web, mở bằng trình duyệt.
-`shortcut`: tạo lối tắt DClip trên Desktop và Start Menu.
+`shortcut`: tạo lối tắt DClip trên Desktop và Start Menu. `setup`: chuẩn bị máy mới (Cai-dat.cmd gọi).
 """
 
 from __future__ import annotations
@@ -25,6 +25,9 @@ def main(argv: list[str] | None = None) -> int:
     app.add_argument("--root", default=None, help="Thư mục chứa config.yaml và .env (mặc định: thư mục hiện tại).")
     shortcut = sub.add_parser("shortcut", help="Tạo lối tắt DClip trên Desktop và Start Menu.")
     shortcut.add_argument("--root", default=None)
+    setup = sub.add_parser("setup", help="Chuẩn bị máy mới: skill, thư mục dữ liệu, kênh trống.")
+    setup.add_argument("--root", default=None)
+    setup.add_argument("--data", default=None, help="Thư mục dữ liệu (mặc định: ổ cứng nhiều chỗ trống nhất).")
     serve = sub.add_parser("serve", help="Chạy máy chủ web cục bộ (mở bằng trình duyệt).")
     serve.add_argument("--fake", action="store_true", help="Chế độ giả: AI, giọng, mạng và CapCut đều giả.")
     serve.add_argument("--port", type=int, default=None)
@@ -35,6 +38,14 @@ def main(argv: list[str] | None = None) -> int:
     use_bundled()
     if hasattr(sys.stdout, "reconfigure"):  # cửa sổ lệnh cp1252 không in được tiếng Việt
         sys.stdout.reconfigure(errors="replace")
+    if args.cmd == "setup":
+        from dclip import newpc
+        from dclip.config import load_config
+
+        root = _root(args.root)
+        lines = newpc.prepare(root, data=Path(args.data) if args.data else None)
+        print("\n".join(lines + newpc.report(load_config(root))))
+        return 0
     if args.cmd in ("app", "shortcut"):
         from dclip import desktop
 
