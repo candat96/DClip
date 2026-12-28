@@ -27,6 +27,33 @@ def test_skills_go_to_claude_and_antigravity_without_replacing_what_is_there(tmp
     assert (home / ".gemini" / "config" / "skills" / "yt-b" / "SKILL.md").is_file()
 
 
+def test_a_skill_the_app_installed_is_updated_but_one_the_owner_edited_is_kept(tmp_path):
+    home, source = tmp_path / "home", tmp_path / "skill"
+    _skill(source, "yt-a", "ban 1")
+    _skill(source, "yt-b", "ban 1")
+    newpc.install_skills(source, home)
+    mine = home / ".claude" / "skills"
+    (mine / "yt-b" / "SKILL.md").write_text("toi sua", encoding="utf-8")
+    for name in ("yt-a", "yt-b"):
+        (source / name / "SKILL.md").write_text("ban 2", encoding="utf-8")
+    assert newpc.install_skills(source, home) == {"claude": ["yt-a"], "antigravity": ["yt-a", "yt-b"]}
+    assert (mine / "yt-a" / "SKILL.md").read_text(encoding="utf-8") == "ban 2"
+    assert (mine / "yt-b" / "SKILL.md").read_text(encoding="utf-8") == "toi sua"
+    assert newpc.install_skills(source, home) == {"claude": [], "antigravity": []}
+
+
+def test_a_skill_from_before_the_app_kept_records_is_updated_when_it_is_a_known_old_version(tmp_path):
+    home, source = tmp_path / "home", tmp_path / "skill"
+    _skill(home / ".claude" / "skills", "yt-a")
+    (home / ".claude" / "skills" / "yt-a" / "SKILL.md").write_bytes(b"ban cu\r\n")
+    _skill(tmp_path / "cu", "yt-a")
+    (tmp_path / "cu" / "yt-a" / "SKILL.md").write_bytes(b"ban cu\n")
+    _skill(source, "yt-a", "ban moi")
+    (source / "ban-cu.json").write_text(json.dumps({"yt-a": [newpc.skill_hash(tmp_path / "cu" / "yt-a")]}), encoding="utf-8")
+    assert newpc.install_skills(source, home)["claude"] == ["yt-a"]
+    assert (home / ".claude" / "skills" / "yt-a" / "SKILL.md").read_text(encoding="utf-8") == "ban moi"
+
+
 def test_data_goes_to_the_roomiest_drive_but_never_to_the_root_of_c(tmp_path):
     assert newpc.pick_data_dir({"C:/": 50, "D:/": 200}, tmp_path) == Path("D:/DClip-data")
     assert newpc.pick_data_dir({"C:/": 300, "D:/": 200}, tmp_path) == tmp_path / "DClip-data"

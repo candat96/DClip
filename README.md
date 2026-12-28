@@ -19,7 +19,7 @@ Cài tay thay cho bước 2: `py -3.14 -m venv .venv`, `.venv\Scripts\pip instal
 
 ### Bộ skill
 
-Thư mục `skill/` có 13 skill `yt-*` (kịch bản, tiêu đề, dựng, SEO, tìm chủ đề…). `Cai-dat.cmd` chép chúng vào `~\.claude\skills` (Claude) và `~\.gemini\config\skills` (Antigravity), không đè skill máy đó đã có. Riêng `yt-survival` có nhắc `E:\docu-studio`, một công cụ khác không kèm ở đây.
+Thư mục `skill/` có 13 skill `yt-*` (kịch bản, tiêu đề, dựng, SEO, tìm chủ đề…). `Cai-dat.cmd` chép chúng vào `~\.claude\skills` (Claude) và `~\.gemini\config\skills` (Antigravity), và cập nhật skill cũ do app đặt; skill bạn tự sửa thì giữ nguyên. Máy đã cài từ trước: tải code mới rồi bấm lại `Cai-dat.cmd`. Riêng `yt-survival` có nhắc `E:\docu-studio`, một công cụ khác không kèm ở đây.
 
 ## Bộ cài cho máy khác
 
