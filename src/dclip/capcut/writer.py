@@ -369,8 +369,10 @@ class _Writer:
             style = dict(self.timeline.caption_style)
             cues = []
             for number, cue in enumerate(self.timeline.captions, 1):
-                clip = Clip(f"pd{number}", "phu-de", "title", float(cue["start"]), float(cue["end"]) - float(cue["start"]), name=f"phụ đề {number}")
-                cues.append(self.text(clip, {**style, "content": cue["text"]}, offset_y=self.timeline.caption_offset_y))
+                clip = Clip(f"pd{number}", "phu-de", "title", float(cue["start"]), float(cue["end"]) - float(cue["start"]),
+                            offset_x=float(cue.get("x") or 0.0), name=f"phụ đề {number}")
+                look = {**style, "maxWidth": cue["width"]} if cue.get("width") else style
+                cues.append(self.text(clip, {**look, "content": cue["text"]}, offset_y=self.timeline.caption_offset_y))
             groups.append(("text", cues))
         tracks = []
         bottom_video = next((i for i, (kind, _) in enumerate(groups) if kind == "video"), None)

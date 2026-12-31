@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dclip.capcut.install import CAPCUT_OPEN, NO_CAPCUT, CapCutHome, capcut_running, draft_of, find_capcut, install
 from dclip.capcut.writer import write_draft
-from dclip import media, music
+from dclip import looks, media, music
 from dclip.clips import read_index, save_index
 from dclip.config import Config
 from dclip.edit import read_edit
@@ -37,6 +37,8 @@ def capcut_home(cfg: Config) -> CapCutHome | None:
 def fingerprint(v: Video) -> str:
     parts = [json.dumps(read_json(v.path(name)) or {}, sort_keys=True, ensure_ascii=False)
              for name in ("edit.json", "voice/index.json", "clips/index.json")]
+    if looks.of(v.look) != looks.PHOTO:  # đổi kiểu dựng thì bản đã xuất thành cũ; video kiểu cũ giữ dấu như trước
+        parts.append(v.look)
     return sha1_text("|".join(parts))
 
 
@@ -87,7 +89,7 @@ def run_capcut(v: Video, cfg: Config, *, log: Log, home: CapCutHome | None = Non
         measure_loudness(v, log=log, measure=measure or media.loudness)
         log("Vẽ đồ hoạ và xếp dòng thời gian…")
         timeline = build_timeline(read_edit(v), read_index(v), read_voice_index(v), folder=v.folder, channel=v.channel,
-                                  graphics_dir=v.folder / "graphics", outline=read_json(v.path("outline.json")))
+                                  graphics_dir=v.folder / "graphics", outline=read_json(v.path("outline.json")), look=v.look)
         staging = v.folder / STAGING
         shutil.rmtree(staging, ignore_errors=True)
         built = staging / v.id

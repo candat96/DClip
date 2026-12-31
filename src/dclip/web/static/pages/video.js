@@ -52,7 +52,7 @@ export async function render(root, vid, tab) {
     h("p", {}, h("a", { href: "#/videos" }, "← Video")),
     h("div", { class: "row between" }, h("div", { class: "grow video-title" }, viBox, title,
       h("p", { class: "muted small" }, `${data.video.id} · thư mục: ${data.folder}`)),
-      h("div", { class: "row" }, data.video.auto || data.video.rival ? h("button", { class: "ghost", onclick: () => newTopic() }, "🎲 Chủ đề khác") : null,
+      h("div", { class: "row" }, data.video.auto || data.video.rival ? h("button", { class: "ghost", onclick: () => newTopic() }, data.video.rival ? "🔁 Phân tích lại" : "🎲 Chủ đề khác") : null,
       postedBtn,
       h("button", { class: "ghost", onclick: () => editTopic() }, "Sửa chủ đề"),
       h("button", { class: "ghost danger", onclick: () => removeVideo() }, "🗑 Xoá video"))),
@@ -230,7 +230,7 @@ export async function render(root, vid, tab) {
       r.captions ? null : h("p", { class: "small" }, "⚠ Video này không có phụ đề đọc được, nên AI chỉ dựa vào tiêu đề và mô tả."),
       line("Nói về gì", r.vi.about), line("Vì sao hút", r.vi.why_hot),
       h("div", { class: "rival-cols" }, list("Mạch kể", r.vi.flow), list("Nên học", r.vi.strong), list("Điểm yếu", r.vi.weak)),
-      line("Video của mình khác ở chỗ", r.vi.ours)));
+      line(data.video.same ? "Video của mình (làm đúng chủ đề này)" : "Video của mình khác ở chỗ", r.vi.ours)));
   }
 
   async function removeVideo() {
@@ -242,11 +242,13 @@ export async function render(root, vid, tab) {
   }
 
   async function newTopic() {
-    const out = await ask("Chủ đề khác", [
+    const link = !!data.video.rival;
+    const out = await ask(link ? "Phân tích lại video mẫu" : "Chủ đề khác", [
+      ...(link ? [{ name: "same", type: "checkbox", value: true, label: "Làm đúng chủ đề và mạch kể của video mẫu, không tự đổi sang chủ đề khác" }] : []),
       { name: "hint", label: "Hướng gợi ý cho AI (để trống thì AI tự chọn)", value: data.video.hint || "" },
-    ], data.video.rival ? "Phân tích lại" : "Chọn lại");
+    ], link ? "Phân tích lại" : "Chọn lại");
     if (!out) return;
-    if (await act(() => api("POST", `${base}/new-topic`, out), "AI đang tìm chủ đề khác…")) poll(true);
+    if (await act(() => api("POST", `${base}/new-topic`, out), link ? "AI đang phân tích lại video mẫu…" : "AI đang tìm chủ đề khác…")) poll(true);
   }
 
   async function drawLog() {

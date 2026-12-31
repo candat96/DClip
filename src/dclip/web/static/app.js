@@ -113,8 +113,9 @@ export function ask(title, fields, okLabel = "Lưu") {
         const input = f.type === "textarea"
           ? h("textarea", { name: f.name, rows: f.rows || 4, placeholder: f.placeholder || "" })
           : h("input", { name: f.name, type: f.type || "text", placeholder: f.placeholder || "" });
-        input.value = f.value || "";
         inputs[f.name] = input;
+        if (f.type === "checkbox") { input.checked = !!f.value; return h("label", { class: "inline" }, input, " ", f.label); }
+        input.value = f.value || "";
         return h("label", {}, h("span", {}, f.label), input);
       }),
       h("div", { class: "row end" },
@@ -123,7 +124,7 @@ export function ask(title, fields, okLabel = "Lưu") {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const out = {};
-      for (const [k, el] of Object.entries(inputs)) out[k] = el.value;
+      for (const [k, el] of Object.entries(inputs)) out[k] = el.type === "checkbox" ? el.checked : el.value;
       dlg.close();
       resolve(out);
     });

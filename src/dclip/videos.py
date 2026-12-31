@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
+from dclip import looks
 from dclip.channels import Channel
 from dclip.errors import UserError
 from dclip.log import get_logger
@@ -37,8 +38,10 @@ class Video:
     hint: str = ""  # hướng chủ đề chủ kênh gợi ý cho AI (video tự động)
     title: str = ""  # tiêu đề YouTube chủ kênh đã có (giữ làm tiêu đề số 1 ở thẻ Đăng)
     rival: str = ""  # link video YouTube của kênh khác làm mẫu: AI phân tích rồi chọn chủ đề tương tự
+    same: bool = False  # làm đúng chủ đề và mạch kể của video mẫu, AI không đổi sang chủ đề khác
     posted: str = ""  # lúc chủ kênh đánh dấu đã đăng lên YouTube; rỗng là chưa đăng
     clip_days: int = 0  # AI tìm TikTok chỉ lấy video đăng trong chừng này ngày; 0 là mọi lúc
+    look: str = ""  # kiểu dựng (looks.py); rỗng: video cũ, kiểu Ảnh nổi
 
     @property
     def clips_dir(self) -> Path:
@@ -51,7 +54,7 @@ class Video:
         return {"id": self.id, "channel": self.channel.id, "topic": self.topic, "links": self.links,
                 "notes": self.notes, "created": self.created, "auto": self.auto, "voice_mode": self.voice_mode,
                 "hint": self.hint, "title": self.title, "rival": self.rival, "posted": self.posted,
-                "clip_days": self.clip_days}
+                "clip_days": self.clip_days, "look": self.look, "same": self.same}
 
 
 def _videos_dir(ch: Channel) -> Path:
@@ -74,7 +77,10 @@ def youtube_link(text: str) -> tuple[str, str]:
 
 
 def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today: date, auto: bool = False,
-                 voice_mode: str = "", hint: str = "", title: str = "", rival: str = "") -> Video:
+                 voice_mode: str = "", hint: str = "", title: str = "", rival: str = "", look: str = "",
+                 same: bool = False) -> Video:
+    if look:
+        looks.check(look)
     if rival.strip():
         rival, _ = youtube_link(rival)
         if not rival:
@@ -101,7 +107,7 @@ def create_video(ch: Channel, topic: str, links: list[str], notes: str, *, today
     v = Video(id=vid, channel=ch, folder=folder, topic=topic,
               links=[s.strip() for s in links if s and s.strip()], notes=notes or "",
               created=datetime.now().isoformat(timespec="seconds"), auto=bool(auto), voice_mode=voice_mode,
-              hint=(hint or "").strip(), title=title, rival=rival)
+              hint=(hint or "").strip(), title=title, rival=rival, look=look, same=bool(same and rival))
     write_json_atomic(folder / "video.json", v.to_json())
     write_json_atomic(folder / "state.json", _empty_state())
     return v
@@ -114,7 +120,8 @@ def _load(ch: Channel, folder: Path) -> Video:
                  auto=bool(data.get("auto", False)), voice_mode=str(data.get("voice_mode") or ""),
                  hint=str(data.get("hint") or ""), title=str(data.get("title") or ""),
                  rival=str(data.get("rival") or ""), posted=str(data.get("posted") or ""),
-                 clip_days=int(data.get("clip_days") or 0))
+                 clip_days=int(data.get("clip_days") or 0), look=str(data.get("look") or ""),
+                 same=bool(data.get("same", False)))
 
 
 def list_videos(ch: Channel) -> list[Video]:

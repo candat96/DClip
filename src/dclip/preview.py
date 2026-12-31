@@ -107,7 +107,8 @@ def plan(tl: Timeline, text_dir: Path) -> list[Shot]:
             png = text_png(c.style, str(c.style.get("content") or ""), c.offset_x, c.offset_y, text_dir)
             layers.append((c.start, c.start + c.duration, png))
     for cap in tl.captions:
-        png = text_png(tl.caption_style, cap["text"], 0.0, tl.caption_offset_y, text_dir)
+        style = {**tl.caption_style, "maxWidth": cap["width"]} if cap.get("width") else tl.caption_style
+        png = text_png(style, cap["text"], float(cap.get("x") or 0.0), tl.caption_offset_y, text_dir)
         layers.append((float(cap["start"]), float(cap["end"]), png))
     for s in shots:
         a, b = s.first / FPS, (s.first + s.frames) / FPS
@@ -154,13 +155,16 @@ def _shot_args(s: Shot, tl: Timeline, out: Path) -> list[str]:
         else:
             filters.append(f"[0:v]scale={PW}:{PH}:force_original_aspect_ratio=decrease,"
                            f"pad={PW}:{PH}:(ow-iw)/2:(oh-ih)/2,setsar=1[c]")
+        # Clip nằm một bên (có khung tóm tắt che phần còn lại): phóng to quanh tâm clip rồi mới dời, như CapCut.
+        aside = 0 if s.clip.background else round(s.clip.offset_x * PW)
+        move = f",pad={3 * PW}:{PH}:{PW}:0,crop={PW}:{PH}:{PW - aside}:0" if aside else ""
         z0, z1 = _zoom(s.clip)
         if abs(z1 - z0) > 1e-3 or abs(z0 - 1) > 1e-3:
             grow = f"({z0}+({z1}-{z0})*n/{max(1, s.frames - 1)})"
             filters.append(f"[c]fps={FPS},scale=w='trunc({PW}*{grow}/2)*2':h='trunc({PH}*{grow}/2)*2':eval=frame,"
-                           f"crop={PW}:{PH},tpad=stop_mode=clone:stop_duration=2[b]")
+                           f"crop={PW}:{PH}{move},tpad=stop_mode=clone:stop_duration=2[b]")
         else:
-            filters.append(f"[c]fps={FPS},tpad=stop_mode=clone:stop_duration=2[b]")
+            filters.append(f"[c]fps={FPS}{move},tpad=stop_mode=clone:stop_duration=2[b]")
     last = "b"
     for i, (a, b, png) in enumerate(s.overlays, start=1):
         args += ["-i", str(png)]  # một khung; overlay giữ khung cuối (eof_action=repeat), không giải mã lại mỗi khung
@@ -320,7 +324,7 @@ def run_preview(v, cfg: Config, *, log: Log, stop=None) -> dict:
     measure_loudness(v, log=log)
     log("Vẽ đồ hoạ và xếp dòng thời gian…")
     tl = build_timeline(read_edit(v), read_index(v), read_voice_index(v), folder=v.folder, channel=v.channel,
-                        graphics_dir=v.folder / "graphics", outline=read_json(v.path("outline.json")))
+                        graphics_dir=v.folder / "graphics", outline=read_json(v.path("outline.json")), look=v.look)
     print_before = _fingerprint(v)
     render(tl, v.path(FILE), work=v.folder / WORK, log=log, stop=stop)
     seconds = round(max(c.start + c.duration for c in tl.clips), 1)

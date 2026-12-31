@@ -17,7 +17,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from dclip import brand, browse, fetch, graphics, photos, props, rival, sources, vi
+from dclip import brand, browse, fetch, graphics, looks, photos, props, rival, sources, vi
 from dclip.channels import Channel, create_channel, list_channels, load_channel, save_channel
 from dclip.clips import lock_info, read_index, save_index, unseen_count, waiting_files, work_dir
 from dclip.config import KNOWN_KEYS, Config, load_config, save_config, set_secret
@@ -36,7 +36,7 @@ from dclip.publish import publish_state
 from dclip.steps import RUNNERS, approve, continue_video, job_key, mark_step, next_step, run_preview_job, run_step
 from dclip.codestamp import code_stamp
 from dclip.store import read_json, write_json_atomic, write_text_atomic
-from dclip.timeline import freeze_png
+from dclip.timeline import freeze_png, side_preview
 from dclip.videos import CLIP_DAYS, STEP_NAMES, STEPS, Video, create_video, list_videos, load_video, mark_later_stale, read_state
 from dclip.voice import read_voice_index, save_upload
 
@@ -378,7 +378,7 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             links = links.splitlines()
         v = create_video(channel(cid), str(body.get("topic") or ""), [str(x) for x in links], str(body.get("notes") or ""),
                          today=date.today(), voice_mode=str(body.get("voice_mode") or ""),
-                         title=str(body.get("title") or ""))
+                         title=str(body.get("title") or ""), look=str(body.get("look") or looks.DEFAULT))
         return video_summary(v)
 
     @app.post("/api/channels/{cid}/videos/auto")
@@ -386,7 +386,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         """✨ AI làm từ A–Z: tạo video, AI chọn chủ đề và chạy đến khi cần chủ kênh tải clip."""
         body = body or {}
         v = create_video(channel(cid), "", [], "", today=date.today(), auto=True,
-                         voice_mode=str(body.get("voice_mode") or ""), hint=str(body.get("hint") or ""))
+                         voice_mode=str(body.get("voice_mode") or ""), hint=str(body.get("hint") or ""),
+                         look=str(body.get("look") or looks.DEFAULT))
         job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes)
         return {"video": video_summary(v), "job": job.to_json() if job else None}
 
@@ -395,7 +396,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         """🔗 Từ link YouTube: AI phân tích video của kênh khác, chọn chủ đề tương tự rồi lập dàn ý."""
         v = create_video(channel(cid), "", [], "", today=date.today(), auto=bool(body.get("auto")),
                          voice_mode=str(body.get("voice_mode") or ""), hint=str(body.get("hint") or ""),
-                         rival=str(body.get("url") or "").strip() or "-")
+                         rival=str(body.get("url") or "").strip() or "-", look=str(body.get("look") or looks.DEFAULT),
+                         same=bool(body.get("same")))
         job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes)
         return {"video": video_summary(v), "job": job.to_json() if job else None}
 
@@ -416,6 +418,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         if body and "hint" in body:
             link, v.hint = youtube_link(str(body.get("hint") or ""))
             v.rival = link or v.rival
+        if body and "same" in body:
+            v.same = bool(body["same"] and v.rival)
         v.topic, v.links, v.notes = "", [], ""
         save_video(v)
         job = continue_video(v, st.cfg, jobs=st.jobs, fakes=st.fakes, start="outline")
@@ -485,6 +489,10 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                 raise UserError("Cách đọc giọng không hợp lệ.")
             v.voice_mode = str(body["voice_mode"] or "")
             mark_later_stale(v, "edit")
+        if "look" in body and looks.check(str(body["look"])) != looks.of(v.look):
+            idle(v)
+            v.look = str(body["look"])
+            mark_later_stale(v, "voice")  # lời và giọng giữ nguyên, chỉ hình đổi
         save_video(v)
         return v.to_json()
 
@@ -836,6 +844,15 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             mark_later_stale(v, "edit")
         return edit
 
+    @app.post("/api/channels/{cid}/videos/{vid}/edit/summaries")
+    def post_summaries(cid: str, vid: str) -> dict:
+        """📝 AI viết tóm tắt cạnh clip cho các đoạn chưa có."""
+        from dclip.edit import write_summaries
+
+        v = video(cid, vid)
+        idle(v)
+        return write_summaries(v, st.cfg, log=lambda m: None, ask=st.fakes.get("ask"))
+
     @app.get("/api/channels/{cid}/videos/{vid}/publish")
     def get_publish(cid: str, vid: str) -> Any:
         from dclip.publish import read_publish
@@ -872,10 +889,16 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         v = video(cid, vid)
         edit = read_edit(v)
         seg = next((s for s in edit["segments"] if s["id"] == gid), None)
-        if seg is None or seg["kind"] == "clip":
-            raise UserError("Đoạn này không có đồ hoạ.")
         out = v.folder / "graphics"
         accent = str(v.channel.brand.get("accent") or graphics.DEFAULT_ACCENT)
+        modern = looks.of(v.look) == looks.NOTES
+        if seg is not None and seg["kind"] == "clip" and modern:
+            c = next((c for c in read_index(v).get("clips", []) if c["id"] == seg["clip"]), None)
+            path = side_preview(v.folder, seg, c, accent=accent, graphics_dir=out) if c else None
+            if path is not None:
+                return FileResponse(path, media_type="image/png")
+        if seg is None or seg["kind"] == "clip":
+            raise UserError("Đoạn này không có đồ hoạ.")
         chapter = 1
         for s in edit["segments"]:
             if s["kind"] == "chapter":
@@ -886,19 +909,22 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         clips_by_id = {c["id"]: c for c in read_index(v).get("clips", [])}
         frozen = (seg.get("freeze") or {}).get("clip") in clips_by_id
         if seg["kind"] == "chapter":
-            path = graphics.chapter_card(chapter, seg["title"], out_dir=out)
+            path = (graphics.chapter_light(chapter, seg["title"], accent=accent, out_dir=out) if modern
+                    else graphics.chapter_card(chapter, seg["title"], out_dir=out))
         elif seg.get("visual") == "freeze" and frozen:
             path = freeze_png(v.folder, clips_by_id[seg["freeze"]["clip"]], seg["freeze"]["at"],
-                              style=str(v.channel.brand.get("freeze") or "dim"), graphics_dir=out)
+                              style="mono" if modern else str(v.channel.brand.get("freeze") or "dim"), graphics_dir=out)
         elif seg.get("visual") == "article" and seg.get("fact") in facts:
             path = graphics.article_card(facts[seg["fact"]], accent=accent, out_dir=out)
         elif seg.get("visual") == "quote" and seg.get("fact") in facts:
             f = facts[seg["fact"]]
             path = graphics.quote_card(f["quote"], f["source_name"], accent=accent, out_dir=out)
+        elif seg.get("visual") == "number" and seg.get("fact") in facts and seg.get("big"):
+            path = graphics.number_card(seg["big"], seg.get("note", ""), facts[seg["fact"]]["source_name"], accent=accent, out_dir=out)
         else:
             lines = [x for x in re.split(r"(?<=[.!?])\s+", str(seg.get("text") or "").strip()) if x][:4]
             path = graphics.kinetic_card(seg.get("label", ""), lines, shown=len(lines) or 1, chapter=chapter,
-                                         accent=accent, out_dir=out)
+                                         accent=accent, out_dir=out, light=modern)
         return FileResponse(path, media_type="image/png")
 
     # ---------- hình minh hoạ cạnh clip ----------

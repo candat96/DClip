@@ -334,6 +334,167 @@ def prop_card(icon: str, text: str, note: str, *, out_dir: Path, image: Path | N
     return _save_rgba(img, path)
 
 
+INK = (24, 24, 28)
+
+
+def ink_accent(accent: str) -> tuple[int, int, int]:
+    """Màu chủ của kênh, làm đậm vừa đủ để đọc rõ trên nền sáng (tương phản 4,5:1 trở lên)."""
+    def light(c) -> float:
+        parts = [(x / 255 / 12.92 if x <= 10 else ((x / 255 + 0.055) / 1.055) ** 2.4) for x in c]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+    base = color = hex_rgb(accent)
+    for i in range(1, 20):
+        if 1.0 / (light(color) + 0.05) >= 4.5:  # nền trắng ngà
+            break
+        color = _mix(base, (0, 0, 0), i * 0.05)
+    return color
+
+
+def _light_bg(accent: str, chapter: int = 1) -> Image.Image:
+    """Nền sáng ngả nhẹ màu kênh ở một góc dưới, đổi góc theo chương."""
+    base = _gradient((250, 250, 249), (236, 239, 239)).convert("RGBA")
+    glow = Image.new("L", (W, H), 0)
+    x = W if int(chapter) % 2 else 0
+    ImageDraw.Draw(glow).ellipse((x - 620, H - 420, x + 620, H + 520), fill=95)
+    base.paste(Image.new("RGBA", (W, H), (*hex_rgb(accent), 255)), (0, 0), glow.filter(ImageFilter.GaussianBlur(170)))
+    return base
+
+
+# ---------------- khung tóm tắt cạnh clip ----------------
+
+SIDE_TOP, SIDE_H = 30, 1020  # ô clip trong khung tóm tắt
+SIDE_EDGE = 90  # ô clip cách mép khung
+SIDE_W = (690, 830)  # ô clip rộng ít nhất, nhiều nhất
+SIDE_BG = (11, 12, 15)
+SIDE_NEW, SIDE_OLD = (250, 250, 248), (158, 160, 166)
+
+
+def side_box(width: int, height: int, side: str) -> tuple[int, int, int, int]:
+    """Ô trống cho clip dọc `width`×`height` ở bên `side` ("left" | "right"): trái, trên, phải, dưới."""
+    w = round(min(SIDE_W[1], max(SIDE_W[0], SIDE_H * width / max(1, height))))
+    x = SIDE_EDGE if side == "left" else W - SIDE_EDGE - w
+    return x, SIDE_TOP, x + w, SIDE_TOP + SIDE_H
+
+
+def _marked(text: str) -> list[tuple[str, bool]]:
+    """(từ, có gạch chân không): từ nằm giữa hai dấu * hoặc có chữ số."""
+    out, on = [], False
+    for raw in str(text).split():
+        starts = raw.startswith("*")
+        word = raw.replace("*", "")
+        under = on or starts
+        if raw.count("*") % 2:
+            on = not on
+        if word:
+            out.append((word, under or any(ch.isdigit() for ch in word)))
+    return out
+
+
+def _marked_line(d: ImageDraw.ImageDraw, x: float, y: float, words: list[tuple[str, bool]], f, *, fill, line) -> None:
+    size = f.size
+    for i, (word, under) in enumerate(words):
+        w = f.getlength(word)
+        d.text((x, y), word, font=f, fill=fill)
+        if under:
+            joined = i + 1 < len(words) and words[i + 1][1]
+            d.rectangle((x, y + size * 1.2, x + w + (f.getlength(" ") if joined else 0), y + size * 1.2 + max(3, size * 0.07)), fill=line)
+        x += w + f.getlength(" ")
+
+
+def _rows(text: str, f, max_w: float) -> list[list[tuple[str, bool]]]:
+    rows: list[list[tuple[str, bool]]] = [[]]
+    for item in _marked(text):
+        if rows[-1] and f.getlength(" ".join(w for w, _ in [*rows[-1], item])) > max_w:
+            rows.append([])
+        rows[-1].append(item)
+    return rows
+
+
+def side_panel(points: list[dict], shown: int, *, box: tuple[int, int, int, int], kicker: str, source: str, accent: str,
+               out_dir: Path, fresh: bool = False) -> Path:
+    """Khung che cả màn hình, chừa ô `box` trong suốt cho clip; bên cạnh là `shown` ý tóm tắt đầu tiên.
+
+    Ý mới nhất sáng, ý trước mờ hơn; `fresh`: ý mới nhất đang hiện dần. Chỗ của mọi ý tính sẵn nên chữ không nhảy."""
+    texts = [str(p["text"]) for p in points]
+    quotes = [bool(p.get("quote")) for p in points]
+    path = _out(out_dir, "side", {"texts": texts, "quotes": quotes, "shown": shown, "box": list(box), "kicker": kicker,
+                                  "source": source, "accent": accent, "fresh": fresh})
+    if path.exists():
+        return path
+    x0, y0, x1, y1 = box
+    acc = hex_rgb(accent)
+    img = Image.new("RGBA", (W, H), (*SIDE_BG, 255))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((x0 - 4, y0 - 4, x1 + 4, y1 + 4), radius=24, fill=(*_mix(acc, SIDE_BG, 0.35), 255))
+    d.rounded_rectangle((x0, y0, x1, y1), radius=20, fill=(0, 0, 0, 0))
+    left, right = (110, x0 - 80) if x0 > W / 2 else (x1 + 90, W - 90)
+    room = right - left - 34
+    for size in range(76, 40, -4):
+        f = font(bold("segoeui.ttf"), size)
+        blocks = [_rows(t, f, room) for t in texts]
+        step, gap = round(size * 1.32), round(size * 0.75)
+        tall = sum(len(b) for b in blocks) * step + gap * max(0, len(blocks) - 1)
+        if tall <= 700 and all(f.getlength(w) <= room for t in texts for w, _ in _marked(t)):
+            break
+    small, tiny = font(bold("segoeui.ttf"), 32), font("segoeui.ttf", 34)
+    y = (H - tall) // 2
+    if kicker:
+        size_k, (line, *_) = fit_text(kicker.upper(), bold("segoeui.ttf"), right - left, 50, start=32, smallest=24)
+        d.text((left, y - 84), line, font=font(bold("segoeui.ttf"), size_k), fill=acc)
+    for i, rows in enumerate(blocks):
+        if i < shown:
+            newest = i == shown - 1
+            ink = SIDE_NEW if newest else SIDE_OLD
+            bar = acc if newest else _mix(acc, SIDE_BG, 0.5)
+            if newest and fresh:
+                ink, bar = _mix(ink, SIDE_BG, 0.6), _mix(bar, SIDE_BG, 0.6)
+            if quotes[i]:
+                d.text((left - 6, y - 76), "“", font=font(bold("segoeui.ttf"), 110), fill=bar)
+            else:
+                d.rounded_rectangle((left, y + size * 0.22, left + 8, y + len(rows) * step - size * 0.12), radius=4, fill=bar)
+            for n, row in enumerate(rows):
+                _marked_line(d, left + 34, y + n * step, row, f, fill=ink, line=bar)
+        y += len(rows) * step + gap
+    if source:
+        d.text((left, min(y - gap + 44, H - 90)), f"— {source}" if any(quotes) else source, font=tiny, fill=(150, 152, 158))
+    return _save_rgba(img, path)
+
+
+def side_look(panel: Path, frame: Path, box: tuple[int, int, int, int], *, out_dir: Path) -> Path:
+    """Ghép khung tóm tắt lên một khung hình của clip, cho trang Bảng dựng."""
+    path = _out(out_dir, "side-look", {"panel": panel.name, "frame": frame.name})
+    if path.exists():
+        return path
+    x0, y0, x1, y1 = box
+    img = Image.new("RGB", (W, H))
+    with Image.open(frame) as src:
+        img.paste(ImageOps.fit(src.convert("RGB"), (x1 - x0, y1 - y0)), (x0, y0))
+    with Image.open(panel) as top:
+        img.paste(top, (0, 0), top)
+    return _save(img.resize((W // 2, H // 2)), path)
+
+
+def number_card(big: str, note: str, source: str, *, accent: str, out_dir: Path) -> Path:
+    """Một con số thật to giữa nền sáng, dòng giải thích in hoa và tên nguồn ở dưới."""
+    path = _out(out_dir, "number", {"big": big, "note": note, "source": source, "accent": accent})
+    if path.exists():
+        return path
+    img = _light_bg(accent)
+    d = ImageDraw.Draw(img)
+    size = 250
+    while size > 90 and font(bold("segoeui.ttf"), size).getlength(big) > 1560:
+        size -= 6
+    d.text((W / 2, 440), big, font=font(bold("segoeui.ttf"), size), fill=ink_accent(accent), anchor="mm")
+    size_n, lines = fit_text(note.upper(), bold("segoeui.ttf"), 1300, 150, start=48, smallest=32)
+    y = 610
+    for line in lines:
+        d.text((W / 2, y), line, font=font(bold("segoeui.ttf"), size_n), fill=INK, anchor="ma")
+        y += round(size_n * 1.35)
+    d.text((W / 2, y + 18), source, font=font("segoeui.ttf", 34), fill=(96, 98, 106), anchor="ma")
+    return _save(img, path)
+
+
 def quote_card(text: str, source: str, *, accent: str, out_dir: Path) -> Path:
     text = text.strip().rstrip(",;:–— ")  # câu trích giữa bài báo hay dính dấu phẩy cuối
     path = _out(out_dir, "quote", {"text": text, "source": source, "accent": accent})
@@ -381,6 +542,25 @@ def chapter_card(number: int, title: str, *, out_dir: Path) -> Path:
     return _save(img, path)
 
 
+def chapter_light(number: int, title: str, *, out_dir: Path, accent: str) -> Path:
+    """Thẻ chương nền sáng (kiểu Ghi chú bên)."""
+    path = _out(out_dir, "chapter-light", {"number": int(number), "title": title, "accent": accent})
+    if path.exists():
+        return path
+    img = _light_bg(accent, number)
+    d = ImageDraw.Draw(img)
+    acc = ink_accent(accent)
+    d.rectangle((W / 2 - 45, 372, W / 2 + 45, 380), fill=acc)
+    kicker = "  ".join(chapter_kicker(number))  # cách chữ
+    d.text((W / 2, 410), kicker, font=font(bold("segoeui.ttf"), 34), fill=acc, anchor="ma")
+    size, lines = fit_text(title.upper(), bold("segoeui.ttf"), 1500, 340, start=124, smallest=56, spacing=1.15)
+    y = 480
+    for line in lines:
+        d.text((W / 2, y), line, font=font(bold("segoeui.ttf"), size), fill=INK, anchor="ma")
+        y += round(size * 1.15)
+    return _save(img, path)
+
+
 # ---------------- thẻ chữ động (nền tối, chữ vẽ sẵn: CapCut hiện y như ảnh xem trước) ----------------
 
 KIN_LEFT = 240  # lề trái khối chữ
@@ -417,17 +597,19 @@ def _kinetic_rows(lines: list[str]) -> tuple[int, list[list[str]]]:
     return 48, [wrap(line, f, KIN_MAX_W) for line in lines]
 
 
-def kinetic_card(label: str, lines: list[str], *, shown: int, chapter: int, accent: str, out_dir: Path) -> Path:
+def kinetic_card(label: str, lines: list[str], *, shown: int, chapter: int, accent: str, out_dir: Path,
+                 light: bool = False) -> Path:
     """Một bước của thẻ chữ động: `shown` câu đầu trong `lines` đã hiện, câu mới nhất sáng, câu trước mờ.
-    Vị trí mọi câu tính theo cả trang nên chữ không nhảy khi câu sau hiện."""
+    Vị trí mọi câu tính theo cả trang nên chữ không nhảy khi câu sau hiện. `light`: nền sáng, con số gạch chân (kiểu Ghi chú bên)."""
     lines = [str(x).strip() for x in lines if str(x).strip()] or [""]
     shown = max(1, min(int(shown), len(lines)))
     path = _out(out_dir, "kinetic2", {"label": label, "lines": lines, "shown": shown, "chapter": int(chapter),
-                                       "accent": accent})
+                                       "accent": accent, **({"light": True} if light else {})})
     if path.exists():
         return path
-    acc = hex_rgb(accent)
-    img = _kinetic_bg(chapter, accent)
+    acc = ink_accent(accent) if light else hex_rgb(accent)
+    img = _light_bg(accent, chapter) if light else _kinetic_bg(chapter, accent)
+    now, past = (INK, (150, 153, 160)) if light else (KIN_NEW, KIN_OLD)
     d = ImageDraw.Draw(img)
     size, rows = _kinetic_rows(lines)
     f = font(bold("segoeui.ttf"), size)
@@ -448,9 +630,12 @@ def kinetic_card(label: str, lines: list[str], *, shown: int, chapter: int, acce
     y = top
     for i, row in enumerate(rows):
         if i < shown:
-            color = KIN_NEW if i == shown - 1 else KIN_OLD
+            color = now if i == shown - 1 else past
             for r in row:
-                d.text((KIN_LEFT, y), r, font=f, fill=color)
+                if light:
+                    _marked_line(d, KIN_LEFT, y, _marked(r), f, fill=color, line=acc)
+                else:
+                    d.text((KIN_LEFT, y), r, font=f, fill=color)
                 y += step
         else:
             y += step * len(row)

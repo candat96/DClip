@@ -205,7 +205,7 @@ FREEZE_STYLES = ("dim", "mono", "none")
 
 
 def freeze_frame(path: Path, at: float, out: Path, *, style: str = "dim") -> Path:
-    """Một khung hình của clip ở giây `at` thành PNG: `dim` tối đi 45%, `mono` đen trắng và tối 25%."""
+    """Một khung hình của clip ở giây `at` thành PNG: `dim` tối đi 45%, `mono` đen trắng và tối 25%, `goc` giữ nguyên."""
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.stem + ".raw.png")
     for seek in (["-ss", f"{max(0.0, at):.3f}"], ["-sseof", "-0.3"]):  # gần cuối clip có khi không còn khung

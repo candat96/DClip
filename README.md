@@ -73,7 +73,21 @@ Muốn đổi sau khi đã tạo video: mở thẻ **Kịch bản & giọng** tr
 
 ## 🔗 Chủ đề từ link YouTube
 
-Ở trang Video, bấm **🔗 Từ link YouTube** rồi dán link video của kênh khác. DClip đọc tiêu đề, lượt xem và lời nói trong video. AI phân tích bằng tiếng Việt, chọn chủ đề tương tự theo phong cách kênh bạn, tìm nguồn tin rồi lập dàn ý. Chỉ lấy đề tài, không chép tiêu đề hay lời của họ.
+Ở trang Video, bấm **🔗 Từ link YouTube** rồi dán link video của kênh khác. DClip đọc tiêu đề, lượt xem và lời nói trong video. AI phân tích bằng tiếng Việt, tìm nguồn tin rồi lập dàn ý.
+
+- Tích **Làm đúng chủ đề này, theo đúng mạch kịch bản của họ** (mặc định): AI giữ nguyên chủ đề và thứ tự kể, không tự đổi sang chủ đề khác, kể cả khi kênh đã làm gần giống.
+- Bỏ tích: AI chọn một góc riêng cùng đề tài.
+
+Câu chữ và tiêu đề luôn viết mới, con số phải có nguồn. Video đã phân tích rồi thì bấm **🔁 Phân tích lại** ở đầu trang video.
+
+## 🎨 Hai kiểu dựng
+
+Chọn lúc tạo video, hoặc đổi ở đầu thẻ **Bảng dựng** (lời bình và giọng giữ nguyên, chỉ xuất lại CapCut).
+
+- **Ghi chú bên:** clip đứng một bên, bên kia là 1–3 ý tóm tắt điều người đó nói. Không có ảnh, icon.
+- **Ảnh nổi:** kiểu cũ, ảnh và con số nổi lên cạnh clip.
+
+Video cũ đổi sang Ghi chú bên thì bấm **📝 AI viết tóm tắt** để có chữ bên cạnh clip.
 
 - Bản phân tích nằm ở đầu trang video. Chưa ưng thì bấm **🎲 Chủ đề khác** và ghi muốn làm khác thế nào.
 - Video không có phụ đề vẫn làm được, nhưng AI chỉ dựa vào tiêu đề và mô tả nên phân tích sơ sài hơn.

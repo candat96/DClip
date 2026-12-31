@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from dclip import graphics, media as ffmedia, music, props
+from dclip import graphics, looks, media as ffmedia, music, props, sidenote
 from dclip.captions import clip_cues, script_words, sentence_lines, text_cues
 from dclip.channels import Channel
 from dclip.edit import CHAPTER_SECONDS, NARRATION_PAD
@@ -60,6 +60,7 @@ ARTICLE_FIRST = 0.5  # giây thẻ hiện ra trước khi bắt đầu tô
 ARTICLE_DONE = 0.7  # tô xong ở 70% độ dài đoạn
 ENTER = 0.4  # thẻ trượt lên và hiện dần trong 0,4 giây
 PULL_SHIFT = 0.2  # clip có thẻ trích lời dời sang phải
+SIDE_FADE = 0.15  # giây một ý tóm tắt hiện dần
 PULL_MOST = 14  # tối đa số ảnh thẻ trích lời một đoạn
 
 
@@ -199,8 +200,10 @@ def _words(item: dict) -> list[Word]:
 
 
 def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, channel: Channel, graphics_dir: Path,
-                   outline: dict | None = None) -> Timeline:
-    """Xếp bảng dựng thành dòng thời gian 1920×1080: track `chu`, `hinh`, `giong` (trên xuống) + phụ đề."""
+                   outline: dict | None = None, look: str = looks.PHOTO) -> Timeline:
+    """Xếp bảng dựng thành dòng thời gian 1920×1080: track `chu`, `hinh`, `giong` (trên xuống) + phụ đề.
+    `look`: kiểu dựng của video (looks.py)."""
+    modern = looks.of(look) == looks.NOTES
     by_clip = {c["id"]: c for c in clips.get("clips", [])}
     facts = {f["id"]: f for f in all_facts(outline or read_json(folder / "outline.json") or {})}
     voices = (voice_index or {}).get("items", {})
@@ -225,11 +228,13 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
 
     t = 0.0
     chapter = 1
+    side = "right"  # clip có tóm tắt lần lượt đứng bên phải, bên trái
     for seg in edit.get("segments", []):
         gid = seg["id"]
         if seg["kind"] == "chapter":
             chapter = int(seg.get("number") or chapter)
-            png = graphics.chapter_card(chapter, seg["title"], out_dir=graphics_dir)
+            png = (graphics.chapter_light(chapter, seg["title"], accent=accent, out_dir=graphics_dir) if modern
+                   else graphics.chapter_card(chapter, seg["title"], out_dir=graphics_dir))
             tl.clips.append(Clip(gid, "hinh", "media", t, CHAPTER_SECONDS, media=image(png), name=gid))
             t += CHAPTER_SECONDS
             continue
@@ -239,10 +244,26 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
             muted = music.sound(folder, c)[1]
             dur = round(seg["out"] - seg["in"], 3)
             portrait = c["height"] > c["width"]
-            pq = seg.get("pull_quote") if portrait else None
+            volume = 0.0 if muted else gain(c.get("lufs"))
+            words = [Word.from_dict(w) for w in (read_json(folder / "clips" / ".work" / c["id"] / "words.json")
+                                                 or {"words": []})["words"]]
+            subtitled = not muted and seg.get("captions", not c.get("has_captions"))  # tắt tiếng thì không hiện lời; clip đã có chữ in sẵn thì không chồng thêm
+            notes = sidenote.points(seg) if modern and portrait else []
+            if notes:
+                box = graphics.side_box(c["width"], c["height"], side)
+                side = "left" if side == "right" else "right"
+                _side_clip(tl, gid, t, dur, seg, notes, c, box=box, volume=volume, accent=accent, graphics_dir=graphics_dir,
+                           image=image)
+                if subtitled:  # phụ đề nằm gọn trong ô clip, không đè lên tóm tắt
+                    where = {"x": round((box[0] + box[2]) / 2 / FRAME[0] - 0.5, 4), "width": round((box[2] - box[0]) / FRAME[0] * 0.92, 4)}
+                    for cue in clip_cues(words, seg["in"], seg["out"], seg.get("fixes", [])):
+                        tl.captions.append({"start": round(t + cue.start, 3), "end": round(t + cue.end, 3), "text": cue.text, **where})
+                t += dur
+                continue
+            pq = seg.get("pull_quote") if portrait and not modern else None
             shift = PULL_SHIFT if pq else 0.0
             tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=mid, source_in=seg["in"], background=dict(BLUR),
-                                 keys=_zoom(), volume=0.0 if muted else gain(c.get("lufs")), offset_x=shift, name=gid))
+                                 keys=_zoom(), volume=volume, offset_x=shift, name=gid))
             shown_w = (c["width"] / c["height"]) * (FRAME[1] / FRAME[0]) if portrait else 1.0
             left = 0.5 + shift - shown_w / 2 + 0.008 if portrait else 0.03
             if c.get("handle") and portrait:
@@ -255,17 +276,15 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
                 top = 0.05 if portrait or not c.get("handle") else 0.11
                 tl.clips.append(_left_text(f"{gid}-nhan", t, dur, seg["label"], LABEL_STYLE, left=left, top=top,
                                            name=gid))
-            words = [Word.from_dict(w) for w in (read_json(folder / "clips" / ".work" / c["id"] / "words.json")
-                                                 or {"words": []})["words"]]
             if pq:
                 _pull_quote(tl, gid, t, seg, pq, words, c, accent=accent, graphics_dir=graphics_dir, image=image)
-            shown = props.space_out(seg.get("props") or [], seg)[0] if portrait else []
+            shown = props.space_out(seg.get("props") or [], seg)[0] if portrait and not modern else []
             for i, p in enumerate(shown):
                 png = graphics.prop_card(p["icon"], p["text"], p["note"], image=props.photo_path(folder, p),
                                          out_dir=graphics_dir)
                 at = t + p["at"] - seg["in"]
                 _layers(tl, f"{gid}-minh{i}", at, min(at + p["seconds"], t + dur), [(at, image(png))], slide=True, name=gid)
-            if not muted and seg.get("captions", not c.get("has_captions")):  # tắt tiếng thì không hiện lời; clip đã có chữ in sẵn thì không chồng thêm
+            if subtitled:
                 for cue in clip_cues(words, seg["in"], seg["out"], seg.get("fixes", [])):
                     tl.captions.append({"start": round(t + cue.start, 3), "end": round(t + cue.end, 3),
                                         "text": cue.text})
@@ -293,7 +312,7 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
         if visual == "freeze" and (seg.get("freeze") or {}).get("clip") in by_clip:
             fz = seg["freeze"]
             c = by_clip[fz["clip"]]
-            png = freeze_png(folder, c, fz["at"], style=str(channel.brand.get("freeze") or "dim"),
+            png = freeze_png(folder, c, fz["at"], style="mono" if modern else str(channel.brand.get("freeze") or "dim"),
                              graphics_dir=graphics_dir)
             mid = f"img-{png.stem}"
             tl.media.setdefault(mid, Media(mid, png, "image", c["width"], c["height"]))
@@ -315,6 +334,10 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
             f = facts[seg["fact"]]
             png = graphics.quote_card(f["quote"], f["source_name"], accent=accent, out_dir=graphics_dir)
             tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=image(png), name=gid))
+        elif visual == "number" and seg.get("fact") in facts and seg.get("big"):
+            png = graphics.number_card(seg["big"], seg.get("note", ""), facts[seg["fact"]]["source_name"], accent=accent,
+                                       out_dir=graphics_dir)
+            tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=image(png), name=gid))
         elif visual not in ("broll", "freeze"):
             # Thẻ chữ vẽ sẵn thành ảnh (chữ CapCut lệch so với ảnh xem trước): mỗi câu hiện theo lúc giọng đọc tới.
             label = seg.get("label", "")
@@ -326,7 +349,7 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
                 for n in range(max(1, len(page))):
                     at = 0.0 if (p == 0 and n == 0) else (page[n][0] if page else 0.0)
                     png = graphics.kinetic_card(label, texts, shown=n + 1, chapter=chapter, accent=accent,
-                                                out_dir=graphics_dir)
+                                                out_dir=graphics_dir, light=modern)
                     steps.append((t + at, image(png)))
             for i, (at, mid) in enumerate(steps):
                 until = steps[i + 1][0] if i + 1 < len(steps) else t + dur
@@ -366,10 +389,51 @@ def _pull_quote(tl: Timeline, gid: str, t: float, seg: dict, pq: dict, words: li
     _layers(tl, gid, images[0][0], t + seg["out"] - seg["in"], images, slide=False)
 
 
+def _side_clip(tl: Timeline, gid: str, t: float, dur: float, seg: dict, notes: list[dict], c: dict, *, box, volume: float,
+               accent: str, graphics_dir: Path, image) -> None:
+    """Clip dọc nằm một bên, tóm tắt bên kia: khung che toàn màn hình (track `the`) chừa ô cho clip nằm dưới."""
+    x0, y0, x1, y1 = box
+    fit = min(FRAME[0] / c["width"], FRAME[1] / c["height"])  # clip vừa khung ở scale 1
+    scale = max(1.0, (x1 - x0) / (c["width"] * fit), (y1 - y0) / (c["height"] * fit))
+    tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=c["id"], source_in=seg["in"], scale=round(scale, 4),
+                         keys={"scale": [Key(0.0, round(scale, 4)), Key(1.0, round(scale * ZOOM_TO, 4))]}, volume=volume,
+                         offset_x=round((x0 + x1) / 2 / FRAME[0] - 0.5, 4), name=gid))
+
+    def panel(shown: int, fresh: bool = False) -> str:
+        return image(graphics.side_panel(notes, shown, box=box, kicker=str(seg.get("label") or ""), source=c.get("handle") or "",
+                                         accent=accent, out_dir=graphics_dir, fresh=fresh))
+
+    steps = [(t, panel(0))]
+    for n, p in enumerate(notes, start=1):
+        at = t + min(max(0.0, p["at"] - seg["in"]), max(0.0, dur - SIDE_FADE))
+        for start, mid in ((at, panel(n, True)), (at + SIDE_FADE, panel(n))):
+            if start <= steps[-1][0] + 0.02:
+                steps[-1] = (steps[-1][0], mid)
+            else:
+                steps.append((start, mid))
+    for i, (at, mid) in enumerate(steps):  # không hiện dần: khung phải che kín ngay từ hình đầu tiên
+        until = steps[i + 1][0] if i + 1 < len(steps) else t + dur
+        if until - at > 0.01:
+            tl.clips.append(Clip(f"{gid}-the{i:02d}", "the", "media", at, until - at, media=mid, name=gid))
+
+
+def side_preview(folder: Path, seg: dict, c: dict, *, accent: str, graphics_dir: Path) -> Path | None:
+    """Ảnh xem trước một đoạn clip kiểu Ghi chú bên: khung tóm tắt đủ ý, đặt trên một khung hình của clip."""
+    notes = sidenote.points(seg)
+    if not notes or c["height"] <= c["width"]:
+        return None
+    box = graphics.side_box(c["width"], c["height"], "right")
+    panel = graphics.side_panel(notes, len(notes), box=box, kicker=str(seg.get("label") or ""), source=c.get("handle") or "",
+                                accent=accent, out_dir=graphics_dir)
+    frame = freeze_png(folder, c, (float(seg["in"]) + float(seg["out"])) / 2, style="goc", graphics_dir=graphics_dir)
+    return graphics.side_look(panel, frame, box, out_dir=graphics_dir)
+
+
 def _transitions(tl: Timeline) -> None:
-    """Mờ dần giữa hai đoạn hình liền nhau, trừ khi cả hai đều là clip (clip nối clip cắt thẳng như kênh mẫu)."""
+    """Mờ dần giữa hai đoạn hình liền nhau, trừ khi cả hai đều là clip hoặc một bên có khung tóm tắt (cắt thẳng như kênh mẫu)."""
     shots = sorted((c for c in tl.clips if c.track == "hinh"), key=lambda c: c.start)
     for before, after in zip(shots, shots[1:]):
         both_video = tl.media[before.media].kind == "video" and tl.media[after.media].kind == "video"
-        if not both_video and abs(before.start + before.duration - after.start) < 0.01:
+        side = any(c.background is None and c.offset_x for c in (before, after))  # khung tóm tắt không mờ dần theo được
+        if not both_video and not side and abs(before.start + before.duration - after.start) < 0.01:
             after.transition_in = dict(DISSOLVE)

@@ -20,7 +20,7 @@ from PIL import Image
 from dclip.capcut.install import CapCutHome
 from dclip.clips import INSPECT_SCHEMA
 from dclip.config import Config
-from dclip.edit import EDIT_SCHEMA, REVIEW_SCHEMA, REWRITE_SCHEMA
+from dclip.edit import EDIT_SCHEMA, REVIEW_SCHEMA, REWRITE_SCHEMA, SUMMARY_SCHEMA
 from dclip.media import probe, run_tool
 from dclip.outline import OUTLINE_SCHEMA, TOPIC_SCHEMA
 from dclip.rival import SCHEMA as RIVAL_SCHEMA
@@ -157,6 +157,9 @@ def fake_ask(prompt: str, *, schema=None, **_kw) -> dict:
         return _rival(prompt)
     if schema is TOPIC_SCHEMA:
         return _topic(prompt)
+    if schema is SUMMARY_SCHEMA:
+        return {"items": [{"id": gid, "points": [{"text": "The *tag* and the receipt disagree", "at": float(at)}]}
+                          for gid, at in re.findall(r"### (g\d+) .*\n.*\n\[([\d.]+)\]", prompt)]}
     if schema is REVIEW_SCHEMA:
         return _review(prompt)
     if schema is PUBLISH_SCHEMA:

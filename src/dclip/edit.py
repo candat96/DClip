@@ -9,7 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
-from dclip import media, music, photos, prompts, props, sources
+from dclip import looks, media, music, photos, prompts, props, sidenote, sources
 from dclip.ai import AiError, AskFn, ask_step
 from dclip.clips import read_index, read_words, transcript_text
 from dclip.config import Config
@@ -20,7 +20,8 @@ from dclip.videos import Video, mark_later_stale, set_step, stops_after
 
 Log = Callable[[str], None]
 KINDS = ("clip", "narration", "chapter")
-VISUALS = ("kinetic", "freeze", "article", "quote", "broll")
+VISUALS = ("kinetic", "freeze", "article", "number", "quote", "broll")
+BIG_MOST, NOTE_MOST = 20, 80  # ký tự trên thẻ một con số
 FREEZE_BEFORE_END = 0.1  # dừng hình lấy khung trước giây ra một chút cho chắc có hình
 WORDS_PER_SECOND = 2.6
 NARRATION_PAD = 0.25
@@ -44,12 +45,16 @@ _SEGMENT = {
             "icon": {"type": "string"}, "photo": {"type": "string"}, "text": {"type": "string"},
             "note": {"type": "string"}, "said": {"type": "string"}, "at": {"type": "number"}},
             "required": ["icon", "photo", "text", "said", "at"]}},
+        "summary": {"type": "array", "items": {"type": "object", "properties": {
+            "text": {"type": "string"}, "at": {"type": "number"}}, "required": ["text", "at"]}},
         "label": {"type": "string"},
         "fixes": {"type": "array", "items": {"type": "object", "properties": {
             "from": {"type": "string"}, "to": {"type": "string"}}, "required": ["from", "to"]}},
         "text": {"type": "string"},
         "visual": {"type": "string", "enum": list(VISUALS)},
         "fact": {"type": "string"},
+        "big": {"type": "string"},
+        "note": {"type": "string"},
         "broll": {"type": "object", "properties": {"clip": {"type": "string"}, "in": {"type": "number"}},
                   "required": ["clip", "in"]},
         "freeze": {"type": "object", "properties": {"clip": {"type": "string"}, "at": {"type": "number"}},
@@ -64,8 +69,8 @@ _SEGMENT = {
 EDIT_SCHEMA = {"type": "object", "properties": {"segments": {"type": "array", "items": _SEGMENT}},
                "required": ["segments"]}
 _BY_KIND = {  # loại đoạn: (mục bắt buộc, mục có thể bỏ)
-    "clip": (("clip", "in", "out"), ("hook", "label", "captions", "pull_quote", "props")),
-    "narration": (("text", "visual"), ("lines", "fact", "label", "freeze", "broll")),
+    "clip": (("clip", "in", "out"), ("hook", "label", "captions", "pull_quote", "props", "summary")),
+    "narration": (("text", "visual"), ("lines", "fact", "big", "note", "label", "freeze", "broll")),
     "chapter": (("number", "title"), ()),
 }
 
@@ -98,6 +103,14 @@ REVIEW_SCHEMA = {
         "properties": {"id": {"type": "string"}, "text": {"type": "string"}, "reason": {"type": "string"}},
         "required": ["id", "text", "reason"]}}},
     "required": ["changes"],
+}
+SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {"items": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "points": _SEGMENT["properties"]["summary"]},
+        "required": ["id", "points"]}}},
+    "required": ["items"],
 }
 
 
@@ -180,11 +193,14 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
                     warnings.append(f"Đoạn {sid}: câu trích nằm ngoài đoạn clip, đã bỏ.")
                 else:
                     seg["pull_quote"] = {"text": str(pq["text"]).strip(), "start": round(p_in, 2), "end": round(p_out, 2)}
+            side = sidenote.clean(seg.get("summary"), seg, c, sid, warnings)
             shown = props.clean(seg.pop("props", None), seg, c, sid, warnings)
             seg = {k: seg[k] for k in ("id", "kind", "clip", "in", "out", "hook", "captions", "label", "fixes", "pull_quote")
                    if k in seg}
             if shown:
                 seg["props"] = shown
+            if side:
+                seg["summary"] = side
             last_clip = (c["id"], t_out)
         elif kind == "narration":
             text = str(seg.get("text") or "").strip()
@@ -204,7 +220,12 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
                 continue
             visual = seg.get("visual") if seg.get("visual") in VISUALS else "kinetic"
             fact = str(seg.get("fact") or "")
-            if visual in ("article", "quote"):
+            big, small = (" ".join(str(seg.get(k) or "").split())[:most] for k, most in (("big", BIG_MOST), ("note", NOTE_MOST)))
+            if visual == "number" and usable_fact(facts.get(fact) or {"keep": False}) and not _in_fact(big, facts[fact]):
+                warnings.append(f"Đoạn {sid}: " + (f"số “{big}” không có trong số liệu {fact}" if big else "chưa ghi con số lớn")
+                                + ", đổi sang thẻ bài báo.")
+                visual = "article"
+            if visual in ("article", "quote", "number"):
                 f = facts.get(fact)
                 if f is None or not usable_fact(f):
                     why = "chưa chọn số liệu" if not fact else f"số liệu {fact} chưa kiểm hoặc đã bị bỏ"
@@ -237,6 +258,8 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
                 new["lines"] = {"from": span[0], "to": span[1]}
             if fact:
                 new["fact"] = fact
+            if visual == "number":
+                new.update(big=big, note=small)
             if seg.get("label"):
                 new["label"] = str(seg["label"])
             if visual == "broll":
@@ -261,6 +284,13 @@ def validate(edit: dict, clips: dict, outline: dict, *, renumber: bool = False, 
         final = {a: s["id"] for a, s in zip(before, out) if a}
         warnings = [re.sub(r"\btam(\d+)\b", lambda m: final.get(m.group(0), f"thứ {m.group(1)} của AI"), w) for w in warnings]
     return {**{k: v for k, v in edit.items() if k not in ("segments", "warnings")}, "version": 1, "segments": out}, warnings
+
+
+def _in_fact(big: str, fact: dict) -> bool:
+    """Mọi con số trên thẻ số lớn đều có trong số liệu đã kiểm (câu tóm hoặc câu trích)."""
+    want = props._digit_values(big)
+    have = props._digit_values(f"{fact.get('claim', '')} {fact.get('quote', '')}")
+    return bool(want) and all(any(abs(a - b) < 1e-6 for b in have) for a in want)
 
 
 def _script_span(rng, script: list[str], used: set[int]) -> tuple[int, int] | None:
@@ -359,7 +389,7 @@ def _hook_first(out: list[dict], warnings: list[str]) -> None:
         warnings.append(f"Đã đưa clip mở đầu {hook['clip']} lên đầu: video phải vào clip ngay.")
         return
     src = clips[0]
-    teaser = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("id", "pull_quote", "label", "props")}
+    teaser = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("id", "pull_quote", "label", "props", "summary")}
     teaser.update({"id": "", "hook": True, "out": round(min(src["out"], src["in"] + TEASER_SECONDS), 2)})
     out.insert(0, teaser)
     warnings.append(f"Không có clip mở đầu: đã mở bằng {teaser['out'] - teaser['in']:.0f} giây đầu của clip "
@@ -438,6 +468,8 @@ def trim_dead(v: Video, edit: dict, clips: dict) -> list[str]:
             s["props"], _ = props.space_out(s["props"], s)
             if not s["props"]:
                 del s["props"]
+        if s.get("summary"):
+            s["summary"] = sidenote.space_out(s["summary"], s)
         for f in edit["segments"]:
             fr = f.get("freeze") if f["kind"] == "narration" else None
             if fr and fr["clip"] == s["clip"] and s["out"] - 0.3 < fr["at"] <= old_out:
@@ -558,6 +590,62 @@ def _drop_samples(raw: dict, style: str) -> list[str]:
     return [f"Bỏ câu “{s}” vì AI chép từ câu mẫu trong sổ phong cách, không phải chuyện trong video." for s in dict.fromkeys(cut)]
 
 
+def _fit_look(segments, look: str) -> None:
+    """Bỏ thứ AI thêm mà kiểu dựng của video không dùng."""
+    unused = ("props", "pull_quote") if looks.of(look) == looks.NOTES else ("summary",)
+    for seg in segments or []:
+        if isinstance(seg, dict):
+            for key in unused:
+                seg.pop(key, None)
+
+
+NO_SUMMARY = "chưa có tóm tắt cạnh clip"
+
+
+def _no_summary(v: Video, edit: dict, clips: dict) -> list[str]:
+    if looks.of(v.look) != looks.NOTES:
+        return []
+    left = [s["id"] for s in sidenote.wanting(edit["segments"], usable_clips(clips))]
+    return [f"Đoạn {', '.join(left)} {NO_SUMMARY}. Bấm 📝 AI viết tóm tắt, hoặc tự gõ ở từng đoạn."] if left else []
+
+
+def write_summaries(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None) -> dict:
+    """📝 AI viết tóm tắt cho các đoạn clip dọc chưa có (bảng dựng làm từ trước, hoặc vừa đổi sang kiểu Ghi chú bên).
+    Lời bình, giọng và thứ tự đoạn giữ nguyên."""
+    _outline, clips = _load_inputs(v)
+    edit = read_edit(v)
+    by_id = usable_clips(clips)
+    todo = [s for s in edit["segments"] if s.get("kind") == "clip" and not s.get("summary") and s["out"] - s["in"] >= 2.0
+            and (c := by_id.get(s["clip"])) and c["height"] > c["width"] and music.treatment(c) != "tat"]
+    blocks = []
+    for s in todo:
+        words = [w for w in read_words(v, s["clip"]) if s["in"] - 0.05 <= w.s < s["out"]]
+        if words:
+            c = by_id[s["clip"]]
+            blocks.append(f"### {s['id']} ({s['out'] - s['in']:.0f} s{', hook' if s.get('hook') else ''})\n"
+                          f"What happens: {c.get('summary', '')}\n{transcript_text(words, limit=4000)}")
+    if blocks:
+        log(f"AI đang viết tóm tắt cho {len(blocks)} đoạn clip…")
+        system, task = prompts.load("summary")
+        raw = ask_step(cfg, "edit", log=log, ask=ask, prompt=prompts.fill(task, topic=v.topic, segments="\n\n".join(blocks)),
+                       system=system, schema=SUMMARY_SCHEMA)
+        got = {str(i.get("id")): i.get("points") for i in raw.get("items") or [] if isinstance(i, dict)}
+        notes: list[str] = []
+        for s in todo:
+            points = sidenote.clean(got.get(s["id"]), s, by_id[s["clip"]], s["id"], notes)
+            if points:
+                s["summary"] = points
+        notes += sidenote.settle(v, todo, strict=True)
+    else:
+        notes = []
+    old = [w for w in edit.get("warnings") or [] if NO_SUMMARY not in w]
+    edit["warnings"] = list(dict.fromkeys(old + notes + _no_summary(v, edit, clips)))
+    write_json_atomic(v.path("edit.json"), edit)
+    if blocks:
+        mark_later_stale(v, "voice")  # giọng không đổi, chỉ CapCut cần xuất lại
+    return edit
+
+
 def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=None, http=None) -> dict:
     set_step(v, "edit", "dang-chay")
     outline, clips = _load_inputs(v)
@@ -568,7 +656,7 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
     target = "–".join(str(x) for x in v.channel.target_minutes)
     script, locked = _own(v)
     values = dict(today=date.today().isoformat(), topic=v.topic, notes=v.notes.strip() or "(none)", angle=outline.get("angle", ""), target=target, material=f"{material:.1f}",
-                  chapters=_chapters_text(outline), facts=_facts_text(outline), clips=_clips_text(v, ok))
+                  chapters=_chapters_text(outline), facts=_facts_text(outline), clips=_clips_text(v, ok), **looks.prompt_values(v.look))
     if script is not None:
         system, task = prompts.load("edit-own")
         prompt = prompts.fill(task, script="\n".join(f"L{i}: {line}" for i, line in enumerate(script, 1)), **values)
@@ -581,12 +669,14 @@ def run_edit(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, stop=
                        "segments": {"type": "array", "items": _local_segment(ok, outline, own_script=script is not None)}}})
     if script is None:
         warnings += _drop_samples(raw, v.channel.ai_style())
+    _fit_look(raw.get("segments"), v.look)
     edit, problems = validate(raw, clips, outline, renumber=True, script=script, locked=locked)
     if not any(s["kind"] == "clip" for s in edit["segments"]):
         raise AiError("AI viết bảng dựng mà không ghép clip nào, nên DClip không dùng bảng này. Bấm chạy lại bước Bảng dựng; "
                       "vẫn vậy thì chọn mô hình lớn hơn hoặc bộ máy AI khác ở trang Cài đặt.")
     log("Dò chỗ đen màn hình, chỗ im ở đầu và cuối từng clip…")
     edit["warnings"] = warnings + problems + trim_dead(v, edit, clips) + props.settle(v, edit["segments"], strict=True)
+    edit["warnings"] += sidenote.settle(v, edit["segments"], strict=True) + _no_summary(v, edit, clips)
     if any(s.get("props") for s in edit["segments"]):
         log("Tìm ảnh thật cho hình minh hoạ…")
         edit["warnings"] += photos.fill(v, cfg, edit["segments"], http=http)
@@ -624,7 +714,8 @@ def save_edit(v: Video, edit: dict) -> dict:
     outline, clips = _load_inputs(v)
     script, locked = _own(v)
     fixed, warnings = validate(edit, clips, outline, script=script, locked=locked, fill_gaps=False)
-    fixed["warnings"] = warnings + props.settle(v, fixed["segments"], strict=False)
+    fixed["warnings"] = (warnings + props.settle(v, fixed["segments"], strict=False)
+                         + sidenote.settle(v, fixed["segments"], strict=False) + _no_summary(v, fixed, clips))
     write_json_atomic(v.path("edit.json"), fixed)
     mark_later_stale(v, "edit")
     return fixed
@@ -646,7 +737,7 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
     compact = "\n".join(json.dumps(s, ensure_ascii=False) for s in edit["segments"])
     prompt = prompts.fill(task, topic=v.topic, facts=_facts_text(outline), clips=_clips_text(v, ok),
                           segments=compact, segment=json.dumps(edit["segments"][idx], ensure_ascii=False),
-                          note=note.strip() or "(no note — just make it better)")
+                          note=note.strip() or "(no note — just make it better)", **looks.prompt_values(v.look))
     log(f"AI viết lại đoạn {segment_id}…")
     raw = ask_step(cfg, "rewrite", log=log, ask=ask, prompt=prompt, system=prompts.fill(system, style=v.channel.ai_style()),
                    schema=REWRITE_SCHEMA, local_schema={"type": "object", "required": ["segment"],
@@ -656,10 +747,12 @@ def rewrite_segment(v: Video, cfg: Config, segment_id: str, note: str, *, log: L
     if script is not None and old.get("lines") and new.get("kind") == "narration":
         if locked:
             new["text"] = " ".join(script[old["lines"]["from"] - 1:old["lines"]["to"]])
+    _fit_look([new], v.look)
     one, problems = validate({"segments": [new]}, clips, outline)
     if not one["segments"]:
         raise UserError("AI viết lại đoạn này không dùng được: " + "; ".join(problems))
     problems += props.settle(v, one["segments"], strict=True) + photos.fill(v, cfg, one["segments"])
+    problems += sidenote.settle(v, one["segments"], strict=True)
     if script is not None and old.get("lines") and one["segments"][0].get("kind") == "narration":
         one["segments"][0]["lines"] = dict(old["lines"])
     edit["segments"][idx] = one["segments"][0]

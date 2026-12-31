@@ -187,6 +187,43 @@ def test_failed_study_marks_the_step(cfg, channel):
     assert step["status"] == "loi" and "riêng tư" in step["error"]
 
 
+# ---------- làm đúng chủ đề ----------
+
+
+def test_same_subject_keeps_topic_and_story_order(cfg, channel):
+    from dclip.fake import _outline, _vi
+    from dclip.outline import OUTLINE_SCHEMA
+
+    create_video(channel, "NeeDoh toys sold out", [], "", today=date(2026, 12, 1))
+    v = create_video(channel, "", [], "", today=date(2026, 12, 26), rival=URL, same=True)
+    assert load_video(channel, v.id).same
+    prompts = []
+
+    def ask(prompt, *, schema=None, **kw):
+        prompts.append(prompt)
+        return ANSWER if schema is rival.SCHEMA else _outline(prompt) if schema is OUTLINE_SCHEMA else _vi(prompt)
+
+    run_outline(v, cfg, log=lambda m: None, ask=ask, http=_http(status=404), watch=_watch)
+    study, plan = prompts[0], prompts[1]
+    assert "same story order" in study and "clearly different question" not in study and "its own order" not in study
+    assert "{{" not in study and channel.name in study
+    assert "<model_video>" in plan and "We slept on the floor" in plan and "SAME subject" in plan
+
+
+def test_free_topic_still_works_and_forgets_the_model_script(cfg, channel):
+    v = create_video(channel, "", [], "", today=date(2026, 12, 26), rival=URL, same=True)
+    rival.study(v, cfg, log=lambda m: None, ask=lambda *a, **k: ANSWER, watch=_watch)
+    assert "slept" in rival.outline_note(v)
+    v.same = False
+    prompts = []
+    rival.study(v, cfg, log=lambda m: None, ask=lambda p, **k: prompts.append(p) or ANSWER, watch=_watch)
+    assert "clearly different question" in prompts[0] and rival.outline_note(v) == "" and not v.path(rival.SCRIPT).exists()
+
+
+def test_same_needs_a_model_video(channel):
+    assert create_video(channel, "Topic", [], "", today=date(2026, 12, 26), same=True).same is False
+
+
 # ---------- web ----------
 
 
@@ -206,8 +243,9 @@ def test_web_from_link(cfg):
         data = _wait_idle(c, one)
         assert data["video"]["topic"] and data["state"]["steps"]["outline"]["status"] == "xong"
         assert data["rival"]["vi"]["about"] and data["rival"]["title"]
-        assert c.post(f"{one}/new-topic", json={"hint": "góc khác"}).status_code == 200
+        assert c.post(f"{one}/new-topic", json={"hint": "góc khác", "same": True}).status_code == 200
         again = _wait_idle(c, one)
+        assert again["video"]["same"] is True
         assert again["video"]["hint"] == "góc khác" and again["video"]["rival"] == URL and again["video"]["topic"]
 
 

@@ -1,10 +1,12 @@
 // Thẻ Bảng dựng: thanh tổng, danh sách đoạn (kéo đổi thứ tự, sửa, thêm, xoá), AI viết lại, Lưu, Duyệt & chạy tiếp.
 import { act, add, api, fmtNum, fmtTime, h, toast } from "../app.js";
+import { LOOKS, lookOf } from "../looks.js";
 
 const KIND_NAMES = { clip: "Clip", narration: "Lời bình", chapter: "Chương" };
-const VISUAL_NAMES = { freeze: "Dừng hình clip", kinetic: "Chữ động", article: "Thẻ bài báo", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
+const VISUAL_NAMES = { freeze: "Dừng hình clip", kinetic: "Chữ động", article: "Thẻ bài báo", number: "Một con số lớn", quote: "Khung trích dẫn", broll: "Clip khác chạy không tiếng" };
 const STEP = 0.5;
 const PROPS_MOST = 3;
+const NOTES_MOST = 3;
 const ICONS = ["💵", "💳", "🧾", "🏠", "🚗", "🏥", "💡", "🛒", "🎂", "🍔", "⛽", "📱", "🎓", "⚖", "📄", "📬", "🔑", "📈", "📉", "⏰"];
 
 export async function render(el, ctx) {
@@ -16,6 +18,8 @@ export async function render(el, ctx) {
     api("GET", `${ctx.base}/own`).catch(() => null),
   ]);
   const locked = !!own?.locked;
+  const look = lookOf(ctx.data.video);
+  const modern = look === "ghi-chu-ben";
   if (edit === undefined) return;
   if (!edit) {
     add(el, h("p", { class: "muted" }, "Chưa có bảng dựng. Nhận clip xong thì bấm ▶ Chạy tiếp để AI dựng."));
@@ -170,10 +174,40 @@ export async function render(el, ctx) {
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: !!s.hook, onchange: (e) => set("hook", e.target.checked) }), "Đoạn mở đầu"),
         h("label", { class: "inline" }, h("input", { type: "checkbox", checked: s.captions !== false, onchange: (e) => set("captions", e.target.checked) }),
           "Thêm phụ đề", c?.has_captions ? h("span", { class: "small muted" }, " (clip đã có chữ in sẵn)") : null),
-        pullQuote(s, c),
-        propsEditor(s, c),
+        ...(modern ? [notesEditor(s, c)] : [pullQuote(s, c), propsEditor(s, c)]),
         c ? h("p", { class: "small muted" }, `@tên: ${c.handle || "chưa có"}`) : null,
         (s.fixes || []).length ? h("p", { class: "small muted" }, "Sửa phụ đề: ", s.fixes.map((f) => `${f.from} → ${f.to}`).join("; ")) : null));
+  }
+
+  // Kiểu Ghi chú bên: 1–3 ý tóm tắt đứng cạnh clip.
+  function notesEditor(s, c) {
+    if (c && c.height <= c.width) return h("p", { class: "small muted" }, "Clip ngang chạy tràn màn hình, không có tóm tắt bên cạnh.");
+    const box = h("div", { class: "stack" });
+    const draw = () => {
+      const items = s.summary || [];
+      box.replaceChildren(
+        h("div", { class: "row" }, h("b", {}, `Tóm tắt cạnh clip (${items.length}/${NOTES_MOST})`),
+          h("button", { class: "small", disabled: items.length >= NOTES_MOST, onclick: () => {
+            const last = items.length ? items[items.length - 1].at + 4 : (s.in || 0) + 0.5;
+            s.summary = [...items, { text: "", at: Math.round(Math.min(last, Math.max(s.in || 0, s.out - 1.5)) * 10) / 10 }];
+            markDirty(); draw();
+          } }, "+ Thêm ý")),
+        h("p", { class: "small muted" }, "Vài từ tiếng Anh, tóm ý người đó nói. Đặt từ khoá giữa hai dấu * để gạch chân: Same cart, *$40 more*."),
+        ...items.map((p, i) => h("div", { class: "row note-row" },
+          h("input", { type: "text", class: "grow", maxlength: 100, value: p.text, placeholder: "She paid *$117* for four plates", "aria-label": `Ý ${i + 1}`,
+            oninput: (e) => { p.text = e.target.value; markDirty(); } }),
+          h("label", { class: "inline small muted" }, "giây ", h("input", { type: "number", step: "0.1", min: "0", value: p.at, style: { width: "5.5rem" },
+            "aria-label": `Ý ${i + 1} hiện ở giây`, onchange: (e) => { p.at = parseFloat(e.target.value) || 0; markDirty(); } })),
+          h("button", { class: "small", "aria-label": `Xoá ý ${i + 1}`, onclick: () => {
+            s.summary.splice(i, 1);
+            if (!s.summary.length) delete s.summary;
+            markDirty(); draw();
+          } }, "🗑"))),
+        s.id && (items.length || s.pull_quote) ? preview(s) : "",
+        !items.length && s.pull_quote ? h("p", { class: "small muted" }, "Chưa có tóm tắt nên đang hiện câu trích lời cũ.") : "");
+    };
+    draw();
+    return box;
   }
 
   function pullQuote(s, c) {
@@ -297,12 +331,19 @@ export async function render(el, ctx) {
     const extra = h("div", { class: "stack" });
     const drawExtra = () => {
       extra.replaceChildren();
-      if (s.visual === "article" || s.visual === "quote") {
+      if (["article", "quote", "number"].includes(s.visual)) {
         const pick = h("select", { "aria-label": "Số liệu", onchange: (e) => set("fact", e.target.value) },
           h("option", { value: "" }, "— chọn số liệu —"),
           facts.map((f) => h("option", { value: f.id }, `${f.id} · ${f.check === "da-kiem" || f.keep ? "" : "(chưa dùng được) "}${f.claim.slice(0, 70)}`)));
         pick.value = s.fact || "";
         extra.append(h("label", {}, h("span", {}, "Số liệu hiện trên thẻ"), pick));
+      }
+      if (s.visual === "number") {
+        extra.append(h("div", { class: "row" },
+          h("label", {}, h("span", {}, "Con số lớn (phải có trong số liệu)"),
+            h("input", { type: "text", maxlength: 20, value: s.big || "", placeholder: "$1,808 → $28", oninput: (e) => set("big", e.target.value) })),
+          h("label", { class: "grow" }, h("span", {}, "Dòng giải thích"),
+            h("input", { type: "text", maxlength: 80, value: s.note || "", placeholder: "one card, September to November", oninput: (e) => set("note", e.target.value) }))));
       }
       if (s.visual === "broll") {
         s.broll = s.broll || { clip: Object.keys(clips)[0] || "", in: 0 };
@@ -322,7 +363,7 @@ export async function render(el, ctx) {
         extra.append(h("div", { class: "row" }, h("label", {}, h("span", {}, "Dừng ở clip"), pick),
           h("label", {}, h("span", {}, "Ở giây"), h("input", { type: "number", step: "0.1", min: "0", value: s.freeze.at,
             onchange: (e) => { s.freeze.at = parseFloat(e.target.value) || 0; markDirty(); } }))),
-          h("p", { class: "small muted" }, "Kiểu làm tối hay đen trắng chọn ở trang Kênh."));
+          h("p", { class: "small muted" }, modern ? "Khung dừng chuyển đen trắng." : "Kiểu làm tối hay đen trắng chọn ở trang Kênh."));
       }
       if (s.visual === "kinetic" || !s.visual) {
         extra.append(h("label", {}, h("span", {}, "Chữ nhỏ trên nền (tuỳ chọn)"),
@@ -396,6 +437,26 @@ export async function render(el, ctx) {
     toast(n ? `AI đã sửa ${n} đoạn lời bình. Lý do ghi dưới từng đoạn.` : (locked ? "Kịch bản của bạn được giữ nguyên; gợi ý (nếu có) nằm trong phần cảnh báo." : "Lời bình ổn, AI không sửa gì."), "ok");
   }
 
+  async function summarise() {
+    if (dirty && !(await save())) return;
+    sumBtn.disabled = true; sumBtn.textContent = "AI đang viết…";
+    const out = await act(() => api("POST", `${ctx.base}/edit/summaries`));
+    sumBtn.disabled = false; sumBtn.textContent = "📝 AI viết tóm tắt";
+    if (!out) return;
+    load(out);
+    const n = out.segments.filter((s) => s.summary).length;
+    toast(`${n} đoạn clip đã có tóm tắt. Đọc lại một lượt rồi xuất lại CapCut.`, "ok");
+  }
+
+  async function changeLook(e) {
+    if (dirty && !(await save())) { e.target.value = look; return; }
+    const v = await act(() => api("PUT", ctx.base, { look: e.target.value }), "Đã đổi kiểu dựng. Lời bình và giọng giữ nguyên.");
+    if (!v) { e.target.value = look; return; }
+    ctx.data.video = { ...ctx.data.video, ...v };
+    el.replaceChildren();
+    render(el, ctx);
+  }
+
   async function approve() {
     if (dirty && !(await save())) return;
     const out = await act(() => api("POST", `${ctx.base}/approve/edit`), "Đã duyệt. Đang chạy tiếp…");
@@ -404,15 +465,20 @@ export async function render(el, ctx) {
 
   const fillBtn = h("button", { onclick: fillPhotos, title: "Tìm và tải ảnh Pixabay cho các hình minh hoạ còn đang dùng hình vẽ" }, "🖼 Tìm ảnh thật");
   const reviewBtn = h("button", { onclick: review, title: "AI đọc lại toàn bộ lời bình theo sổ phong cách: câu dài, lặp ý, giật gân, số liệu chưa kiểm, lời dẫn lệch clip" }, "🔍 AI soát lại");
+  const sumBtn = h("button", { onclick: summarise, title: "AI đọc lời trong từng clip và viết tóm tắt cho các đoạn chưa có. Lời bình và giọng giữ nguyên." }, "📝 AI viết tóm tắt");
+  const lookSel = h("select", { "aria-label": "Kiểu dựng", onchange: changeLook }, Object.entries(LOOKS).map(([k, x]) => h("option", { value: k }, x.name)));
+  lookSel.value = look;
+  const lookBar = h("div", { class: "card row" }, h("label", { class: "inline" }, h("b", {}, "Kiểu dựng: "), lookSel),
+    h("span", { class: "small muted grow" }, LOOKS[look].help));
   drawStats(stats);
   drawWarnings();
   drawList();
-  add(el, statBar, warnBox, list,
+  add(el, lookBar, statBar, warnBox, list,
     h("div", { class: "sticky-bar row" },
       h("button", { class: "primary", onclick: save }, "💾 Lưu"),
       waiting ? h("button", { class: "primary", onclick: approve }, "✓ Duyệt & làm tiếp") : null,
       reviewBtn,
-      fillBtn,
+      modern ? sumBtn : fillBtn,
       dirtyMark,
       h("span", { class: "grow" }),
       h("span", { class: "small muted" }, waiting ? "Bảng dựng đang chờ bạn duyệt." : "")));

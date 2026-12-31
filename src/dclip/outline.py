@@ -180,7 +180,7 @@ def run_outline(v: Video, cfg: Config, *, log: Callable[[str], None], ask: AskFn
     system, task = prompts.load("outline")
     links = "\n".join(f"- {u}" for u in v.links) or "(none)"
     prompt = prompts.fill(task, topic=v.topic, notes=v.notes or "(none)", links=links,
-                          script=OWN_SCRIPT_NOTE.format(script=script) if script else "")
+                          script=OWN_SCRIPT_NOTE.format(script=script) if script else rival.outline_note(v))
     log("AI đang nghiên cứu chủ đề và lập dàn ý (có thể mất vài phút)…")
     read: list[str] = []
     raw = ask_step(cfg, "outline", log=log, ask=ask, prompt=prompt,

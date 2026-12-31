@@ -1,4 +1,5 @@
 // Trang danh sách video của kênh đang chọn.
+import { LOOKS, NEW_LOOK } from "../looks.js";
 import { act, add, api, h, postedBadge, state, STATUS, STEP_NAMES, toast, togglePosted } from "../app.js";
 
 export async function render(root) {
@@ -45,6 +46,17 @@ function radios(name, options, picked, onchange) {
       onchange: () => onchange(value) }), " ", label)));
 }
 
+// Ô chọn kiểu dựng, dùng chung cho mọi cách tạo video. `box.look()` là kiểu đang chọn.
+function lookBox(name) {
+  let look = NEW_LOOK;
+  const help = h("p", { class: "small muted" });
+  const drawHelp = () => { help.textContent = LOOKS[look].help; };
+  drawHelp();
+  const box = h("fieldset", {}, h("legend", {}, "Kiểu dựng"),
+    radios(name, Object.entries(LOOKS).map(([k, v]) => [k, v.name]), look, (v) => { look = v; drawHelp(); }), help);
+  return { box, look: () => look };
+}
+
 const VOICE_CHOICES = [["tts", "Giọng AI (khoá API)"], ["segments", "Tải từng đoạn"]];
 const VOICE_HELP = {
   tts: "Đọc bằng giọng AI đã chọn ở trang Kênh (cần khoá ai33 hoặc MiniMax). AI tự nghe lại, đoạn đọc lỗi được đọc lại tối đa 2 lần.",
@@ -55,6 +67,7 @@ const defaultVoice = () => (state.channel.voice?.provider === "upload" ? "segmen
 function autoVideo() {
   const dlg = document.getElementById("dialog");
   let voiceMode = defaultVoice();
+  const look = lookBox("az-look");
   const hint = h("input", { type: "text", placeholder: "Để trống thì AI tự tìm. Ví dụ: home insurance, renters, grocery prices" });
   const help = h("p", { class: "small muted" });
   const drawHelp = () => { help.textContent = VOICE_HELP[voiceMode]; };
@@ -69,6 +82,7 @@ function autoVideo() {
     h("label", {}, h("span", {}, "Hướng chủ đề (không bắt buộc)"), hint),
     h("fieldset", {}, h("legend", {}, "Giọng"),
       radios("az-voice", VOICE_CHOICES, voiceMode, (v) => { voiceMode = v; drawHelp(); }), help),
+    look.box,
     h("p", { class: "small muted" }, "Không dừng chờ duyệt ở Dàn ý và Bảng dựng. Bạn vẫn sửa được mọi thứ sau đó."),
     h("div", { class: "row end" },
       h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "Huỷ"),
@@ -76,7 +90,7 @@ function autoVideo() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     dlg.close();
-    const out = await act(() => api("POST", `/api/channels/${state.channel.id}/videos/auto`, { voice_mode: voiceMode, hint: hint.value }),
+    const out = await act(() => api("POST", `/api/channels/${state.channel.id}/videos/auto`, { voice_mode: voiceMode, hint: hint.value, look: look.look() }),
       "AI đang chọn chủ đề…");
     if (out) location.hash = `#/video/${encodeURIComponent(out.video.id)}`;
   });
@@ -99,17 +113,22 @@ function linkVideo(link = "", note = "") {
   const url = h("input", { type: "text", required: true, placeholder: "https://www.youtube.com/watch?v=…" });
   const hint = h("input", { type: "text", placeholder: "Ví dụ: tập trung vào chuyện hoàn tiền" });
   const auto = h("input", { type: "checkbox" });
+  const same = h("input", { type: "checkbox", checked: true });
+  const look = lookBox("link-look");
   url.value = link;
   hint.value = note;
   const form = h("form", { method: "dialog", class: "dlg wide" },
     h("h2", {}, "🔗 Chủ đề từ link YouTube"),
     h("label", {}, h("span", {}, "Link video của kênh khác"), url),
-    h("label", {}, h("span", {}, "Bạn muốn làm khác đi thế nào? (không bắt buộc)"), hint),
+    h("label", {}, h("span", {}, "Dặn thêm cho AI (không bắt buộc)"), hint),
+    h("label", { class: "inline" }, same, " ", h("b", {}, "Làm đúng chủ đề này, theo đúng mạch kịch bản của họ")),
+    h("p", { class: "small muted" }, "Tích: AI giữ nguyên chủ đề và thứ tự kể, không tự nghĩ chủ đề khác, kể cả khi kênh đã làm gần giống. Bỏ tích: AI chọn một góc riêng cùng đề tài."),
     h("ol", { class: "small" },
       h("li", {}, "DClip đọc tiêu đề, lượt xem và lời nói trong video đó."),
       h("li", {}, "AI phân tích bằng tiếng Việt: video nói gì, vì sao hút, mạch kể, điểm mạnh và điểm yếu."),
-      h("li", {}, "AI chọn chủ đề tương tự theo phong cách kênh bạn, tìm nguồn tin thật rồi lập dàn ý.")),
-    h("p", { class: "small muted" }, "Chỉ lấy đề tài, không chép tiêu đề hay lời của họ. Mất khoảng 5–15 phút."),
+      h("li", {}, "AI tìm nguồn tin thật cho các con số rồi lập dàn ý.")),
+    h("p", { class: "small muted" }, "Câu chữ và tiêu đề luôn viết mới, clip do bạn tìm: chép nguyên lời của họ dễ bị báo bản quyền và bị YouTube coi là nội dung lặp lại. Mất khoảng 5–15 phút."),
+    look.box,
     h("label", { class: "inline" }, auto, " Làm luôn từ A–Z, không dừng chờ tôi duyệt bảng dựng"),
     h("div", { class: "row end" },
       h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "Huỷ"),
@@ -118,7 +137,7 @@ function linkVideo(link = "", note = "") {
     e.preventDefault();
     if (!YOUTUBE.test(url.value)) { toast("Dán link một video YouTube.", "err"); url.focus(); return; }
     dlg.close();
-    await startFromLink({ url: url.value.trim(), hint: hint.value, auto: auto.checked });
+    await startFromLink({ url: url.value.trim(), hint: hint.value, auto: auto.checked, same: same.checked, look: look.look() });
   });
   dlg.replaceChildren(form);
   dlg.onclose = null;
@@ -130,6 +149,7 @@ function newVideo() {
   const dlg = document.getElementById("dialog");
   let scriptMode = "ai";
   let voiceMode = defaultVoice();
+  const look = lookBox("new-look");
   const topic = h("input", { type: "text", required: true, placeholder: "Ví dụ: Walmart shelf price tags don't match the register" });
   const topicLabel = h("span", {}, "Chủ đề (tiếng Anh hoặc tiếng Việt)");
   const topicHelp = h("span", { class: "small muted" });
@@ -185,6 +205,7 @@ function newVideo() {
     h("fieldset", {}, h("legend", {}, "Giọng"),
       radios("voice-mode", [...VOICE_CHOICES, ["own", "File giọng cả bài"]], voiceMode, (v) => { voiceMode = v; draw(); }),
       voiceBox),
+    look.box,
     h("div", { class: "row end" },
       h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "Huỷ"),
       h("button", { type: "submit", class: "primary" }, "Tạo video")));
@@ -201,7 +222,7 @@ function newVideo() {
     dlg.close();
     const v = await act(() => api("POST", `/api/channels/${state.channel.id}/videos`,
       { topic: topic.value, title: scriptMode === "own" ? topic.value : "", links: links.value, notes: notes.value,
-        voice_mode: voiceMode === "own" ? "" : voiceMode }));
+        voice_mode: voiceMode === "own" ? "" : voiceMode, look: look.look() }));
     if (!v) return;
     const base = `/api/channels/${state.channel.id}/videos/${encodeURIComponent(v.id)}`;
     let ok = true;
