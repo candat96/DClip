@@ -37,7 +37,7 @@ from dclip.steps import RUNNERS, approve, continue_video, job_key, mark_step, ne
 from dclip.codestamp import code_stamp
 from dclip.store import read_json, write_json_atomic, write_text_atomic
 from dclip.timeline import freeze_png
-from dclip.videos import STEP_NAMES, STEPS, Video, create_video, list_videos, load_video, mark_later_stale, read_state
+from dclip.videos import CLIP_DAYS, STEP_NAMES, STEPS, Video, create_video, list_videos, load_video, mark_later_stale, read_state
 from dclip.voice import read_voice_index, save_upload
 
 STATIC = Path(__file__).parent / "static"
@@ -471,6 +471,10 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             v.notes = str(body["notes"])
         if "posted" in body:
             v.posted = (v.posted or datetime.now().isoformat(timespec="seconds")) if body["posted"] else ""
+        if "clip_days" in body:
+            if body["clip_days"] not in CLIP_DAYS:
+                raise UserError("Khoảng ngày của clip không hợp lệ.")
+            v.clip_days = body["clip_days"]
         if "links" in body:
             links = body["links"]
             v.links = [s.strip() for s in (links.splitlines() if isinstance(links, str) else links) if str(s).strip()]
@@ -576,9 +580,14 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         slots = [{"id": s["id"], "describe": s.get("describe", ""), "describe_vi": vi_slots.get(s["id"], ""),
                   "queries": list(s.get("queries", [])), "has_clip": s["id"] in used} for s in all_slots(outline)]
         posted = {c["id"]: d.isoformat() for c in index["clips"] if (d := sources.posted_on(c))}
+        from dclip import music
+
+        sounds = {c["id"]: {"use": music.treatment(c), "clean": music.clean_file(v.folder, c).is_file()}
+                  for c in index["clips"] if c.get("has_audio")}
         songs = {c["id"]: m for c in index["clips"] if (m := fetch.source_for(v, c["file"]).get("music"))}
-        return {"clips": index["clips"], "posted": posted, "songs": songs, "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
-                "slots": slots, "lock": lock_info(v), "unseen": unseen_count(v), "tiktok_browser": tiktok_browser()}
+        return {"clips": index["clips"], "posted": posted, "songs": songs, "sounds": sounds, "missing_slots": missing, "new_files": waiting, "folder": str(v.clips_dir),
+                "slots": slots, "lock": lock_info(v), "unseen": unseen_count(v), "tiktok_browser": tiktok_browser(),
+                "clip_days": v.clip_days}
 
     def tiktok_browser() -> str:
         which = str((st.cfg.raw.get("tiktok") or {}).get("browser") or "")
@@ -620,7 +629,8 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
                                  more=more, hear=hearer(), ask=st.fakes.get("ask"), http=st.fakes.get("http"))
 
     def collector(v):
-        return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(q, on_pick=pick_for(v), **own_window()))
+        return st.fakes.get("collect") or (lambda q: browse.collect_tiktok(q, on_pick=pick_for(v), deep=bool(v.clip_days),
+                                                                             **own_window()))
 
     def hearer():
         return st.fakes.get("hear") if "collect" in st.fakes else fetch.hear
@@ -725,6 +735,13 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
             c["handle"], c["handle_from"] = handle, "tay" if handle else ""
         if "source_url" in body:
             c["source_url"] = str(body["source_url"] or "").strip()
+        if "sound" in body:
+            from dclip import music
+
+            if body["sound"] not in music.CHOICES:
+                raise UserError("Chỉ chọn được: tự động, tách nhạc, tắt tiếng hoặc tiếng gốc.")
+            c["sound"] = body["sound"]
+            c.pop("lufs", None)  # tiếng khác thì đo lại độ to
         skip_changed = "skip" in body and bool(body["skip"]) != bool(c.get("skip"))
         if "skip" in body:
             c["skip"] = bool(body["skip"])
@@ -770,9 +787,17 @@ def create_app(cfg: Config, *, jobs: Jobs | None = None, fakes: dict | None = No
         return {"saved": saved}
 
     @app.get("/api/channels/{cid}/videos/{vid}/media/{kid}")
-    def get_media(cid: str, vid: str, kid: str) -> FileResponse:
+    def get_media(cid: str, vid: str, kid: str, clean: bool = False) -> FileResponse:
+        """File clip; `clean`: bản đã tách nhạc để nghe so với bản gốc."""
+        from dclip import music
+
         v = video(cid, vid)
         _, c = clip_entry(v, kid)
+        if clean:
+            path = music.clean_file(v.folder, c)
+            if not path.is_file():
+                raise UserError("Clip này chưa có bản đã tách nhạc.")
+            return FileResponse(path)
         return FileResponse(v.folder / c["file"])
 
     @app.get("/api/channels/{cid}/videos/{vid}/sheet/{kid}")

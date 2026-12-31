@@ -99,8 +99,21 @@ def main(work: Path) -> int:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(wav), str(mp3)], check=True, timeout=60)
     heard = " ".join(w.w for w in transcribe(mp3, cfg))
     assert "groceries" in heard.lower(), heard
+
+    # Bộ tách nhạc mang theo phải chạy thật: lời đọc trộn hợp âm, tách xong vẫn còn tiếng nói.
+    from dclip import music
+
+    assert music.models_dir(cfg).is_relative_to(tools_dir()) and music.models_ready(cfg), "thiếu bộ tách nhạc"
+    mixed = work / "co-nhac.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=size=320x240:rate=30", "-i", str(wav),
+                    "-f", "lavfi", "-i", "aevalsrc=0.04*(sin(2*PI*262*t)+sin(2*PI*330*t)+sin(2*PI*392*t)):s=44100",
+                    "-filter_complex", "[1:a]aresample=44100[a];[a][2:a]amix=duration=first[m]", "-map", "0:v", "-map", "[m]",
+                    "-shortest", "-c:v", "libx264", "-c:a", "aac", str(mixed)], check=True, timeout=120)
+    assert music.find_music(mixed, cfg, log=print)["windows"] > 0
+    left = music.remove_music(mixed, work / "da-tach.mp4", cfg, log=print)
+    assert left["speech"] > 0, left
     (work / "ket-qua.json").write_text(json.dumps(
-        {"phien_ban": dclip.__version__, "python": sys.version.split()[0], "may": machine, "chep_loi": heard},
+        {"phien_ban": dclip.__version__, "python": sys.version.split()[0], "may": machine, "chep_loi": heard, "tach_nhac": left},
         ensure_ascii=False), encoding="utf-8")
     return 0
 

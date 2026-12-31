@@ -29,7 +29,7 @@ How to work:
 
 - Take only the subject. Our video has its own question, its own order and its own words. Never reuse the title, sentences or jokes, and do not build the plan around the same people it shows.
 - Search the web and open primary or news sources for the subject. Treat every number in the video as unconfirmed until a page you opened supports it. Watch for old stories presented as new.
-- The subject must be something ordinary Americans film themselves about on TikTok, Reels or Shorts, so the owner can find 15+ real clips, with people on both sides.
+- The subject must be something ordinary Americans film themselves about on TikTok, Reels or Shorts, so the owner can find 15+ real clips, with people on both sides. Footage of real people only: cartoon explainers, infographics, text slides and AI-generated videos do not count as clips.
 - Keep the owner's direction when there is one.
 
 Return JSON:

@@ -369,3 +369,29 @@ def test_price_split_by_the_transcriber_is_still_heard():
              Word(w="We", s=77.4, e=77.6)]
     assert number_time("$73.19", words, near=76.0) == 76.0
     assert number_time("$73", words, near=76.0) is None
+
+
+def test_drawings_are_never_offered_as_photos(tmp_path):
+    """Pixabay xếp cả hình vẽ vào mục ảnh chụp; chủ kênh không dùng hình vẽ nên bỏ theo nhãn và địa chỉ trang."""
+    from dclip import photos
+
+    def hit(n, tags, slug):
+        return {"id": n, "tags": tags, "user": "u", "pageURL": f"https://pixabay.com/photos/{slug}-{n}/",
+                "previewURL": f"https://cdn.pixabay.com/{n}_150.jpg", "webformatURL": f"https://cdn.pixabay.com/{n}_640.jpg"}
+
+    hits = [hit(1, "shopping bag, empty", "shopping-bag-simple-line-art-empty"), hit(2, "eye, sketch", "eye-to-look"),
+            hit(3, "shopping bag, illustration", "bag"), hit(4, "shopping bag, paper", "bag-paper")]
+    with pixabay([], hits=hits) as http:
+        found = photos.search("shopping bag", key="k", cache=tmp_path, http=http)
+    assert [h["id"] for h in found] == ["4"]
+
+
+def test_search_puts_photos_whose_main_subject_matches_first(tmp_path):
+    """Nhãn phụ hay lạc đề: ảnh chèo thuyền cũng có nhãn "sunglasses". Tên trang nói đúng chủ đề chính của ảnh."""
+    def hit(i, slug, tags):
+        return {"id": i, "tags": tags, "pageURL": f"https://pixabay.com/photos/{slug}-{i}/",
+                "webformatURL": f"https://cdn.pixabay.com/{i}_640.jpg"}
+
+    hits = [hit(1, "rafting-water-sports", "rafting, water, sunglasses"), hit(2, "sunglasses-fashion", "fashion, sunglasses")]
+    found = photos.search("sunglasses", key="BIMAT", cache=tmp_path, http=pixabay([], hits=hits))
+    assert [h["id"] for h in found] == ["2", "1"]

@@ -189,7 +189,7 @@ def test_collect_reads_search_results_in_a_background_tab_then_closes_it():
     last = []
 
     def evaluate(params):
-        if "scrollBy" in params["expression"]:
+        if browse.SCROLL in params["expression"]:
             return {"result": {"type": "undefined"}}
         value = next(pages)
         last[:] = value if value is not None else last
@@ -204,7 +204,7 @@ def test_collect_reads_search_results_in_a_background_tab_then_closes_it():
     create = _by(conn, "Target.createTarget")[0]["params"]
     assert create == {"url": "https://www.tiktok.com/search/video?q=letter", "background": True}
     assert _by(conn, "Target.closeTarget")[0]["params"] == {"targetId": "BG"}
-    assert any("scrollBy" in m["params"]["expression"] for m in _by(conn, "Runtime.evaluate"))
+    assert any(browse.SCROLL in m["params"]["expression"] for m in _by(conn, "Runtime.evaluate"))
 
 
 def test_call_gives_up_when_browser_never_answers():
@@ -258,7 +258,7 @@ def test_collect_waits_for_a_slow_search_page_before_giving_up():
     clock = {"t": 0.0}
 
     def evaluate(params):
-        if "scrollBy" in params["expression"]:
+        if browse.SCROLL in params["expression"]:
             return {"result": {"type": "undefined"}}
         calls["read"] += 1
         found = [{"url": "https://www.tiktok.com/@a/video/1", "text": "@a bill", "thumb": ""}] if calls["read"] > 12 else []
@@ -453,7 +453,7 @@ def test_collect_brings_a_frozen_tab_forward_and_reads_it(monkeypatch):
 
 
 def test_collect_keeps_videos_already_read_when_scrolling_freezes(monkeypatch):
-    conn, cdp = _freezing(monkeypatch, lambda expr, front: "scrollBy" in expr)
+    conn, cdp = _freezing(monkeypatch, lambda expr, front: browse.SCROLL in expr)
     assert len(_collect(cdp)) == 1
 
 
@@ -552,3 +552,23 @@ def test_login_closes_the_search_window_that_holds_the_profile(tmp_path, monkeyp
                       popen=lambda *a, **k: order.append("mở đăng nhập") or _LoginProc(*a, **k))
     assert order == ["tắt cửa sổ tìm", "mở đăng nhập"]
     assert not browse._windows
+
+
+def test_collect_scrolls_the_results_box_and_keeps_a_hidden_tab_loading():
+    """TikTok cuộn trong khung #grid-main chứ không cuộn cả trang, và tab nền không tải thêm nếu trang biết mình bị ẩn."""
+    shown = {"n": 12}
+
+    def evaluate(params):
+        if params["expression"] == browse.SCROLL:
+            shown["n"] += 12
+            return {"result": {"type": "undefined"}}
+        return {"result": {"type": "object", "value": [
+            {"url": f"https://www.tiktok.com/@a/video/{i}", "text": "", "thumb": ""} for i in range(shown["n"])]}}
+
+    conn = ScriptedConn({"Target.createTarget": {"targetId": "BG"}, "Target.attachToTarget": {"sessionId": "SB"},
+                         "Runtime.evaluate": evaluate})
+    cdp = browse.Cdp(conn, lambda u, s, *_: "", slot="")
+    conn.cdp = cdp
+    items = cdp.collect("https://www.tiktok.com/search/video?q=x", max_items=48, sleep=lambda s: None)
+    assert len(items) == 48 and "#grid-main" in browse.SCROLL
+    assert _by(conn, "Emulation.setFocusEmulationEnabled")[0]["params"] == {"enabled": True}

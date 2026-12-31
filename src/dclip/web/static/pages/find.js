@@ -153,6 +153,7 @@ export function findSection(data, ctx) {
       h("div", { class: "find-meta" },
         h("div", { class: "find-title" }, r.title || r.handle || r.author || "(không tên)"),
         h("div", { class: "small" }, h("b", {}, r.handle || r.author || ""), r.duration ? ` · ${fmtNum(r.duration)} giây` : "",
+          r.posted ? ` · đăng ${r.posted.split("-").reverse().join("/")}` : "",
           r.duration > 180 ? h("span", { style: { color: "var(--warn)" } }, " · dài") : ""),
         r.why ? h("div", { class: "small muted" }, r.why) : null,
         h("div", { class: "row", style: { marginTop: ".35rem" } },
@@ -228,6 +229,11 @@ export function findSection(data, ctx) {
       "Bạn chọn clip nào thì bạn chịu trách nhiệm về clip đó."),
     h("p", { class: "small muted" }, "🔎 AI tìm luôn chạy trong cửa sổ TikTok riêng của DClip, vì trình duyệt không cho app điều khiển hồ sơ hằng ngày của bạn. ",
       h("a", { href: "#/cai-dat" }, "Đăng nhập cửa sổ này một lần ở Cài đặt, mục TikTok"), ". TikTok bắt kéo thanh trượt thì kéo trong cửa sổ đó."));
+  // TikTok web không lọc được theo ngày: DClip đọc ngày đăng trong mã video rồi bỏ video cũ.
+  const days = h("select", { "aria-label": "Chỉ tìm video đăng trong", title: "AI tìm chỉ lấy video TikTok đăng trong khoảng này. Càng hẹp càng ít clip.",
+    onchange: () => act(() => api("PUT", ctx.base, { clip_days: Number(days.value) }), "Đã lưu. Lần tìm sau dùng khoảng này.") },
+    [[0, "mọi lúc"], [7, "1 tuần qua"], [30, "1 tháng qua"], [90, "3 tháng qua"]].map(([n, t]) => h("option", { value: n }, t)));
+  days.value = String(data.clip_days || 0);
   const missingCount = data.slots.filter((s) => !s.has_clip).length;
   const findAll = h("button", { class: "primary", title: "DClip tìm lần lượt mọi ô còn thiếu clip (mỗi ô 1–2 phút). Bạn cứ làm việc khác; ô nào xong thì kết quả hiện ở ô đó. Tải clip nào vẫn do bạn chọn.",
     onclick: () => act(async () => {
@@ -257,7 +263,8 @@ export function findSection(data, ctx) {
       return out;
     }) }, "⤓ Tải hết");
   add(box,
-    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }), stopAll, getAll, data.slots.length ? findAll : null),
+    h("div", { class: "find-head" }, h("h3", {}, "🔎 Tìm & tải clip TikTok"), help, h("span", { class: "grow" }),
+      h("label", { class: "small find-days" }, "Video đăng trong: ", days), stopAll, getAll, data.slots.length ? findAll : null),
     data.slots.length ? h("div", { class: "slot-chips" }, h("span", { class: "small muted" }, "Ô:"), Object.values(chips)) : h("p", { class: "muted" }, "Chưa có dàn ý nên chưa có ô clip. Vẫn dán link tải được."),
     whereNote,
     panel,

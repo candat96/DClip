@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from dclip import graphics, media as ffmedia, props
+from dclip import graphics, media as ffmedia, music, props
 from dclip.captions import clip_cues, script_words, sentence_lines, text_cues
 from dclip.channels import Channel
 from dclip.edit import CHAPTER_SECONDS, NARRATION_PAD
@@ -35,7 +35,7 @@ LABEL_STYLE = {"fontSize": 0.032, "color": "#ffffff", "fontWeight": 700, "align"
                "background": "#000000a6", "backgroundRadius": 0.02, "fontFamily": "segoeuib"}
 KINETIC_LINES = 3  # câu mỗi trang
 TARGET_LUFS = -16.0  # clip và giọng dẫn được đưa về cùng độ to này
-GAIN_RANGE = (0.25, 4.0)
+GAIN_RANGE = (0.25, 10.0)  # 10 lần = 20 dB, mức cao nhất CapCut cho kéo
 DISSOLVE = {"id": "concat.dissolve", "duration": 0.4}  # giữa clip và đồ hoạ; clip nối clip thì cắt thẳng
 ZOOM_TO = 1.05  # zoom chậm suốt đoạn trên clip, b-roll, dừng hình
 
@@ -215,7 +215,7 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
         if c is None:
             raise UserError(f"Bảng dựng dùng clip {cid} nhưng clip này không còn. Sửa bảng dựng rồi xuất lại.")
         if cid not in tl.media:
-            tl.media[cid] = Media(cid, folder / c["file"], "video", c["width"], c["height"], c["duration"], c["has_audio"])
+            tl.media[cid] = Media(cid, music.sound(folder, c)[0], "video", c["width"], c["height"], c["duration"], c["has_audio"])
         return cid
 
     def image(path: Path) -> str:
@@ -236,12 +236,13 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
         if seg["kind"] == "clip":
             mid = clip_media(seg["clip"])
             c = by_clip[seg["clip"]]
+            muted = music.sound(folder, c)[1]
             dur = round(seg["out"] - seg["in"], 3)
             portrait = c["height"] > c["width"]
             pq = seg.get("pull_quote") if portrait else None
             shift = PULL_SHIFT if pq else 0.0
             tl.clips.append(Clip(gid, "hinh", "media", t, dur, media=mid, source_in=seg["in"], background=dict(BLUR),
-                                 keys=_zoom(), volume=gain(c.get("lufs")), offset_x=shift, name=gid))
+                                 keys=_zoom(), volume=0.0 if muted else gain(c.get("lufs")), offset_x=shift, name=gid))
             shown_w = (c["width"] / c["height"]) * (FRAME[1] / FRAME[0]) if portrait else 1.0
             left = 0.5 + shift - shown_w / 2 + 0.008 if portrait else 0.03
             if c.get("handle") and portrait:
@@ -264,7 +265,7 @@ def build_timeline(edit: dict, clips: dict, voice_index: dict, *, folder: Path, 
                                          out_dir=graphics_dir)
                 at = t + p["at"] - seg["in"]
                 _layers(tl, f"{gid}-minh{i}", at, min(at + p["seconds"], t + dur), [(at, image(png))], slide=True, name=gid)
-            if seg.get("captions", not c.get("has_captions")):  # clip đã có chữ in sẵn thì không chồng thêm
+            if not muted and seg.get("captions", not c.get("has_captions")):  # tắt tiếng thì không hiện lời; clip đã có chữ in sẵn thì không chồng thêm
                 for cue in clip_cues(words, seg["in"], seg["out"], seg.get("fixes", [])):
                     tl.captions.append({"start": round(t + cue.start, 3), "end": round(t + cue.end, 3),
                                         "text": cue.text})

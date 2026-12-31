@@ -126,7 +126,8 @@ def test_find_tiktok_lets_ai_pick_matching_videos_from_real_tiktok_results(cfg):
     assert "1. @teach.mo my contract" in p and "2. @maria.k State Farm" in p and "duplicate of maria" not in p
     assert out == [{"platform": "TikTok", "url": GOOD, "id": "7412345678901234567", "title": "State Farm sent me THIS letter",
                     "author": "Maria", "handle": "@maria.k", "duration": None, "thumb": "https://p.tiktokcdn.com/t.jpg",
-                    "embed": "https://www.tiktok.com/embed/v2/7412345678901234567", "why": "she reads the letter"}]
+                    "embed": "https://www.tiktok.com/embed/v2/7412345678901234567", "why": "she reads the letter",
+                    "posted": time.strftime("%Y-%m-%d", time.localtime(7412345678901234567 >> 32))}]
 
 
 def test_download_puts_clip_in_folder_with_handle_and_source(video, cfg, sample_clips, ydl):
@@ -500,3 +501,97 @@ def test_find_tiktok_puts_videos_with_speech_before_unclear_ones(cfg):
     unclear = {"song": "", "speech": False}
     out, _, _ = _find_hearing(cfg, [unclear, TALK, TALK, unclear], [1, 2, 3, 4])
     assert [r["id"][-1] for r in out] == ["1", "2", "0"]
+
+
+# ---------------- video mới, và không lấy hoạt hình ----------------
+
+def _aged(name, days):
+    """Video TikTok đăng cách đây `days` ngày: 32 bit đầu của mã video là giờ đăng."""
+    vid = (int(time.time() - days * 86400) << 32) + 5
+    return {"url": f"https://www.tiktok.com/@{name}/video/{vid}", "text": f"@{name} no buy", "thumb": ""}
+
+
+def test_posted_at_reads_the_time_inside_a_tiktok_id():
+    assert abs(fetch.posted_at(_aged("a", 3)["url"].rsplit("/", 1)[1]) - (time.time() - 3 * 86400)) < 5
+    assert fetch.posted_at("123456789") is None and fetch.posted_at("abc") is None
+
+
+def test_find_tiktok_keeps_only_videos_posted_within_the_days_asked(cfg):
+    seen, logs = {}, []
+
+    def ask(prompt, **kw):
+        seen["prompt"] = prompt
+        return {"picks": [{"n": 1, "why": "ok", "fit": "dung"}]}
+
+    with _tiktok_http() as http:
+        out = fetch.find_tiktok("no buy", cfg, log=logs.append, ask=ask, http=http, days=7,
+                                collect=lambda q: [_aged("old", 40), _aged("fresh", 2)])
+    assert "@fresh" in seen["prompt"] and "@old" not in seen["prompt"] and "posted 2 days ago" in seen["prompt"]
+    assert len(out) == 1 and out[0]["posted"] == time.strftime("%Y-%m-%d", time.localtime(time.time() - 2 * 86400))
+    assert "bỏ 1 video đăng quá 7 ngày" in logs[-1]
+
+
+def test_find_tiktok_says_when_no_video_is_new_enough(cfg):
+    logs = []
+
+    def ask(prompt, **kw):
+        raise AssertionError("không có video thì không hỏi AI")
+
+    with _tiktok_http() as http:
+        assert fetch.find_tiktok("no buy", cfg, log=logs.append, ask=ask, http=http, days=7,
+                                 collect=lambda q: [_aged("old", 40)]) == []
+    assert "7 ngày" in logs[-1] and "nới" in logs[-1].lower()
+
+
+def test_queue_uses_the_age_limit_saved_with_the_video(video, cfg):
+    video.clip_days = 7
+    q = fetch.Fetcher(inline=True)
+    with _tiktok_http() as http:
+        out = q.search(video, cfg=cfg, slot="s1", query="no buy", ask=_ask_one, http=http,
+                       collect=lambda q: [_aged("old", 40), _aged("fresh", 2)])
+    assert len(out["results"]) == 1 and "/@fresh/" in out["results"][0]["url"]
+
+
+def test_ai_sees_numbered_covers_so_it_can_leave_out_cartoons(cfg):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (300, 400), (200, 30, 30)).save(buf, "JPEG")
+    seen = {}
+
+    def reply(request):
+        if "cdn" in request.url.host:
+            return httpx.Response(200, content=buf.getvalue())
+        return httpx.Response(200, json={"title": "cap", "author_unique_id": "a", "thumbnail_url": "https://cdn.test/o.jpg"})
+
+    def ask(prompt, **kw):
+        label, path = kw["images"][0]
+        with Image.open(path) as im:
+            seen.update(size=im.size, label=label)
+        seen["system"] = kw["system"]
+        return {"picks": []}
+
+    items = [{**_aged("a", 1), "thumb": "https://cdn.test/a.jpg"}, {**_aged("b", 2), "thumb": "data:image/gif;base64,x"}]
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        fetch.find_tiktok("no buy", cfg, log=lambda m: None, ask=ask, http=http, collect=lambda q: items)
+    assert seen["size"][0] > 300 and "cover" in seen["label"]
+    for word in ("cartoon", "infographic", "AI-generated", "text slide"):
+        assert word in seen["system"]
+
+
+def test_find_tiktok_still_works_when_no_cover_can_be_loaded(cfg):
+    kws = []
+    with _tiktok_http() as http:
+        out = fetch.find_tiktok("letter", cfg, log=lambda m: None, http=http, collect=_collect_one,
+                                ask=lambda p, **k: kws.append(k) or {"picks": [{"n": 1, "why": "ok"}]})
+    assert len(out) == 1 and not kws[0].get("images")
+
+
+def test_every_prompt_that_picks_clips_refuses_drawn_pictures():
+    from dclip import prompts
+
+    for name in ("pick-tiktok", "inspect", "outline", "topic", "rival"):
+        text = " ".join(prompts.load(name))
+        assert "cartoon" in text and "infographic" in text and "AI-generated" in text, name

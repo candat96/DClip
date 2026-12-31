@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import json
 import re
+import math
 import shutil
+import tempfile
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable
 
 import httpx
+from PIL import Image, ImageDraw
 
 from dclip import media, prompts
 from dclip.ai import AskFn, ask_step
@@ -70,6 +74,70 @@ def kind_of(url: str) -> tuple[str, str]:
     return "", ""
 
 
+def posted_at(vid: str) -> float | None:
+    """Giờ đăng (giây) nằm trong 32 bit đầu của mã video TikTok; None nếu mã không phải của TikTok."""
+    try:
+        at = int(vid) >> 32
+    except (TypeError, ValueError):
+        return None
+    return float(at) if 1_400_000_000 < at < time.time() + 86400 else None
+
+
+def _day(vid: str) -> str:
+    at = posted_at(vid)
+    return time.strftime("%Y-%m-%d", time.localtime(at)) if at else ""
+
+
+def _age(vid: str) -> str:
+    at = posted_at(vid)
+    return f" (posted {max(0, round((time.time() - at) / 86400))} days ago)" if at else ""
+
+
+COVER = (200, 267)  # một ô ảnh bìa trong tấm ghép cho AI
+COVER_COLS = 6
+
+
+def cover_sheet(found: list[dict], out: Path, *, http: httpx.Client) -> bool:
+    """Ghép ảnh bìa các video tìm được, đánh số như danh sách, để AI thấy cái nào là hoạt hình hay ảnh đồ hoạ.
+    Trang TikTok chưa kịp hiện ảnh thì hỏi oEmbed. Không lấy được ảnh nào → False."""
+    def load(c: dict) -> Image.Image | None:
+        try:
+            link = str(c.get("thumb") or "")
+            if not link.startswith("https://"):
+                r = http.get("https://www.tiktok.com/oembed", params={"url": c["url"]}, timeout=10)
+                r.raise_for_status()
+                link = str((r.json() or {}).get("thumbnail_url") or "")
+            if not link.startswith("https://"):
+                return None
+            r = http.get(link, timeout=10)
+            r.raise_for_status()
+            im = Image.open(BytesIO(r.content)).convert("RGB")
+            im.thumbnail(COVER)
+            return im
+        except Exception as exc:  # noqa: BLE001 - thiếu một ảnh bìa thì AI đọc chú thích như cũ
+            logger.info("Không lấy được ảnh bìa %s: %s", c.get("url"), exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        covers = list(pool.map(load, found))
+    if not any(covers):
+        return False
+    w, hgt, gap = *COVER, 6
+    cols = min(COVER_COLS, len(covers))
+    rows = math.ceil(len(covers) / cols)
+    sheet = Image.new("RGB", (cols * (w + gap) + gap, rows * (hgt + gap) + gap), (13, 16, 21))
+    draw, font = ImageDraw.Draw(sheet), media._font(28)
+    for i, im in enumerate(covers):
+        x, y = gap + (i % cols) * (w + gap), gap + (i // cols) * (hgt + gap)
+        if im:
+            sheet.paste(im, (x, y))
+        box = draw.textbbox((x + 6, y + 4), str(i + 1), font=font)
+        draw.rectangle((box[0] - 5, box[1] - 4, box[2] + 5, box[3] + 4), fill=(0, 0, 0))
+        draw.text((x + 6, y + 4), str(i + 1), fill=(255, 220, 0), font=font)
+    sheet.save(out, "JPEG", quality=80)
+    return True
+
+
 def embed_url(url: str) -> str:
     """Địa chỉ trình phát nhúng được trong app."""
     kind, vid = kind_of(url)
@@ -111,7 +179,7 @@ def _ydl_cls():
 def _result(platform: str, url: str, vid: str, *, title: str = "", author: str = "", handle: str = "",
             duration: Any = None, thumb: str = "", why: str = "") -> dict:
     return {"platform": platform, "url": url, "id": vid, "title": title, "author": author, "handle": handle,
-            "duration": duration, "thumb": thumb, "embed": embed_url(url), "why": why}
+            "duration": duration, "thumb": thumb, "embed": embed_url(url), "why": why, "posted": _day(vid)}
 
 
 Collect = Callable[[str], list[dict]]  # từ khoá → [{url, text, thumb}] lấy từ trang tìm TikTok thật
@@ -120,9 +188,10 @@ Hear = Callable[[str], dict]           # link → {song, speech}, xem `hear`
 
 def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topic: str = "", log: Callable[[str], None],
                 ask: AskFn | None = None, http: httpx.Client, collect: Collect,
-                step: Callable[[str], None] | None = None, hear: Hear | None = None) -> list[dict]:
+                step: Callable[[str], None] | None = None, hear: Hear | None = None, days: int = 0) -> list[dict]:
     """Tìm trên TikTok thật (cửa sổ TikTok của DClip), rồi AI đọc chú thích và chỉ chọn video đúng chủ đề, đúng ô.
-    `hear`: kiểm tiếng của video được chọn, bỏ video chỉ có bài hát mà không ai nói."""
+    `hear`: kiểm tiếng của video được chọn, bỏ video chỉ có bài hát mà không ai nói.
+    `days`: chỉ lấy video đăng trong chừng này ngày; 0 là mọi lúc."""
     queries = []
     for q in [query] if isinstance(query, str) else query:
         q = " ".join(str(q).split())
@@ -131,7 +200,8 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
     queries = queries[:MAX_QUERIES]
     say = step or (lambda m: None)
     share = -(-MAX_CANDIDATES // max(1, len(queries)))  # mỗi từ khoá góp tối đa chừng này video
-    found, seen = [], set()
+    found, seen, stale = [], set(), 0
+    oldest = time.time() - days * 86400 if days else 0
     for i, q in enumerate(queries, 1):  # mỗi từ khoá một lượt tìm trên TikTok, gộp lại, bỏ trùng
         say(f"Đang tìm “{q}” trên TikTok ({i}/{len(queries)})…")
         took = 0
@@ -139,19 +209,29 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
             kind, vid = kind_of(str(c.get("url") or ""))
             if kind == "tiktok" and vid not in seen and took < share:
                 seen.add(vid)
+                if (posted_at(vid) or 0) < oldest:
+                    stale += 1
+                    continue
                 took += 1
                 found.append({**c, "id": vid, "url": str(c["url"]).split("?")[0]})
     found = found[:MAX_CANDIDATES]
+    if stale and not found:
+        log(f"TikTok trả {stale} video nhưng không video nào đăng trong {days} ngày qua. Nới mục Video đăng trong, "
+            "hoặc thử từ khoá có tháng, năm.")
+        return []
     if not found:
         log("TikTok không hiện video nào sau 30 giây chờ. Xem cửa sổ TikTok của DClip: chưa đăng nhập, hiện ô xác minh, "
             "hay mạng chậm? Xử lý trong cửa sổ đó rồi bấm tìm lại, hoặc đổi từ khoá.")
         return []
     say(f"AI đang chọn {MAX_PICKS} video đúng ô trong {len(found)} video…")
-    listing = "\n".join(f"{i}. {' '.join(str(c.get('text') or '').split())[:220]}" for i, c in enumerate(found, 1))
+    listing = "\n".join(f"{i}. {' '.join(str(c.get('text') or '').split())[:220]}{_age(c['id'])}" for i, c in enumerate(found, 1))
     system, task = prompts.load("pick-tiktok")
-    raw = ask_step(cfg, "outline", log=log, ask=ask, system=system, schema=PICK_SCHEMA,
-                   prompt=prompts.fill(task, topic=topic or "-", describe=describe or "-", query=" · ".join(queries),
-                                       videos=listing, count=ASK_PICKS))
+    with tempfile.TemporaryDirectory(prefix="dclip-bia-") as td:
+        sheet = Path(td) / "covers.jpg"
+        look = {"images": [("cover sheet of the results", sheet)]} if cover_sheet(found, sheet, http=http) else {}
+        raw = ask_step(cfg, "outline", log=log, ask=ask, system=system, schema=PICK_SCHEMA, images_optional=True, **look,
+                       prompt=prompts.fill(task, topic=topic or "-", describe=describe or "-",
+                                           query=" · ".join(queries), videos=listing, count=ASK_PICKS))
     out, unclear, refused, songs, used = [], [], 0, 0, set()
     for p in raw.get("picks") or []:
         try:
@@ -197,7 +277,8 @@ def find_tiktok(query: str | list[str], cfg: Config, *, describe: str = "", topi
         log(f"TikTok trả {len(found)} video, AI chọn {len(out)} video"
             + (f", trong đó {near} video chỉ gần đúng ô" if near else " đúng ô")
             + (f" (bỏ {refused} video TikTok không cho xem)" if refused else "")
-            + (f" (bỏ {songs} video chỉ có nhạc, không có lời nói)" if songs else "") + ".")
+            + (f" (bỏ {songs} video chỉ có nhạc, không có lời nói)" if songs else "")
+            + (f" (bỏ {stale} video đăng quá {days} ngày)" if stale else "") + ".")
     return out
 
 
@@ -247,7 +328,7 @@ def _sound_note(url: str, hear: Hear | None) -> str | None:
         logger.info("Không kiểm được tiếng của %s: %s", url, exc)
         return ""
     if got["song"]:
-        return f" ♪ Có nhạc nền “{got['song']}”, dễ bị báo bản quyền: cần tách giọng." if got["speech"] else None
+        return f" ♪ Có nhạc nền “{got['song']}”, dễ bị báo bản quyền: DClip sẽ tự tách nhạc lúc Nhận clip." if got["speech"] else None
     return "" if got["speech"] else UNCLEAR
 
 
@@ -511,7 +592,8 @@ class Fetcher:
                 client = http or httpx.Client()
                 try:
                     results = find_tiktok([query, *(more or [])], cfg, describe=describe, topic=v.topic, log=notes.append,
-                                          ask=ask, http=client, collect=collect, step=step, hear=hear)
+                                          ask=ask, http=client, collect=collect, step=step, hear=hear,
+                                          days=v.clip_days)
                 finally:
                     if own:
                         client.close()

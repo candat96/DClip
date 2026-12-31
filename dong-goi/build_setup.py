@@ -3,9 +3,9 @@
     .venv\\Scripts\\python dong-goi\\build_setup.py            gom + tự kiểm + tạo bộ cài
     .venv\\Scripts\\python dong-goi\\build_setup.py --stage    chỉ gom và tự kiểm
 
-Bộ cài mang theo: Python riêng, thư viện, code DClip, ffmpeg, mô hình chép lời small.en, bộ skill yt-*, hướng dẫn cài.
+Bộ cài mang theo: Python riêng, thư viện, code DClip, ffmpeg, mô hình chép lời small.en, bộ nhận nhạc và tách giọng, bộ skill yt-*, hướng dẫn cài.
 Không mang: .env, config.yaml, dữ liệu kênh. Phiên bản lấy ở dclip.__version__ (nâng số trước mỗi bản mới).
-Chỉ dùng thứ đã có trên máy này, không tải gì. Inno Setup: biến môi trường ISCC hoặc các chỗ trong ISCC_AT.
+Dùng thứ đã có trên máy này; chỉ bộ tách nhạc là tải về nếu máy chưa có. Inno Setup: biến môi trường ISCC hoặc các chỗ trong ISCC_AT.
 """
 
 from __future__ import annotations
@@ -130,6 +130,16 @@ def stage() -> Path:
     model.mkdir(parents=True)
     for item in _model_folder().iterdir():
         shutil.copy2(item.resolve(), model / item.name)
+
+    from dclip.config import load_config
+    from dclip.music import MODELS, get_models
+
+    sounds = STAGE / "tools" / "nhac"
+    sounds.mkdir(parents=True)
+    have = get_models(load_config(ROOT), log=print)
+    for name in MODELS:
+        shutil.copy2(have / name, sounds / name)
+    shutil.copy2(ROOT / "NOTICE.md", sounds)
 
     print("Kèm skill: " + ", ".join(pack_skills(SKILLS, STAGE / "skill")), flush=True)
 

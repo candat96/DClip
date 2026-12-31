@@ -23,7 +23,7 @@ DEFAULT_DISCLAIMER = (
     "It is based on publicly available reports and public posts. "
     "It is not financial or legal advice."
 )
-DEFAULT_VOICE = {"provider": "ai33", "voice_id": "", "speed": 1.0}
+DEFAULT_VOICE = {"provider": "ai33", "voice_id": "edge_en-US-AndrewNeural", "speed": 1.15}
 DEFAULT_BRAND = {"accent": "#F5C518", "font": "Segoe UI", "freeze": "dim"}  # freeze: dim (tối đi) | mono (đen trắng)
 
 
@@ -36,7 +36,7 @@ class Channel:
     voice: dict = field(default_factory=lambda: copy.deepcopy(DEFAULT_VOICE))
     brand: dict = field(default_factory=lambda: copy.deepcopy(DEFAULT_BRAND))
     rivals: list[str] = field(default_factory=lambda: list(DEFAULT_RIVALS))
-    target_minutes: list[int] = field(default_factory=lambda: [18, 22])
+    target_minutes: list[int] = field(default_factory=lambda: [16, 20])
     disclaimer: str = DEFAULT_DISCLAIMER
     stop_after: list[str] = field(default_factory=lambda: ["outline", "edit"])
     niche: str = ""  # kênh làm về chủ đề gì (chủ kênh viết tiếng Việt hay tiếng Anh đều được)

@@ -28,6 +28,7 @@ TRIES = 4  # ảnh thử cho mỗi hình
 GIVE_UP = 4  # hình liên tiếp không tải được thì thôi, để chủ kênh bấm lại sau
 _PEOPLE = {"woman", "women", "man", "men", "girl", "boy", "people", "person", "portrait", "face", "child", "children", "kid",
            "kids", "baby", "couple", "family", "model", "lady", "guy"}
+_DRAWN = {"illustration", "drawing", "drawn", "sketch", "sketched", "cartoon", "clipart", "vector", "doodle", "lineart", "painting"}
 logging.getLogger("httpx").setLevel(logging.WARNING)  # nhật ký httpx ghi cả địa chỉ, trong đó có khoá
 
 
@@ -39,8 +40,18 @@ def _tags(hit: dict) -> set[str]:
     return set(re.findall(r"[a-z]+", str(hit.get("tags") or "").lower()))
 
 
+def _page(hit: dict) -> set[str]:
+    """Chữ trong tên trang: chủ đề chính của ảnh, đáng tin hơn nhãn phụ."""
+    return set(re.findall(r"[a-z]+", str(hit.get("pageURL") or "").lower()))
+
+
+def _drawn(hit: dict) -> bool:
+    """Hình vẽ nằm lẫn trong mục ảnh chụp: nhận qua nhãn hoặc tên trang."""
+    return bool((_tags(hit) | _page(hit)) & _DRAWN) or "line-art" in str(hit.get("pageURL") or "").lower()
+
+
 def search(query: str, *, key: str, cache: Path, http: httpx.Client) -> list[dict]:
-    """Ảnh chụp hợp từ khoá, khớp nhãn nhất đứng trước, ảnh có người đứng sau."""
+    """Ảnh chụp hợp từ khoá, khớp nhãn nhất đứng trước, ảnh có người đứng sau; bỏ hình vẽ."""
     query = " ".join(str(query or "").lower().split())[:100]
     if not query:
         raise UserError("Gõ từ khoá tiếng Anh để tìm ảnh, ví dụ: birthday cake.")
@@ -65,10 +76,10 @@ def search(query: str, *, key: str, cache: Path, http: httpx.Client) -> list[dic
         raise UserError("Pixabay trả về nội dung lạ. Thử lại sau ít phút.") from None
     want = set(re.findall(r"[a-z]+", query))
     people_ok = bool(want & _PEOPLE)
-    found.sort(key=lambda x: (not people_ok and bool(_tags(x) & _PEOPLE), -len(want & _tags(x))))
+    found.sort(key=lambda x: (not people_ok and bool(_tags(x) & _PEOPLE), -len(want & _tags(x)) - len(want & _page(x))))
     hits = [{"id": str(x["id"]), "url": x["webformatURL"], "thumb": x.get("previewURL") or x["webformatURL"],
              "page": str(x.get("pageURL") or ""), "user": str(x.get("user") or "")}
-            for x in found if x.get("id") and x.get("webformatURL")][:SHOWN]
+            for x in found if x.get("id") and x.get("webformatURL") and not _drawn(x)][:SHOWN]
     cache.mkdir(parents=True, exist_ok=True)
     write_json_atomic(path, {"at": time.time(), "query": query, "hits": hits})
     return hits

@@ -308,6 +308,7 @@ def read_preview(v) -> dict:
 
 def run_preview(v, cfg: Config, *, log: Log, stop=None) -> dict:
     """Ghép bản xem thử của video `v` (cần bảng dựng và giọng)."""
+    from dclip import music
     from dclip.clips import read_index
     from dclip.edit import read_edit
     from dclip.export import measure_loudness
@@ -315,6 +316,7 @@ def run_preview(v, cfg: Config, *, log: Log, stop=None) -> dict:
 
     if not v.path("edit.json").is_file():
         raise UserError("Chưa có bảng dựng. Chạy tới bước Bảng dựng và Giọng trước.")
+    music.ensure(v, cfg, log=log, ids=music.heard_ids(read_edit(v)), stop=stop)  # clip nhận từ trước khi có khâu tách nhạc
     measure_loudness(v, log=log)
     log("Vẽ đồ hoạ và xếp dòng thời gian…")
     tl = build_timeline(read_edit(v), read_index(v), read_voice_index(v), folder=v.folder, channel=v.channel,

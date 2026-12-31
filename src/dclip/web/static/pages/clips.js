@@ -12,6 +12,7 @@ const VERDICT = {
 const PRIVACY = { child_face: "mặt trẻ em", plate: "biển số xe", address: "địa chỉ nhà", phone: "số điện thoại",
   name_badge: "bảng tên", person_name: "tên người trên hình" };
 const verdictOf = (c) => c.verdict || (c.status !== "da-xem" ? "" : c.fits_topic === false ? "bo" : "");
+const SOUND = { "": "Tự động", tach: "Tách nhạc, giữ giọng", tat: "Tắt tiếng", goc: "Tiếng gốc" };
 const HANDLE_FROM = { "tay": "bạn gõ", "link": "từ link gốc", "ten-file": "từ tên file", "ai": "AI đoán — kiểm lại" };
 
 export async function render(el, ctx) {
@@ -77,7 +78,7 @@ export async function render(el, ctx) {
   if (data.clips.some((c) => c.status === "da-xem" && !c.skip && !c.verdict))
     add(el, h("p", { class: "small muted" }, "Một số clip được xem trước khi có nhận xét tiếng Việt. Bấm ↻ AI xem lại để có nhận xét."));
   if (!data.clips.length) add(el, h("p", { class: "muted" }, "Chưa có clip nào."));
-  else add(el, clipTable(data.clips, ctx, { busy, watching, posted: data.posted || {}, songs: data.songs || {}, fresh: new Set(data.new_files) }));
+  else add(el, clipTable(data.clips, ctx, { busy, watching, posted: data.posted || {}, songs: data.songs || {}, sounds: data.sounds || {}, fresh: new Set(data.new_files) }));
 
 }
 
@@ -127,7 +128,27 @@ function replaceClip(c, ctx) {
   toast(`Đang tìm clip thay cho ô ${slot}.`, "ok");
 }
 
-function clipTable(list, ctx, { busy, watching, fresh, posted, songs }) {
+// Nhạc trong clip: đã tách, đã tắt tiếng hay còn nguyên; chủ kênh đổi được từng clip.
+function soundBox(c, now, song, put, ctx) {
+  if (!now) return null;
+  const m = c.music || {};
+  const name = song ? ` “${song}”` : "";
+  const hasMusic = !!song || ["tach", "tat"].includes(m.state);
+  let text = "";
+  if (m.retry) text = `⚠ Chưa kiểm được nhạc${name}. ${m.why || ""} ${now.use === "tat" ? "Đang tắt tiếng clip cho chắc." : ""}`;
+  else if (now.use === "tat") text = hasMusic ? `🔇 Đã tắt tiếng vì có nhạc${name}. ${m.why || ""}` : "🔇 Đã tắt tiếng theo ý bạn.";
+  else if (now.use === "tach") text = !now.clean ? "♪ Sẽ tách nhạc khi ghép xem thử hoặc xuất CapCut."
+    : `♪ Đã tách nhạc${name}, chỉ giữ giọng nói. Nên nghe thử.`;
+  else if (hasMusic) text = m.state ? `⚠ Đang dùng tiếng gốc còn nhạc${name}. Dễ bị báo bản quyền.`
+    : `♪ Có nhạc${name}. DClip sẽ tự tách khi Nhận clip, ghép xem thử hoặc xuất CapCut.`;
+  const pick = h("select", { class: "small", "aria-label": `Tiếng của clip ${c.id}`,
+    onchange: async (e) => { if (await put(c, { sound: e.target.value })) ctx.refresh(); } },
+  Object.entries(SOUND).map(([k, t]) => h("option", { value: k, selected: k === (c.sound || "") }, t)));
+  return h("div", { class: "small" }, text ? h("div", { style: { color: "var(--warn)" } }, text) : null,
+    h("label", { class: "inline muted" }, "Tiếng clip: ", pick));
+}
+
+function clipTable(list, ctx, { busy, watching, fresh, posted, songs, sounds }) {
   const put = (c, body) => act(() => api("PUT", `${ctx.base}/clips/${c.id}`, body));
   const rows = list.map((c) => {
     const sheet = h("img", { class: "sheet", src: `${ctx.base}/sheet/${c.id}`, alt: `Khung hình clip ${c.id}`, loading: "lazy",
@@ -146,13 +167,18 @@ function clipTable(list, ctx, { busy, watching, fresh, posted, songs }) {
     url.addEventListener("change", () => put(c, { source_url: url.value }));
     const skip = h("input", { type: "checkbox", checked: !!c.skip, "aria-label": `Bỏ clip ${c.id}`,
       onchange: (e) => put(c, { skip: e.target.checked }).then(() => ctx.refresh()) });
-    let player = null;
-    const watch = h("button", { class: "small ghost", onclick: () => {
-      if (player) { player.remove(); player = null; return; }
-      player = h("video", { src: `${ctx.base}/media/${c.id}`, controls: true, style: { width: "220px", display: "block", marginTop: ".4rem" } });
-      watch.after(player);
+    let player = null, playing = "";
+    const watchBtn = (text, query) => h("button", { class: "small ghost", onclick: () => {
+      const same = player && playing === query;
+      if (player) { player.remove(); player = null; }
+      if (same) return;
+      playing = query;
+      player = h("video", { src: `${ctx.base}/media/${c.id}${query}`, controls: true, style: { width: "220px", display: "block", marginTop: ".4rem" } });
+      watch.append(player);
       player.play().catch(() => {});
-    } }, "▶ Xem");
+    } }, text);
+    const watch = h("div", {}, sounds[c.id]?.clean
+      ? [watchBtn("▶ Tiếng gốc", ""), watchBtn("▶ Đã tách nhạc", "?clean=true")] : watchBtn("▶ Xem", ""));
     const again = h("button", { class: "small", disabled: busy, title: "AI chỉ xem lại đúng clip này. Dùng khi bạn vừa thay file hoặc không đồng ý với nhận xét.",
       onclick: async () => {
         const out = await act(() => api("POST", `${ctx.base}/clips/review`, { ids: [c.id] }), `AI đang xem lại ${c.id}…`);
@@ -168,8 +194,7 @@ function clipTable(list, ctx, { busy, watching, fresh, posted, songs }) {
         h("div", { class: "small" }, `${fmtNum(c.duration)} giây · ${c.width}×${c.height}${c.has_audio ? "" : " · không tiếng"}`),
         posted[c.id] ? h("div", { class: "small muted" }, `Đăng ngày ${posted[c.id].split("-").reverse().join("/")}`,
           Date.now() - new Date(posted[c.id]) > 365 * 864e5 ? h("b", { class: "check-bad" }, " · clip cũ hơn 1 năm") : null) : null,
-        songs[c.id] ? h("div", { class: "small", style: { color: "var(--warn)" } },
-          `♪ Có nhạc nền: ${songs[c.id]}. Dễ bị báo bản quyền: trong CapCut bật Tách giọng cho đoạn này.`) : null,
+        soundBox(c, sounds[c.id], songs[c.id], put, ctx),
         swapped ? h("span", { class: "badge cho-ban" }, "File vừa thay, AI chưa xem")
           : watching && pending ? h("span", { class: "badge dang-chay" }, "AI đang xem…")
             : h("span", { class: `badge ${c.status === "da-xem" ? "xong" : c.status === "loi" ? "loi" : ""}` }, CLIP_STATUS[c.status] || c.status),

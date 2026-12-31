@@ -135,7 +135,8 @@ def test_gain():
     assert gain(-16.0) == pytest.approx(1.0)
     assert gain(-26.0) == pytest.approx(10 ** 0.5, rel=1e-3)
     assert gain(-10.0) == pytest.approx(10 ** (-6 / 20), rel=1e-3)
-    assert gain(-70.0) == 4.0 and gain(5.0) == 0.25
+    assert gain(-36.0) == pytest.approx(10.0)  # clip quay nhỏ tiếng vẫn nghe bằng giọng dẫn
+    assert gain(-70.0) == 10.0 and gain(5.0) == 0.25  # CapCut cho tăng tối đa 20 dB
     assert gain(None) == 1.0
 
 

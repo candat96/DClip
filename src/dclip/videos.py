@@ -19,6 +19,7 @@ STATUSES = ("chua-chay", "dang-chay", "xong", "loi", "cho-ban", "can-chay-lai", 
 STEP_NAMES = {"outline": "Dàn ý", "clips": "Nhận clip", "edit": "Bảng dựng", "voice": "Giọng", "capcut": "CapCut"}
 
 VOICE_MODES = ("", "tts", "segments")  # "": theo kênh; tts: giọng AI; segments: chủ kênh tải từng đoạn
+CLIP_DAYS = (0, 7, 30, 90)  # AI tìm TikTok chỉ lấy video đăng trong chừng này ngày; 0: mọi lúc
 _STATE_LOCK = threading.Lock()
 
 
@@ -37,6 +38,7 @@ class Video:
     title: str = ""  # tiêu đề YouTube chủ kênh đã có (giữ làm tiêu đề số 1 ở thẻ Đăng)
     rival: str = ""  # link video YouTube của kênh khác làm mẫu: AI phân tích rồi chọn chủ đề tương tự
     posted: str = ""  # lúc chủ kênh đánh dấu đã đăng lên YouTube; rỗng là chưa đăng
+    clip_days: int = 0  # AI tìm TikTok chỉ lấy video đăng trong chừng này ngày; 0 là mọi lúc
 
     @property
     def clips_dir(self) -> Path:
@@ -48,7 +50,8 @@ class Video:
     def to_json(self) -> dict:
         return {"id": self.id, "channel": self.channel.id, "topic": self.topic, "links": self.links,
                 "notes": self.notes, "created": self.created, "auto": self.auto, "voice_mode": self.voice_mode,
-                "hint": self.hint, "title": self.title, "rival": self.rival, "posted": self.posted}
+                "hint": self.hint, "title": self.title, "rival": self.rival, "posted": self.posted,
+                "clip_days": self.clip_days}
 
 
 def _videos_dir(ch: Channel) -> Path:
@@ -110,7 +113,8 @@ def _load(ch: Channel, folder: Path) -> Video:
                  links=list(data.get("links") or []), notes=data.get("notes", ""), created=data.get("created", ""),
                  auto=bool(data.get("auto", False)), voice_mode=str(data.get("voice_mode") or ""),
                  hint=str(data.get("hint") or ""), title=str(data.get("title") or ""),
-                 rival=str(data.get("rival") or ""), posted=str(data.get("posted") or ""))
+                 rival=str(data.get("rival") or ""), posted=str(data.get("posted") or ""),
+                 clip_days=int(data.get("clip_days") or 0))
 
 
 def list_videos(ch: Channel) -> list[Video]:

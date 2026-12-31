@@ -46,6 +46,11 @@ def check(cfg: Config, *, which: Callable[[str], str | None] = shutil.which, cap
     has = model_ready(model)
     row("whisper", f"Mô hình chép lời {model}", has, "Đã có" if has else "Chưa có trên máy",
         "Không cần làm gì: DClip tự tải ở lần chép lời đầu tiên (cần mạng, có thể vài phút).")
+    from dclip.music import models_ready
+
+    has = models_ready(cfg)
+    row("nhac", "Bộ nhận nhạc và tách giọng", has, "Đã có" if has else "Chưa có trên máy",
+        "Không cần làm gì: DClip tự tải khoảng 37 MB ở lần Nhận clip đầu tiên (cần mạng).")
     mine = cfg.local_ai()
     trouble = local(mine) if mine["model"] else "Chưa chọn mô hình. Chọn ở mục AI nội bộ bên dưới."
     here = {"claude": bool(which("claude")), "antigravity": bool(which("agy")), "local": trouble is None}

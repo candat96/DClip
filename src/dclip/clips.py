@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from dclip import fetch, media, prompts, sources, whisper
+from dclip import fetch, media, music, prompts, sources, whisper
 from dclip.ai import AskFn, ask_step
 from dclip.config import Config
 from dclip.errors import QuotaHit, UserError
@@ -328,6 +328,10 @@ def _check_speech(v: Video, c: dict) -> None:
     """Clip không ai nói thì không dựng được: có bài hát gắn kèm → không nên dùng, còn lại → tạm."""
     song = fetch.source_for(v, c["file"]).get("music")
     if len(read_words(v, c["id"])) >= (MIN_WORDS if song else 1):
+        m = c.get("music") or {}
+        if music.treatment(c) == "tat" and not m.get("retry"):  # lời chép được là lời bài hát, hoặc nhạc lấn hết tiếng nói
+            c["verdict"] = "tam" if c["verdict"] == "dung" else c["verdict"]
+            c["vi_why"] = f"Clip đã tắt tiếng vì có nhạc{music.song_text(c)}, chỉ dùng làm hình minh hoạ. {c['vi_why']}".strip()
         return
     if song:
         c["verdict"] = "bo"
@@ -375,9 +379,9 @@ def inspect_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, 
 
 
 def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, transcribe=None, probe=None,
-              http=None, stop=None, only: list[str] | None = None) -> dict:
+              http=None, stop=None, only: list[str] | None = None, hush=music.ensure) -> dict:
     """Bước Nhận clip: quét + chép lời + khung hình, lấy @tên từ link, rồi AI xem và dừng cho chủ kênh chốt.
-    `only`: chỉ xem lại các clip này."""
+    `only`: chỉ xem lại các clip này. `hush`: tách nhạc hoặc tắt tiếng clip có nhạc, trước khi AI xem."""
     locked = (read_state(v)["steps"]["clips"]["status"] == "xong" and not waiting_files(v)
               and all(c["status"] == "da-xem" or c.get("skip") for c in read_index(v)["clips"]))
     set_step(v, "clips", "dang-chay")
@@ -388,6 +392,8 @@ def run_clips(v: Video, cfg: Config, *, log: Log, ask: AskFn | None = None, tran
         return read_index(v)
     index = scan_clips(v, cfg, log=log, probe=probe or media.probe, transcribe=transcribe or whisper.transcribe,
                        stop=stop, only=only)
+    hush(v, cfg, log=log, ids=set(only) if only is not None else None, stop=stop)
+    index = read_index(v)
     _fill_handles(v, index, log=log, http=http)
     try:
         index = inspect_clips(v, cfg, log=log, ask=ask, stop=stop, only=only)

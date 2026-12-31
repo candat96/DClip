@@ -304,7 +304,16 @@ def fake_capcut(base: Path) -> CapCutHome:
     return CapCutHome(base / "CapCut" / "Apps" / "CapCut.exe", root, meta)
 
 
+def fake_hush(v, cfg, **kw) -> None:
+    """Không tải mô hình: coi như clip nào cũng không có nhạc."""
+    from dclip import music
+
+    music.ensure(v, cfg, find=lambda *a, **k: {"windows": 1, "music": 0, "loud_music": 0, "speech": 1},
+                 remove=lambda src, out, *a, **k: {"windows": 1, "music": 0, "loud_music": 0, "speech": 1}, **kw)
+
+
 def fakes(cfg: Config) -> dict:
     """Mọi thứ giả để tiêm vào các bước. CapCut giả nằm trong thư mục tạm của Windows."""
     return {"ask": fake_ask, "transcribe": fake_transcribe, "client": FakeVoice(), "http": _fake_http(),
-            "watch": fake_watch, "home": fake_capcut(Path(tempfile.gettempdir()) / "DClip-gia"), "running": lambda: False}
+            "watch": fake_watch, "home": fake_capcut(Path(tempfile.gettempdir()) / "DClip-gia"), "running": lambda: False,
+            "hush": fake_hush}

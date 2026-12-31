@@ -4,8 +4,8 @@
   "slug": "kenh-moi",
   "voice": {
     "provider": "ai33",
-    "voice_id": "edge_en-US-BrianNeural",
-    "speed": 1.0
+    "voice_id": "edge_en-US-AndrewNeural",
+    "speed": 1.15
   },
   "brand": {
     "accent": "#3BE89D",

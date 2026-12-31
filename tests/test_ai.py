@@ -70,3 +70,42 @@ def test_ask_json_quota_detected_on_error_only():
 
     with pytest.raises(QuotaHit):
         ask_json("p", system="s", schema={}, engine="claude", run=run)
+
+
+def test_optional_pictures_are_left_out_when_local_ai_has_no_vision_model(cfg, tmp_path):
+    from dclip.config import save_config
+
+    got = []
+
+    def ask(prompt, **kw):
+        got.append(kw.get("images"))
+        return {}
+
+    pic = [("cover sheet", tmp_path / "a.jpg")]
+    local = {"url": "http://127.0.0.1:11434", "model": "m", "vision_model": ""}
+    for vision, want in (("", None), ("mat", pic)):
+        c = save_config(cfg, {"ai": {"engine_by_step": {"outline": "local"}, "local": {**local, "vision_model": vision}}})
+        ask_step(c, "outline", log=lambda m: None, ask=ask, prompt="p", system="s", schema={}, images=pic, images_optional=True)
+        assert got[-1] == want
+
+
+def _claude_fails_with(result):
+    """Claude thoát mã 1, lý do thật nằm trong ô `result` ở cuối JSON dài, stderr trống."""
+    out = json.dumps({"duration_api_ms": 0, "session_id": "x" * 40, "usage": {"pad": "y" * 400}, "is_error": True,
+                      "type": "result", "result": result})
+    return lambda args, **kw: subprocess.CompletedProcess(args, 1, out, "")
+
+
+def test_expired_claude_login_tells_the_owner_how_to_sign_in():
+    from dclip.ai import AiUnavailable
+
+    run = _claude_fails_with("Failed to authenticate: this login reached its time limit and cannot be renewed. "
+                             "Run `claude auth login` to sign in again")
+    with pytest.raises(AiUnavailable) as e:
+        ask_json("p", system="s", schema={}, engine="claude", run=run)
+    assert "claude auth login" in str(e.value) and "hết hạn" in str(e.value) and "session_id" not in str(e.value)
+
+
+def test_quota_message_deep_in_the_json_is_still_seen():
+    with pytest.raises(QuotaHit):
+        ask_json("p", system="s", schema={}, engine="claude", run=_claude_fails_with("Claude usage limit reached"))

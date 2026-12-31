@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dclip.capcut.install import CAPCUT_OPEN, NO_CAPCUT, CapCutHome, capcut_running, draft_of, find_capcut, install
 from dclip.capcut.writer import write_draft
-from dclip import media
+from dclip import media, music
 from dclip.clips import read_index, save_index
 from dclip.config import Config
 from dclip.edit import read_edit
@@ -56,7 +56,8 @@ def measure_loudness(v: Video, *, log: Log, measure: Callable[[Path], float | No
         return
     log(f"Đo độ to của {len(todo)} clip và {len(vtodo)} file giọng để cân âm lượng…")
     for c in todo:
-        c["lufs"] = measure(v.folder / c["file"]) if c.get("has_audio") else None
+        path, muted = music.sound(v.folder, c)
+        c["lufs"] = measure(path) if c.get("has_audio") and not muted else None
     if todo:
         save_index(v, index)
     for item in vtodo:
@@ -67,7 +68,7 @@ def measure_loudness(v: Video, *, log: Log, measure: Callable[[Path], float | No
 
 def run_capcut(v: Video, cfg: Config, *, log: Log, home: CapCutHome | None = None,
                running: Callable[[], bool] | None = None, stop=None,
-               measure: Callable[[Path], float | None] | None = None) -> dict:
+               measure: Callable[[Path], float | None] | None = None, hush=music.ensure) -> dict:
     from dclip.edit import NO_CLIP_ON_BOARD, board_clip_count
 
     if board_clip_count(v) == 0:  # không bao giờ ghi đè bản nháp CapCut bằng một video không có clip
@@ -82,6 +83,7 @@ def run_capcut(v: Video, cfg: Config, *, log: Log, home: CapCutHome | None = Non
         set_step(v, "capcut", "loi", error=NO_CAPCUT)
         raise UserError(NO_CAPCUT)
     try:
+        hush(v, cfg, log=log, ids=music.heard_ids(read_edit(v)), stop=stop)  # clip nhận từ trước khi có khâu tách nhạc
         measure_loudness(v, log=log, measure=measure or media.loudness)
         log("Vẽ đồ hoạ và xếp dòng thời gian…")
         timeline = build_timeline(read_edit(v), read_index(v), read_voice_index(v), folder=v.folder, channel=v.channel,

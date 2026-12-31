@@ -712,3 +712,40 @@ def test_find_checks_the_sound_of_the_picks(cfg):
         out = c.post(f"/api/channels/{ch['id']}/videos/{v['id']}/find", json={"slot": "s1", "query": "letter"}).json()
         assert out["results"] == [] and "chỉ có nhạc" in out["note"]
     http.close()
+
+
+def test_owner_limits_tiktok_search_to_recent_videos(cfg):
+    from tests.test_fetch import _aged, _ask_one, _tiktok_http
+
+    http = _tiktok_http()
+    app = create_app(cfg, fakes={"inline_fetch": True, "ask": _ask_one, "http": http,
+                                 "collect": lambda q: [_aged("old", 40), _aged("fresh", 2)]})
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        ch = c.post("/api/channels", json={"name": "Kênh thử"}).json()
+        v = c.post(f"/api/channels/{ch['id']}/videos", json={"topic": "T", "links": "", "notes": ""}).json()
+        base = f"/api/channels/{ch['id']}/videos/{v['id']}"
+        assert c.get(f"{base}/clips").json()["clip_days"] == 0
+        assert c.put(base, json={"clip_days": 7}).json()["clip_days"] == 7
+        assert c.put(base, json={"clip_days": 5}).status_code == 400
+        assert c.get(f"{base}/clips").json()["clip_days"] == 7
+        out = c.post(f"{base}/find", json={"slot": "s1", "query": "no buy"}).json()
+        assert len(out["results"]) == 1 and "/@fresh/" in out["results"][0]["url"]
+    http.close()
+
+
+def test_owner_can_choose_the_clip_sound_and_listen_to_the_clean_copy(client, video_url, sample_clips):
+    from dclip import music
+
+    client.post(f"{video_url}/clips/upload", files=[("files", ("a.mp4", sample_clips["doc"].read_bytes(), "video/mp4"))])
+    client.post(f"{video_url}/run/clips")
+    _wait_idle(client, video_url)
+    got = client.get(f"{video_url}/clips").json()
+    c = got["clips"][0]
+    assert got["sounds"][c["id"]] == {"use": "goc", "clean": False}
+    assert client.get(f"{video_url}/media/{c['id']}?clean=true").status_code == 400
+    clean = music.clean_file(Path(client.get(video_url).json()["folder"]), c)
+    clean.write_bytes(b"da tach")
+    assert client.get(f"{video_url}/media/{c['id']}?clean=true").content == b"da tach"
+    assert client.put(f"{video_url}/clips/{c['id']}", json={"sound": "tat"}).json()["sound"] == "tat"
+    assert client.get(f"{video_url}/clips").json()["sounds"][c["id"]]["use"] == "tat"
+    assert client.put(f"{video_url}/clips/{c['id']}", json={"sound": "bay"}).status_code == 400

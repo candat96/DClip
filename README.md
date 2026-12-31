@@ -113,6 +113,20 @@ mở CapCut. Video 8 phút mất khoảng 3 phút lần đầu; lần sau chỉ 
 muốn y hệt bản cuối thì xem trong CapCut. Sửa bảng dựng hay giọng thì thẻ báo cần ghép lại. File nằm ở
 `xem-thu.mp4` trong thư mục video.
 
+## ♪ Nhạc trong clip
+
+Nhạc trong clip TikTok hay làm video bị báo bản quyền, nên lúc **Nhận clip** DClip nghe từng clip, kể cả khi TikTok không
+ghi tên bài:
+
+- có nhạc và có người nói: tách bỏ nhạc, chỉ giữ giọng (tiếng động xung quanh cũng mất theo);
+- chỉ có nhạc, có tiếng hát hoặc tách không sạch: tắt tiếng clip;
+- không có nhạc: để nguyên.
+
+Nhật ký, thẻ **Clip** và phần Soát video đều báo clip nào bị tách, bị tắt và ở phút nào. Thẻ Clip có hai nút nghe tiếng gốc
+và bản đã tách, cùng ô **Tiếng clip** để tự chọn: Tự động, Tách nhạc, Tắt tiếng, Tiếng gốc. File clip gốc không bị sửa.
+Video cũ được kiểm bù khi ghép xem thử hoặc xuất CapCut. Lần đầu tải thêm khoảng 37 MB. Tách nhạc giảm nhiều rủi ro nhưng
+không bảo đảm YouTube không báo.
+
 ## 🔎 Tìm & tải clip TikTok
 
 Thẻ **Clip** có mục **🔎 Tìm & tải clip**, mỗi ô clip của dàn ý một dòng:
@@ -121,6 +135,8 @@ Thẻ **Clip** có mục **🔎 Tìm & tải clip**, mỗi ô clip của dàn ý
   chú thích các video tìm được và chỉ giữ video đúng chủ đề video và đúng mô tả ô. Máy tìm kiếm web gần như không có
   từng video TikTok, nên DClip tìm thẳng trên TikTok. Bấm ảnh để xem ngay trong app (DClip lấy một bản nhẹ để phát),
   ưng thì **✓ Chọn & tải**.
+- **Video đăng trong**: chọn 1 tuần, 1 tháng hay 3 tháng qua thì AI chỉ lấy video mới (DClip đọc ngày đăng trong mã video). Càng hẹp càng ít clip.
+- AI nhìn cả ảnh bìa và không lấy phim hoạt hình, hình vẽ minh hoạ, trang chữ hay hình do AI tạo: chỉ lấy cảnh người thật quay.
 - **🪟 Mở TikTok có nút Tải**: khi Cài đặt chọn "Cửa sổ riêng của DClip", mở một cửa sổ Edge (hoặc Chrome) hồ sơ riêng ở trang tìm TikTok; mỗi video có nút
   **⤓ Tải vào DClip**. Đăng nhập một lần bằng nút **🔑 Đăng nhập TikTok** ở trang Cài đặt, xong thì đóng cửa sổ đó;
   hồ sơ riêng nằm ở `trinh-duyet-tiktok-edge` (hoặc `-chrome`) trong thư mục dữ liệu, không đụng trình duyệt thường ngày của bạn.

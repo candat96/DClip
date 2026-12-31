@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from dclip import media, sources
+from dclip import media, music, sources
 from dclip.errors import UserError
 from dclip.store import read_json, write_json_atomic
 from dclip.videos import Video
@@ -87,8 +87,8 @@ def run_checkup(v: Video, *, log: Log, movie: Path | None = None, today: date | 
                 continue  # thẻ chương cố ý không có tiếng
             s = seg_at((a + b) / 2)
             c = clips.get(s["clip"]) if s and s["kind"] == "clip" else None
-            if c is not None and not c.get("has_audio"):
-                continue
+            if c is not None and (not c.get("has_audio") or music.sound(v.folder, c)[1]):
+                continue  # clip tắt tiếng vì nhạc đã có mục báo riêng
             add("xem", f"Im lặng {b - a:.1f} giây ở {clock(a)}" + (f", đoạn {s['id']}" if s else "")
                 + (f" (clip {_who(c)})" if c else "") + ".",
                 "Nghe thử chỗ này. Thấy hụt thì " + ("bấm ✂ Tự cắt chỗ đen, chỗ im, hoặc " if c else "")
@@ -137,10 +137,24 @@ def run_checkup(v: Video, *, log: Log, movie: Path | None = None, today: date | 
                 "Sang thẻ Clip, gõ @tên vào ô dưới mã clip.", seg=first["id"], when=at[first["id"]], tab="clips")
         song = str(source_for(v, str(c.get("file") or "")).get("music") or "")
         heard = [s for s in used if s["kind"] == "clip"]  # chỗ khác clip chỉ có hình, không có tiếng
-        if song and heard:
-            add("capcut", f"Clip {_who(c)} có nhạc nền “{song}”: "
-                + ", ".join(f"{clock(at[s['id']])} đến {clock(ends[s['id']])}" for s in heard)
-                + ". YouTube dễ báo bản quyền.",
+        m, how = c.get("music") or {}, music.treatment(c)
+        named = f" “{song}”" if song else ""
+        spots = ", ".join(f"{clock(at[s['id']])} đến {clock(ends[s['id']])}" for s in heard)
+        if heard and c.get("has_audio") and music.sound(v.folder, c)[1]:
+            add("xem", f"Đã tắt tiếng clip {_who(c)}" + (f" vì có nhạc{named}" if c.get("sound") != "tat" else " theo ý bạn")
+                + f": {spots}. Đoạn này không nghe thấy gì.",
+                (f"{m['why']} " if m.get("why") else "") + "Nên đổi sang clip khác hoặc dùng clip này làm hình nền dưới lời bình "
+                "ở thẻ Bảng dựng. Muốn nghe bản đã tách nhạc thì sang thẻ Clip.", seg=heard[0]["id"], when=at[heard[0]["id"]], tab="clips")
+        elif heard and how == "tach":
+            add("xem", f"Đã tách nhạc{named} khỏi clip {_who(c)}, chỉ giữ giọng nói: {spots}.",
+                "Nghe thử đoạn này. Còn nghe thấy nhạc hoặc giọng bị méo thì sang thẻ Clip, chọn Tắt tiếng.",
+                seg=heard[0]["id"], when=at[heard[0]["id"]], tab="clips")
+        elif heard and m.get("retry"):
+            add("xem", f"Chưa kiểm được nhạc trong clip {_who(c)}: {spots}.",
+                f"{m.get('why') or ''} Nghe thử đoạn này; có nhạc thì sang thẻ Clip, chọn Tắt tiếng.".strip(),
+                seg=heard[0]["id"], when=at[heard[0]["id"]], tab="clips")
+        elif heard and (song or m.get("state") in ("tach", "tat")):  # chủ kênh chọn giữ tiếng gốc
+            add("capcut", f"Clip {_who(c)} có nhạc nền{named}: {spots}" + ". YouTube dễ báo bản quyền.",
                 "Trong CapCut: bấm vào đoạn đó, mở mục Âm thanh, bật tách giọng nói (Isolate voice) để giữ lời và bỏ nhạc. "
                 "Đăng rồi mới bị báo thì vào YouTube Studio, mục Bản quyền, chọn Tắt tiếng bài hát.",
                 seg=heard[0]["id"], when=at[heard[0]["id"]])

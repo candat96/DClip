@@ -9,7 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
-from dclip import media, photos, prompts, props, sources
+from dclip import media, music, photos, prompts, props, sources
 from dclip.ai import AiError, AskFn, ask_step
 from dclip.clips import read_index, read_words, transcript_text
 from dclip.config import Config
@@ -412,8 +412,11 @@ def trim_dead(v: Video, edit: dict, clips: dict) -> list[str]:
             and (v.folder / by_id[s["clip"]]["file"]).is_file()]
 
     def look(s: dict) -> tuple[float, float]:
+        path, muted = music.sound(v.folder, by_id[s["clip"]])
+        if muted:  # cả đoạn đều im: không có đầu cuối nào để cắt
+            return 0.0, 0.0
         try:
-            return media.dead_ends(v.folder / by_id[s["clip"]]["file"], s["in"], s["out"])
+            return media.dead_ends(path, s["in"], s["out"])
         except UserError:
             return 0.0, 0.0
 
@@ -497,6 +500,12 @@ def _clips_text(v: Video, ok: dict[str, dict]) -> str:
     for c in ok.values():
         best = "; ".join(f"[{b['start']:.1f}-{b['end']:.1f}] {b['text']}" for b in c.get("best_lines", []))
         posted = sources.posted_on(c)
+        if music.treatment(c) == "tat":
+            blocks.append(f"### {c['id']} ({c['duration']:.1f} s, {c.get('handle') or 'no handle'}, NO SOUND)\n"
+                          "The sound of this clip is switched off because it has copyrighted music. Use it only as a picture "
+                          "under narration (broll or freeze), never as a clip segment, and never quote words from it.\n"
+                          f"What happens: {c.get('summary', '')} Place: {c.get('place', '')}. Fits slot: {c.get('slot_guess') or '-'}.")
+            continue
         blocks.append(f"### {c['id']} ({c['duration']:.1f} s, {c.get('handle') or 'no handle'}"
                       f"{posted.strftime(', posted %B %Y') if posted else ''}"
                       f"{', off topic' if not c.get('fits_topic', True) else ''}"

@@ -28,6 +28,7 @@ from dclip.log import get_logger
 ENGINES = ("claude", "antigravity", "local")
 NAMES = {"claude": "Claude", "antigravity": "Antigravity", "local": "AI nội bộ"}
 ENGINE_BIN = {"claude": "claude", "antigravity": "agy"}
+LOGIN_COMMAND = {"claude": "claude auth login", "antigravity": "agy"}
 QUOTA_PATTERNS = (
     "usage limit",
     "rate limit reached",
@@ -59,7 +60,8 @@ class AiUnavailable(AiError):
 
 
 LOGIN_PATTERNS = ("not logged in", "run /login", "invalid api key", "authentication_error", "oauth token",
-                  "unauthenticated", "not authenticated", "please log in", "please sign in", "login required")
+                  "unauthenticated", "not authenticated", "please log in", "please sign in", "login required",
+                  "failed to authenticate", "auth login")
 NETWORK_PATTERNS = ("unable to connect", "econnrefused", "enotfound", "econnreset", "etimedout", "fetch failed",
                     "network error", "getaddrinfo", "no such host")
 
@@ -128,6 +130,18 @@ def _exec(run: Runner | None, args: list[str], *, input: str | None, env: dict[s
     return p.returncode, p.stdout or "", p.stderr or ""
 
 
+def _reason(stdout: str) -> str:
+    """Lý do lỗi Claude ghi trong ô `result`; in cả khối JSON thì người dùng không đọc được và dễ sót chữ hết hạn mức."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("is_error") and isinstance(data.get("result"), str):
+            return data["result"]
+    return ""
+
+
 def _fail(engine: str, detail: str, *, code: int | None = None) -> UserError:
     detail = str(detail or "").strip()[:300]
     if is_quota(detail):
@@ -135,7 +149,7 @@ def _fail(engine: str, detail: str, *, code: int | None = None) -> UserError:
     low = detail.lower()
     if any(p in low for p in LOGIN_PATTERNS):
         return AiUnavailable(f"{engine} chưa đăng nhập trên máy này, hoặc đăng nhập đã hết hạn. Mở PowerShell, gõ "
-                             f"{ENGINE_BIN[engine]} rồi Enter, đăng nhập theo hướng dẫn hiện ra, xong quay lại đây bấm thử lại.")
+                             f"`{LOGIN_COMMAND[engine]}` rồi Enter, đăng nhập theo hướng dẫn hiện ra, xong quay lại đây bấm thử lại.")
     if any(p in low for p in NETWORK_PATTERNS):
         return AiError(f"Không nối được mạng tới {engine}. Kiểm tra Internet rồi bấm thử lại.")
     where = f" (mã {code})" if code is not None else ""
@@ -171,7 +185,7 @@ def _ask_claude(prompt: str, *, system: str, schema: dict, model: str, tools: Se
     code, stdout, stderr = _exec(run, args, input=stdin_text, env=env, timeout=timeout,
                                  cwd=tempfile.gettempdir(), engine="claude")
     if code != 0:
-        raise _fail("claude", stderr or stdout, code=code)
+        raise _fail("claude", _reason(stdout) or stderr or stdout, code=code)
     events = []
     for line in stdout.splitlines():
         try:
@@ -290,12 +304,13 @@ def ready(cfg: Config, engine: str) -> bool:
 
 def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn | None = None,
              material: Callable[[Callable[[str, dict], dict]], str] | None = None, local_schema: dict | None = None,
-             **kwargs: Any) -> dict:
+             images_optional: bool = False, **kwargs: Any) -> dict:
     """Hỏi engine của bước `step`. Trả lời hỏng thì hỏi lại một lần. Hết hạn mức, chưa cài hay chưa đăng nhập mà
     `ai.fallback_on_quota` bật thì chuyển sang engine khác có trên máy.
     `material`: tài liệu đọc sẵn, chỉ gắn vào đề bài khi bộ máy không tự vào web (AI nội bộ);
     nó nhận một hàm hỏi nhanh `(đề bài, khuôn)` để nhờ chính AI đó chọn từ khoá tìm báo.
-    `local_schema`: khuôn chặt hơn cho AI nội bộ, vì mô hình nhỏ hay bỏ sót mục nào khuôn không bắt buộc."""
+    `local_schema`: khuôn chặt hơn cho AI nội bộ, vì mô hình nhỏ hay bỏ sót mục nào khuôn không bắt buộc.
+    `images_optional`: ảnh chỉ để giúp thêm; AI nội bộ chưa có mô hình xem ảnh thì bỏ ảnh, vẫn trả lời được."""
     ai_cfg = cfg.raw.get("ai") or {}
     ask = ask or ask_json
     first = cfg.engine_for(step)
@@ -308,6 +323,8 @@ def ask_step(cfg: Config, step: str, *, log: Callable[[str], None], ask: AskFn |
         prompt = extra.pop("prompt")
         if eng == "local":
             extra["local"] = cfg.local_ai()
+            if images_optional and not extra["local"]["vision_model"]:
+                extra.pop("images", None)
             if local_schema is not None:
                 extra["schema"] = local_schema
             if material is not None:

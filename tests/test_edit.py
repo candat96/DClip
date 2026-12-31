@@ -256,7 +256,7 @@ def test_local_ai_gets_a_board_shape_that_forces_real_clip_ids(cfg, video, monke
 
 def test_run_edit_drops_sentences_copied_from_the_style_book_examples(cfg, video):
     """Câu mẫu trong sổ phong cách là ví dụ, không phải chuyện có thật: AI chép nguyên thì phải bỏ."""
-    sample = "A shopper in Ohio found the same problem at the meat counter."
+    sample = "A nurse in Phoenix opened her lease renewal at the kitchen table."
     assert sample in video.channel.ai_style()
 
     def ask(prompt, *, schema, **kw):

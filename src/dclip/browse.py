@@ -134,6 +134,15 @@ COLLECT = r"""
 """
 
 
+# TikTok cuộn trong khung riêng, không cuộn cả trang; trang kiểu cũ thì cuộn cả trang.
+SCROLL = r"""
+(() => {
+  const m = document.querySelector("#grid-main") || document.scrollingElement;
+  m.scrollTop = m.scrollHeight; m.dispatchEvent(new Event("scroll", { bubbles: true }));
+})()
+"""
+
+
 # TikTok đang che trang bằng ô "kéo thanh trượt cho khớp hình"?
 VERIFY = r"""
 (() => !!document.querySelector('#captcha-verify-container-main-page, [class*="captcha" i], [id*="captcha" i]')
@@ -295,12 +304,17 @@ class Cdp:
             if not items and (self.call("Runtime.evaluate", {"expression": VERIFY, "returnByValue": True}, session=sid)
                               .get("result") or {}).get("value"):
                 self.ask_verify(url)
+            if items:  # tab nền: trang tưởng đang bị ẩn thì không tải thêm video khi cuộn
+                try:
+                    self.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session=sid)
+                except UserError as exc:
+                    logger.info("Không bật được chế độ đang xem cho tab tìm: %s", exc)
             last, stable = len(items), 0
             for _ in range(rounds if items else 0):  # có video rồi thì cuộn lấy thêm
                 if len(items) >= max_items:
                     break
                 try:
-                    self.call("Runtime.evaluate", {"expression": "window.scrollBy(0, 2500)"}, session=sid)
+                    self.call("Runtime.evaluate", {"expression": SCROLL}, session=sid)
                     sleep(pause)
                     items = read() or items
                 except UserError:  # đang cuộn thì trang đứng: dùng những video đã đọc được
@@ -508,10 +522,12 @@ def open_window(url: str, *, profile: Path, slot: str, on_pick: Callable[[str, s
     return w
 
 
-def collect_tiktok(query: str, *, profile: Path, on_pick: Callable[[str, str], str], **kw) -> list[dict]:
-    """Tìm `query` trên TikTok trong tab nền của cửa sổ TikTok của DClip; trả [{url, text, thumb}]."""
+def collect_tiktok(query: str, *, profile: Path, on_pick: Callable[[str, str], str], deep: bool = False, **kw) -> list[dict]:
+    """Tìm `query` trên TikTok trong tab nền của cửa sổ TikTok của DClip; trả [{url, text, thumb}].
+    `deep`: cuộn sâu hơn, dùng khi chỉ lấy video mới (TikTok web không lọc theo ngày, video cũ bị bỏ bớt sau)."""
     w, _ = _window(profile, slot="", on_pick=on_pick, launch_url="https://www.tiktok.com/", **kw)
-    return w.cdp.collect("https://www.tiktok.com/search/video?" + urlencode({"q": query}))
+    return w.cdp.collect("https://www.tiktok.com/search/video?" + urlencode({"q": query}),
+                         **({"max_items": 72, "rounds": 10} if deep else {}))
 
 
 def _launch(url: str, *, key: str, profile: Path, slot: str, on_pick, exe, candidates, popen, connect,
